@@ -1,7 +1,7 @@
 import { createServer } from 'node:https';
 import { _electron as electron, expect, chromium } from '@playwright/test';
 import { resolve, join } from 'node:path';
-import { mkdtemp, readdir, readFile, writeFile, copyFile, rename } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, copyFile, rename, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -242,11 +242,23 @@ try {
   await page.getByLabel('Thư mục dự án').setInputFiles(join(base, path));
   await expect(page.getByLabel('Tên dự án')).toHaveValue('Dự án lưu lại');
   const linked = join(base, path);
-  assert.deepEqual(await readdir(linked), ['project.json']);
+  // SPEC 116 FR-1169: no originals copied, only one small thumbnail per photo for the Photos pane.
+  assert.deepEqual((await readdir(linked)).sort(), ['project.json', 'thumbs']);
+  const thumbs = await readdir(join(linked, 'thumbs'));
+  assert.deepEqual(thumbs.sort(), [0, 1, 2, 3, 4, 5, 6, 7].map((i) => i + '.jpg'));
+  for (const t of thumbs) assert.ok((await stat(join(linked, 'thumbs', t))).size < 32 * 1024);
   const manifest = await readFile(join(linked, 'project.json'), 'utf8');
   assert.equal(JSON.parse(manifest).version, 2);
   assert.ok(!manifest.includes(base));
   await expect(page.locator('.ov-fly-image img')).toHaveJSProperty('naturalWidth', 800);
+  // The reopened pane shows those 128 px thumbnails, never the linked 800 px originals.
+  const tiles = () =>
+    page.locator('.ov-fly-list img').evaluateAll((list) => list.map((i) => [i.src.split(':')[0], i.naturalWidth]));
+  const thumbnailed = async () => {
+    await expect.poll(tiles).toContainEqual(['blob', 128]);
+    assert.ok((await tiles()).every(([scheme, width]) => scheme === 'blob' && width !== 800), JSON.stringify(await tiles()));
+  };
+  await thumbnailed();
   await button('Bỏ bộ ảnh khỏi phiên').click();
   const moved = join(base, 'Ảnh đã chuyển');
   await rename(join(src, 'images'), moved);
@@ -255,12 +267,13 @@ try {
   }, moved);
   await page.getByLabel('Thư mục dự án').setInputFiles(linked);
   await expect(page.locator('.ov-fly-image img')).toHaveJSProperty('naturalWidth', 800);
+  await thumbnailed();
   await button('Bỏ bộ ảnh khỏi phiên').click();
   await writeFile(join(moved, '0.jpg'), 'changed');
   await page.getByLabel('Thư mục dự án').setInputFiles(linked);
   await expect(page.locator('.fly-status')).toContainText('ảnh bị thay đổi');
   await expect(root).not.toContainText(/invoking remote/i);
-  console.log('PASS no originals copied, linked preview, move, relink, changed photo rejected');
+  console.log('PASS no originals copied, thumbnails kept, linked preview, move, relink, changed photo rejected');
   console.log(
     'PASS cancel, retry, processing, controls, raster, measurement, downloads, settings, invalidation, save and reopen',
   );

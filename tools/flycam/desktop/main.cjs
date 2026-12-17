@@ -79,6 +79,14 @@ const sum = async (file) => {
   for await (const chunk of createReadStream(file)) h.update(chunk);
   return h.digest('hex');
 };
+// SPEC 116 FR-1169: 128 px JPEG thumbnails live in <project>.ovfly/thumbs/<index>.jpg, because a
+// worker cannot read a linked original. Without one the Photos pane shows the original.
+const thumbMax = 256 * 1024;
+const thumbAt = async (dir, i) => {
+  const file = path.join(dir, 'thumbs', i + '.jpg');
+  const st = await fs.lstat(file).catch(() => undefined);
+  if (st?.isFile() && st.size <= thumbMax) return fs.readFile(file);
+};
 function action(name, handler) {
   ipcMain.handle(name, (event, ...args) => {
     required(
@@ -97,15 +105,17 @@ action('begin', async (id) => {
   if (chosen.canceled) return false;
   const dir = path.join(chosen.filePaths[0], id + '.ovfly');
   await fs.mkdir(dir);
-  stage = { id, dir, paths: [] };
+  stage = { id, dir, paths: [], thumbs: [] };
   return true;
 });
-action('image', async (i, file, prior) => {
+action('image', async (i, file, prior, thumb) => {
   required(stage && stage.paths.length === i);
   const name = Number.isInteger(prior) ? sources?.[prior] : file;
   required(typeof name === 'string' && path.isAbsolute(name), 'Không tìm thấy liên kết ảnh gốc.');
   await regular(name);
   stage.paths.push(name);
+  // A thumbnail is optional: anything else is dropped rather than failing the save.
+  stage.thumbs.push(thumb instanceof Uint8Array && thumb.length <= thumbMax ? thumb : undefined);
 });
 action('finish', async (json) => {
   const p = JSON.parse(json);
@@ -114,6 +124,11 @@ action('finish', async (json) => {
     required((await sum(name)) === p.photos[i].sha256, 'Ảnh số ' + (i + 1) + ' đã thay đổi. Hãy nạp lại.');
   }
   await remember(createHash('sha256').update(json).digest('hex'), stage.paths);
+  for (const [i, thumb] of stage.thumbs.entries()) {
+    if (!thumb) continue;
+    await fs.mkdir(path.join(stage.dir, 'thumbs'), { recursive: true });
+    await fs.writeFile(path.join(stage.dir, 'thumbs', i + '.jpg'), thumb, { flag: 'wx' });
+  }
   await fs.writeFile(path.join(stage.dir, 'project.json'), json, { flag: 'wx' });
   project = stage.dir;
   sources = stage.paths;
@@ -128,6 +143,7 @@ action('activate', async (file, expected) => {
   required(key === expected, 'Dự án đã thay đổi. Vui lòng mở lại.');
   const p = JSON.parse(data.toString('utf8'));
   const links = p.version === 2 ? await restore(p, key) : undefined;
+  if (links) for (const [i, row] of links.metadata.entries()) row.thumb = await thumbAt(path.dirname(file), i);
   project = path.dirname(file);
   sources = links?.paths;
   last = undefined;

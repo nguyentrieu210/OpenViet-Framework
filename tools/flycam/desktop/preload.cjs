@@ -3,7 +3,8 @@ const call = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('flycamNative', {
   hardware: () => call('hardware'),
   begin: (id) => call('begin', id),
-  image: (i, file, prior) => call('image', i, prior == null ? webUtils.getPathForFile(file) : '', prior),
+  image: (i, file, prior, thumb) =>
+    call('image', i, prior == null ? webUtils.getPathForFile(file) : '', prior, thumb),
   finish: (json) => call('finish', json),
   activate: (file, expected) => call('activate', webUtils.getPathForFile(file), expected),
   reopen: (file) => call('reopen', webUtils.getPathForFile(file)),

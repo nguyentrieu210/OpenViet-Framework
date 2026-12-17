@@ -1,5 +1,5 @@
 import { standard, validQuality, type Quality } from './quality';
-import { hash, inspectPhoto, photoName, type Photo } from './photos';
+import { hash, inspectPhotos, photoName, type Photo } from './photos';
 import { checkMarkers, validReference, type Marker, type Reference } from './survey';
 import { native } from './desktop';
 
@@ -94,7 +94,9 @@ export async function saveProject(
   }
   for (const [i, photo] of photos.entries()) {
     step(i);
-    if (native) await native.image(i, photo.file, photo.link?.index);
+    // SPEC 116 FR-1169: the thumbnail goes into the .ovfly, a worker cannot read a linked original.
+    if (native)
+      await native.image(i, photo.file, photo.link?.index, photo.thumb && new Uint8Array(await photo.thumb.arrayBuffer()));
     else await write(dir!, i + '.jpg', photo.file);
   }
   if (native) await native.finish(json);
@@ -104,7 +106,8 @@ export async function saveProject(
 export function filesByName(files: File[]) {
   return new Map(files.map((f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, f]));
 }
-export async function openProject(files: File[], step: (n: number) => void) {
+// `spawn` starts photos.worker.ts, as for inspectPhotos.
+export async function openProject(files: File[], step: (n: number) => void, spawn?: () => Worker) {
   const tree = filesByName(files);
   const manifest = tree.get('project.json');
   if (!manifest) throw Error('Chọn đúng thư mục .ovfly có project.json.');
@@ -144,15 +147,16 @@ export async function openProject(files: File[], step: (n: number) => void) {
   const links = p.version === 2 ? await native!.activate(manifest, source) : undefined;
   const photos: Photo[] = [],
     seen = new Map<string, number>();
-  for (const [i, item] of p.photos.entries()) {
-    step(i);
-    if (links) {
+  if (links) {
+    for (const [i, item] of p.photos.entries()) {
+      step(i);
       const { sha256, name, camera, captured, error, position, unreadable } = item;
       const duplicateOf = seen.get(sha256);
       if (duplicateOf == null) seen.set(sha256, i);
+      const { thumb, ...link } = links[i];
       photos.push({
         file: new File([], name),
-        link: { ...links[i], index: i },
+        link: { ...link, index: i },
         name,
         sha256,
         camera,
@@ -161,16 +165,28 @@ export async function openProject(files: File[], step: (n: number) => void) {
         position,
         unreadable,
         duplicateOf,
+        thumb: thumb && new Blob([thumb as BlobPart], { type: 'image/jpeg' }),
       });
-      continue;
     }
-    const file = tree.get('images/' + i + '.jpg');
-    if (!file || typeof item.name !== 'string') throw Error('Thiếu ảnh số ' + (i + 1));
-    const photo = await inspectPhoto(file, seen, i);
-    if (photo.sha256 !== item.sha256) throw Error('Ảnh số ' + (i + 1) + ' đã thay đổi.');
-    photos.push({ ...photo, name: item.name });
+  } else {
+    // SPEC 116 FR-1169: inspect in workers up to the first missing photo, then report the first
+    // missing or changed photo in order, as one by one did.
+    const images: File[] = [];
+    for (const [i, item] of p.photos.entries()) {
+      const file = tree.get('images/' + i + '.jpg');
+      if (!file || typeof item.name !== 'string') break;
+      images.push(file);
+    }
+    step(0);
+    const found = await inspectPhotos(images, seen, 0, spawn, (n) => step(Math.min(n, images.length - 1)));
+    for (const [i, item] of p.photos.entries()) {
+      const photo = found![i];
+      if (!photo) throw Error('Thiếu ảnh số ' + (i + 1));
+      if (photo.sha256 !== item.sha256) throw Error('Ảnh số ' + (i + 1) + ' đã thay đổi.');
+      photos.push({ ...photo, name: item.name });
+    }
+    await native?.activate(manifest, source);
   }
-  if (!links) await native?.activate(manifest, source);
   const [side, threads, ram, tile] = presets[p.profile.mode as keyof typeof presets] ?? presets.balanced;
   return {
     photos,

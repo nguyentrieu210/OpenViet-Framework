@@ -45,6 +45,8 @@ const scenarios = {
   photos: { q: 'mode=photos&photos=176', flips: 16 },
   // The same with the thumbnails dropped, as an older autosave: `thumbs` counts those made again.
   'photos-old': { q: 'mode=photos&photos=176&old=1', flips: 16 },
+  // SPEC 116 FR-1169: the same 176 photos saved as a web .ovfly and reopened, then the Photos pane.
+  reopen: { q: 'mode=reopen&photos=176' },
 };
 // Quick mode (SC-1161, under 10 minutes on the i7): the SC-1162 and SC-1163 cases.
 const quick = ['points-7k', 'points-14k', 'ply-2m', 'ortho-tif', 'ortho-png', 'ortho-strip', 'ortho-big', 'dsm-tif', 'dsm-png', 'dsm-strip'];
@@ -307,7 +309,7 @@ async function once(name, s, count) {
     return {
       name, load, errors, error: B.error, count: !!count,
       firstViewMs: B.firstViewMs, previewMs: B.previewMs, cloudMs: B.cloudMs, parseMs: B.parseMs, mountMs: B.mountMs, status: B.status,
-      importMs: B.importMs, workers: B.workers, photoMiB: B.photoMiB, thumbKiB: B.thumbKiB, shown: B.shown, thumbs: B.thumbs,
+      importMs: B.importMs, reopenMs: B.reopenMs, workers: B.workers, photoMiB: B.photoMiB, thumbKiB: B.thumbKiB, shown: B.shown, thumbs: B.thumbs,
       jsonMiB: B.jsonMiB, lasMs: B.lasMs, lasBoundsMm, pdal,
       probe: B.mode === 'probe' ? { fullDecodeMs: B.fullDecodeMs, tilesDecodeMs: B.tilesDecodeMs, webgl: B.webgl, maxTexture: B.maxTexture, webgpu: B.webgpu, deviceMemory: B.deviceMemory } : undefined,
       renderer: B.renderer,
@@ -354,7 +356,7 @@ for (const name of chosen) {
     runs: rs.length,
     load1: rs.map((r) => r.load[0]),
     firstViewMs: m((r) => r.firstViewMs), previewMs: m((r) => r.previewMs), cloudMs: m((r) => r.cloudMs), parseMs: m((r) => r.parseMs), mountMs: m((r) => r.mountMs),
-    importMs: m((r) => r.importMs), lasMs: m((r) => r.lasMs), lasBoundsMm: m((r) => r.lasBoundsMm), pdal: rs[0]?.pdal, decodedMs: m((r) => r.trace?.view.decodedMs),
+    importMs: m((r) => r.importMs), reopenMs: m((r) => r.reopenMs), lasMs: m((r) => r.lasMs), lasBoundsMm: m((r) => r.lasBoundsMm), pdal: rs[0]?.pdal, decodedMs: m((r) => r.trace?.view.decodedMs),
     workers: rs[0]?.workers, photoMiB: rs[0]?.photoMiB, thumbKiB: rs[0]?.thumbKiB, thumbs: m((r) => r.thumbs),
     inputs: Object.fromEntries(types.map((t) => [t, {
       handlerMs: m((r) => r.inputs[t]?.handlerMs), frameMs: m((r) => r.inputs[t]?.frameMs),
@@ -368,6 +370,8 @@ for (const name of chosen) {
     mainCpuMsView: m((r) => main(r, 'view', 'cpuMs')),
     mainCpuMsPerInput: m((r) => main(r, 'interact', 'cpuMs') / r.k),
     mainBusyMsPerInput: m((r) => main(r, 'interact', 'busyMs') / r.k),
+    // From the trace: page main-thread tasks over 50 ms from view-start to bench-ready.
+    longView: m((r) => r.trace?.view.long.n), longViewMaxMs: m((r) => r.trace?.view.long.maxMs), longViewTotalMs: m((r) => r.trace?.view.long.totalMs),
     // From the page's PerformanceObserver (tasks of 50 ms or more).
     longTasksView: m((r) => r.longTasks.view), longTasksInteract: m((r) => r.longTasks.interact), longTaskMaxMs: m((r) => r.longTasks.maxMs),
     commitsView: m((r) => r.commits.view), commitsInteract: m((r) => r.commits.interact),

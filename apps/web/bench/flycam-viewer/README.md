@@ -28,6 +28,7 @@ Scenarios (`run.mjs`):
   `ortho-big` (10000x9000 PNG), `dsm-tif`, `dsm-png`, `dsm-strip`: 3 zoom clicks, 20 wheels, 20 drag
   moves, 3 zoom-out clicks.
 - `photos`: 176-photo import and the Photos pane.
+- `reopen`: the same 176 photos saved as a web `.ovfly` and reopened with `openProject`, then the Photos pane.
 - `las-2m`: `cloud.las` from 2 million points through the export pane; `PDAL=<pdal>` adds `pdal info --summary`.
 - `gl-1m`: the WebGL2 prototype in `gl-points.ts`; `probe`: WebGL/WebGPU adapter and decode costs.
 
