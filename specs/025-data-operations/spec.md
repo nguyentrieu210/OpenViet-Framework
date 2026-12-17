@@ -18,11 +18,11 @@ A result is downloadable only after the whole operation completes. Resource refu
 
 The authority fingerprint includes current principal capabilities/business roles, account type, Link scopes, read shares, DocType permission rules and metadata. Workers re-resolve it before every batch and during long conversion/import batches. A changed fingerprint pauses processing. Existing source rows must still satisfy current row authorization before they are processed, and before results are exposed.
 
-Every artifact request uses bearer/session authentication, tenant ownership, current authority and source-row checks. Streamed chunks recheck authentication and authorization. Known Content-Length allows the browser to detect an interrupted response and abort a partial selected file. No public download token or bearer token in a URL is permitted.
+FR-001 Every artifact request uses bearer/session authentication, tenant ownership, current authority and source-row checks. Streamed chunks recheck authentication and authorization. Known Content-Length allows the browser to detect an interrupted response and abort a partial selected file. No public download token or bearer token in a URL is permitted.
 
 Leases have unique fencing tokens and expiry. Checkpoint transactions verify revision, lease token, status and expiry before writing results/aggregate state. A stale worker cannot finalize an operation reclaimed or cancelled by another request. Expired leases can be reclaimed after restart; paused or cancelled work may explicitly resume if authorization still matches.
 
-Transfer staging and artifacts are regenerable, expire under a retention policy and are deliberately excluded from tenant recovery backups. Removing a data operation removes only its staging/results, never imported business records. Quotas and expiry must be visible in operational documentation.
+FR-002 Transfer staging and artifacts are regenerable, expire under a retention policy and are deliberately excluded from tenant recovery backups. Removing a data operation removes only its staging/results, never imported business records. Quotas and expiry must be visible in operational documentation.
 
 ## Application experience
 
@@ -30,4 +30,4 @@ Large files selected in the existing import panel automatically open the shared 
 
 Bounded spreadsheet updates require an existing draft ID and its expected document version on each row. Preview evaluates stored unique reservations and models successful updates in row order, including a reservation released by an earlier successful row. Preview performs no writes and reserves no values. Apply enforces the current version, state and uniqueness in each document's update transaction.
 
-The File System Access API streams large downloads directly to a user-selected file. Browsers without that capability may buffer only a documented bounded size and must explain when a larger download needs a supported browser. Admission throttling respects Retry-After and cancellation; uncertain committed writes are not retried blindly.
+FR-003 The File System Access API streams large downloads directly to a user-selected file. Browsers without that capability may buffer only a documented bounded size and must explain when a larger download needs a supported browser. Admission throttling respects Retry-After and cancellation; uncertain committed writes are not retried blindly.

@@ -1,0 +1,4 @@
+# SPEC 025
+
+- [ ] T001 FR-001 FR-003 Thêm ca node:test cho downloads.ts và transferRequest.ts: không có File System Access thì Content-Length trên 64 MiB bị từ chối trước khi đọc, luồng không có Content-Length vượt 64 MiB dừng với lỗi; nhận thiếu hoặc thừa so với Content-Length thì abort đích đã chọn, không close; 429 theo Retry-After dạng giây và ngày HTTP, kẹp 1–120 giây, tối đa 4 lần thử lại; abort khi đang chờ trả AbortError; 5xx và lỗi mạng không thử lại. Dùng timer giả `packages/workbench/tests/large-transfer.test.mjs` | check: bash scripts/verify-platform.sh 025
+- [ ] T002 FR-002 Thêm ca chạy cả bộ nhớ và PostgreSQL: nhập xong rồi remove_data_operation thì bản ghi nghiệp vụ đã nhập vẫn đọc được, thao tác và tệp staging, kết quả không còn; thao tác đang chạy hoặc xếp hàng bị từ chối Conflict `crates/engine/tests/large_data_operations.rs` | check: bash scripts/verify-platform.sh 025

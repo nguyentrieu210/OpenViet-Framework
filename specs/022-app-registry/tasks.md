@@ -1,0 +1,4 @@
+# SPEC 022
+
+- [ ] T001 FR-001 FR-003 Thêm ca chạy ovf-cli thật (CARGO_BIN_EXE_ovf-cli) trên thư mục tạm: --modules-dir nạp app.json theo thứ tự thư mục và bỏ qua thư mục không có app.json; app.json hỏng báo lỗi kèm đường dẫn; app plan tương thích thoát 0; kế hoạch bị chặn thoát khác 0, in compatible=false và không có write_floor_delta `crates/engine/tests/app_plan_cli.rs` | check: bash scripts/verify-platform.sh 022
+- [ ] T002 FR-002 Thêm migration tạo trigger chặn UPDATE và DELETE trên ovf.custom_doctype_history như document_audit; không sửa dữ liệu. Ca PostgreSQL: sau khi tạo và cập nhật DocType tùy biến, UPDATE hoặc DELETE một dòng lịch sử bị lỗi; xóa DocType vẫn chạy và lịch sử còn nguyên. Nếu main đã có 0038 thì đổi số trong task trước khi start `crates/engine/migrations/0038_custom_doctype_history_immutable.sql` `crates/engine/tests/postgres_rls.rs` | check: bash scripts/verify-platform.sh 022

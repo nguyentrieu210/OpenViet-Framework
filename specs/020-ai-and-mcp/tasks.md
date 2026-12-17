@@ -1,0 +1,4 @@
+# SPEC 020
+
+- [ ] T001 FR-003 FR-004 list_doctypes trả isError khi đọc DocType tùy biến lỗi thay vì bỏ qua im lặng; người gọi không được liệt kê schema tùy biến vẫn nhận danh sách gốc. Thêm ca MCP: list_doctypes có DocType tùy biến của tenant, get_document đọc đúng bản ghi, execute_workflow chuyển trạng thái với expected_version và trả isError khi phiên bản cũ `crates/server/src/mcp.rs` `crates/server/src/main.rs` | check: bash scripts/verify-platform.sh 020
+- [ ] T002 FR-001 FR-002 Thêm ca bảo mật cho POST /api/mcp: thiếu hoặc sai bearer trả 401; máy chủ không có document engine trả 503; token tenant khác gọi get_document nhận isError và không thấy dữ liệu; bản ghi tạo qua MCP có audit và outbox ghi đúng user_id của người gọi `crates/server/src/main.rs` | check: bash scripts/verify-platform.sh 020
