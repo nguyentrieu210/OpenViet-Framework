@@ -13,6 +13,15 @@ function las(n=3){
   for(let i=0;i<n;i++)for(let j=0;j<3;j++)b.writeInt32LE(i*100,227+i*20+j*4);
   return b;
 }
+function glbPoint(){
+  const doc=JSON.stringify({buffers:[{byteLength:12}],meshes:[{primitives:[{attributes:{POSITION:0}}]}],
+    accessors:[{componentType:5126,type:'VEC3',count:1,bufferView:0}],bufferViews:[{buffer:0,byteLength:12}]});
+  const l=Math.ceil(doc.length/4)*4;
+  const raw=Buffer.alloc(40+l,32);raw.write('glTF');raw.writeUInt32LE(2,4);raw.writeUInt32LE(raw.length,8);
+  raw.writeUInt32LE(l,12);raw.write('JSON',16);raw.write(doc,20);raw.writeUInt32LE(12,20+l);raw.writeUInt32LE(0x004e4942,24+l);
+  for(let j=0;j<3;j++)raw.writeFloatLE(j*2,28+l+j*4);
+  return raw;
+}
 test('EXT-08 · LAS byte bounds and stable bounded region sample',()=>{
   const b=las(),v=new DataView(b.buffer,b.byteOffset,b.length);assert.equal(lasHeader(v).count,3);
   b.writeUInt32LE(2000001,107);assert.throws(()=>lasHeader(v));
@@ -21,7 +30,7 @@ test('EXT-08 · LAS byte bounds and stable bounded region sample',()=>{
   for(let i=0;i<100000;i++)out.add(i,i,i);
   const c=out.finish();assert.equal(c.inside,1001);assert.equal(c.points.byteLength,2400);
 });
-test('EXT-08 · worker decodes LAS, LAZ, COPC and EPT root, region and cancellation',async t=>{
+test('EXT-08 · worker decodes LAS, LAZ, COPC, EPT and 3D Tiles roots, region and cancellation',async t=>{
   const {page,button}=await session(t);
   await button('Xem').click();await page.getByRole('menuitem',{name:'Đám mây điểm và lưới'}).click();
   const input=page.getByLabel('Mở dữ liệu 3D');
@@ -37,6 +46,11 @@ test('EXT-08 · worker decodes LAS, LAZ, COPC and EPT root, region and cancellat
   await input.setInputFiles(file('test.copc.laz',copc));await expect(panel).toContainText('COPC ·',{timeout:15000});
   await input.setInputFiles([file('ept.json',Buffer.from(JSON.stringify({dataType:'laszip',bounds:[0,0,0,1,1,1]}))),file('0-0-0-0.laz',laz)]);
   await expect(panel).toContainText('EPT · ô gốc');
+  const tileset=uri=>file('tileset.json',Buffer.from(JSON.stringify({asset:{version:'1.0'},root:{content:{uri}}})));
+  await input.setInputFiles([tileset('../0.glb'),file('0.glb',glbPoint())]);
+  await expect(panel.getByRole('alert')).toContainText('cùng thư mục');
+  await input.setInputFiles([tileset('0.glb'),file('0.glb',glbPoint())]);
+  await expect(panel).toContainText('3D Tiles · ô gốc · tọa độ cục bộ · 1 hiển thị');
   await input.setInputFiles(file('slow.las',las(120000)));
   await input.setInputFiles(file('new.las',las(7)));await expect(panel).toContainText('LAS · 7 hiển thị');
 });
@@ -58,11 +72,6 @@ test('EXT-08 · fixed-size triangular CDF1, local GLB positions, truncated input
   p=548;w(0,1,2);
   assert.deepEqual([...netcdf(v,100).faces],[0,1,2]);
   assert.throws(()=>netcdf(new DataView(b,0,512),100));
-  const doc=JSON.stringify({buffers:[{byteLength:12}],meshes:[{primitives:[{attributes:{POSITION:0}}]}],
-    accessors:[{componentType:5126,type:'VEC3',count:1,bufferView:0}],bufferViews:[{buffer:0,byteLength:12}]});
-  const l=Math.ceil(doc.length/4)*4;
-  const raw=Buffer.alloc(40+l,32);raw.write('glTF');raw.writeUInt32LE(2,4);raw.writeUInt32LE(raw.length,8);
-  raw.writeUInt32LE(l,12);raw.write('JSON',16);raw.write(doc,20);raw.writeUInt32LE(12,20+l);raw.writeUInt32LE(0x004e4942,24+l);
-  for(let j=0;j<3;j++)raw.writeFloatLE(j*2,28+l+j*4);
+  const raw=glbPoint();
   assert.deepEqual([...glb(new DataView(raw.buffer,raw.byteOffset,raw.length),100).points],[0,2,4]);
 });
