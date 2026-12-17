@@ -28,6 +28,8 @@ export type GisLayer = GisScope & {
   readable: boolean; canExport?:boolean; windowSource?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
+  // Catalog lifecycle and render capability for read-only references (SPEC 033); absent on local layers.
+  renderable?: boolean; state?: 'active'|'retired'|'not_ready';
 };
 export type AttributeCondition={field:string;op:string;value:boolean|string|number};
 // Typed filter AST of 0c49d376 queries/domain.rs. The server binds every value.
@@ -151,7 +153,8 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
     canExport:readable&&can('export')&&(actions===undefined||Array.isArray(actions)&&actions.includes('export')),
     readable, processable:readable&&row.lifecycle==='active'&&source.lifecycle==='active'&&source.validation_state==='ready', editable: canCreate || canGeometry || canDelete || canAttributes,
-    canAttributes, canCreate, canDelete, canGeometry,
+    canAttributes, canCreate, canDelete, canGeometry, renderable: can('render'),
+    state: row.lifecycle !== 'active' || source.lifecycle !== 'active' ? 'retired' : source.validation_state === 'ready' ? 'active' : 'not_ready',
     fields: items(schema.fields).map(f => ({
       id: text(f.field_id), name: text(f.name), type: text(f.type), nullable: f.nullable === true,
     })),
@@ -557,6 +560,16 @@ export class GisClient {
   async cadReference(scope:GisScope,id:string,v:number,signal:AbortSignal,georef?:Row){
     check(Number.isSafeInteger(v)&&v>0&&v<=2147483647);
     return this.request(projectPath(scope)+'/cad/documents/'+uuid(id)+'/versions/'+v+'/reference',signal,georef?{georef}:{});
+  }
+  // Read-only CAD handle ↔ GIS feature links of one stored version (OpenVietGis cad_feature_links).
+  async cadLinks(scope:GisScope,id:string,v:number,handle:string,signal:AbortSignal){
+    check(Number.isSafeInteger(v)&&v>0&&v<=2147483647&&/^[0-9A-F]{1,32}$/i.test(handle));
+    const rows=items(object(await this.request(projectPath(scope)+'/cad/documents/'+uuid(id)+'/versions/'+v+'/links?handle='+handle,signal)).items);
+    check(rows.length<=100);
+    return rows.map(row=>{
+      check(row.document_id===id&&row.version===v&&String(row.handle).toUpperCase()===handle.toUpperCase());
+      return {layerId:uuid(row.layer_id),layer:text(row.layer_name),featureId:featureId(row.feature_id),current:row.original_revision===true};
+    });
   }
   async lookup(scope:GisScope,query:string,kind:'all'|'feature'|'layer',signal:AbortSignal){
     const q=query.trim();
