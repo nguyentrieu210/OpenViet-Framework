@@ -126,7 +126,24 @@ Chưa đo.
 Chưa đo.
 
 ### Xử lý Windows: căn ảnh
-Chưa đo.
+Nhánh claude/flycam-perf-desktop-compute, mã ở commit 50a5159, main là origin/main cùng ngày (git archive). Bộ 27 ảnh 4000×3000 từ `bench_flight.py make DIR --count 27` (140 MB), chế độ cân bằng, chỉ căn ảnh, nhân release dựng từ cùng mã. Lệnh: `DATA=<bộ> PY=<python> OUT=<thư mục> [SRC=<tools/flycam của main>] [OMP=2] RUNS=3 tools/flycam/bench.sh <nhãn> <nhân> --mode balanced --phase align`, rồi `python tools/flycam/bench_flight.py table <OUT>/<nhãn>-*.json`. Main chạy với OMP 2 như Electron hiện tại; nhánh để flight.py tự đặt OMP bằng số luồng. Tải là tải 1 phút lúc bắt đầu từng lần.
+
+| Kịch bản | main | nhánh | Điều kiện |
+|---|---|---|---|
+| Số gốc chế độ nhanh (3 lần liền) | trung vị 130,6 s (120,0, 130,6, 132,5); 27/27, 0,246 px; giải mã 7,5 s, SIFT 33,8 s (146,6 CPU-s), ghép 26,4 s, mapping và undistort 64,8 s; 3 lần mất 388 s | | tải 4,6, 7,8, 7,9 |
+| Căn ảnh, 4 cặp xen kẽ, mỗi cặp bắt đầu khi tải < 8 | trung vị 116,6 s (110,5, 84,0, 122,7, 132,3); 4 luồng | trung vị 77,5 s (69,1, 97,9, 80,0, 75,1) = 0,67×; theo cặp 0,63, 1,17, 0,65, 0,57; 8 luồng, RAM trống 13240 đến 13687 MiB; 27/27, 0,2465 px (main 0,2463), điểm liên kết 30690 (main 30570) | tải main 5,3, 7,8, 7,8, 6,3; nhánh 6,7, 4,3, 7,0, 11,1 |
+| Gộp cả đợt trước (main 3 lần, nhánh 2 lần, lần thứ ba bị bỏ vì đĩa < 4,5 GB) | trung vị 7 lần 116,4 s | trung vị 6 lần 86,7 s = 0,74× | tải 2,9 đến 11,1 |
+| Từng bước, trung vị 4 cặp | giải mã 6,67 s (6,67 CPU-s); SIFT 35,5 s (145,7 CPU-s, đỉnh 2977 MiB); ghép 26,2 s; mapping và undistort 45,8 s | giải mã 0,68 s (3,75 CPU-s) = 0,10×; SIFT 21,0 s (133,7 CPU-s, đỉnh 5719 MiB); ghép 17,7 s; mapping và undistort 37,6 s | như trên |
+| Giải mã vi mô 27 ảnh về 1800 px, 3 lần | 1 luồng, giải mã đầy đủ: trung vị 8,61 s (8,6 CPU-s); số gốc trước đó 8,10 s | 8 luồng với draft (`read_photo`): trung vị 1,72 s (khoảng 4,3 CPU-s) = 0,20×; lệch trung bình 1,046 mức xám, p99 4 | tải 11 đến 14 |
+| OMP với 8 luồng (nhánh, 2 lần mỗi kiểu) | | OMP 2: 81,5, 63,0 s; OMP 8: 69,0, 71,0 s; cùng 27/27 và 0,2465 đến 0,2467 px | tải 5,3 đến 8,1 |
+| Bộ 27 ảnh có GPS (3 tuyến 9 ảnh, cách nhau 4 m), 1 lần mỗi bên, giữ CSDL ghép | ảnh liên tiếp: 104 cặp, 41 cặp giữa tuyến; 125,8 s, 27/27, 0,2461 px, 30568 điểm liên kết | cặp GPS: 156 cặp = 1,5×, 105 cặp giữa tuyến; 123,9 s, 27/27, 0,2461 px, 34058 điểm liên kết; 7 luồng vì RAM trống còn 8635 MiB | tải 6,4 và 7,7 |
+
+Ghi chú:
+- Giải mã vi mô 1 luồng của main quy ra 54 ảnh là 16,2 đến 17,2 CPU-s ở tải 11 đến 14, lệch −7% so với các lần đo của đợt kiểm tra ở tải 13,7 đến 15,6 (khoảng 17,4) nhưng +25% so với 12,9 s ở tải 4 đến 10. Bước giải mã trong chuỗi của main (6,67 s cho 27 ảnh) quy ra 13,3 s cho 54 ảnh, +11% so với 12,0 s của đợt kiểm tra.
+- Tổng CPU-s của hai bên gần bằng nhau (khoảng 320 đến 330); nhánh nhanh hơn nhờ dùng thêm nhân khi host còn nhân rảnh, nên tỉ lệ dao động theo tải của host dùng chung (cặp thứ hai 1,17×).
+- pycolmap 3.13 với SequentialPairingOptions mặc định (overlap 10, quadratic_overlap bật) chỉ ghép ảnh i với i+1, 2, 4, 8, 16, …: 104 cặp cho 27 ảnh, 261 cho 54. Số cặp GPS có cận dưới n × 10 ÷ 2, nên với 27 ảnh không thể ≤ 1,2× bản liên tiếp khi giữ k = 10. Đếm bằng SpatialPairGenerator và SequentialPairGenerator trên cùng bố cục: 54 ảnh 319 so với 261 (1,22×), 108 ảnh 637 so với 629 (1,01×), 216 ảnh 1273 so với 1473 (0,86×), 432 ảnh 2545 so với 3377 (0,75×); bộ 27 ảnh cho đúng 156 như lần chạy.
+- Trên bộ thử 8 ảnh, COLMAP căn 7/8 với 8 luồng và 8/8 với 1, 2, 4 luồng, ở cả main; kiểm thử so sánh EXIF và GPS dùng hồ sơ tùy chỉnh 2 luồng.
+- Chưa đo trên Windows và Electron thật, chưa đo đường CUDA và OpenCL (vẫn ghép liên tiếp).
 
 ### Xử lý Windows: sản phẩm và nhân
 Chưa đo.
