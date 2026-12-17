@@ -366,6 +366,52 @@ async fn memory_queries_reports_are_complete_typed_and_permission_scoped() {
 }
 
 #[tokio::test]
+async fn memory_report_over_byte_cap_fails_without_partial_total() {
+    // FR-001: one record larger than MAX_REPORT_BYTES is the smallest fixture over a cap.
+    let store = Arc::new(MemoryDocumentStore::new());
+    let service = service(store.clone());
+    let tenant = Uuid::new_v4();
+    let mut data = row("HUGE");
+    data["private_note"] = json!("x".repeat(ovf_engine::query::MAX_REPORT_BYTES));
+    store
+        .create(CreateDocumentParams {
+            marketplace_pin: None,
+            source: None,
+            tenant_id: tenant,
+            app: "data_test".into(),
+            doctype: "Entry".into(),
+            doctype_version: 1,
+            naming_series: None,
+            initial_workflow_state: None,
+            unique_values: vec![("code".into(), "HUGE".into())],
+            data,
+            actor_id: "admin".into(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    let report = service
+        .run_report(
+            &actor(tenant, "admin", Role::Admin),
+            ReportQuery {
+                app: "data_test".into(),
+                doctype: "Entry".into(),
+                aggregates: vec![ReportAggregate {
+                    field: Some("amount".into()),
+                    op: "sum".into(),
+                    alias: None,
+                }],
+                ..ReportQuery::default()
+            },
+        )
+        .await;
+    let Err(EngineError::BadRequest(message)) = report else {
+        panic!("an oversized report returned a result");
+    };
+    assert!(message.contains("no partial aggregate"), "{message}");
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable live PostgreSQL DATABASE_URL with NOBYPASSRLS"]
 async fn postgres_queries_reports_are_complete_typed_and_permission_scoped() {
     let store = PgDocumentStore::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
