@@ -22,15 +22,24 @@
 - `title_field`, when set, must reference a declared non-table field of the same DocType.
 - Supported `FieldType` variants:
   - `text`: single-line string.
-  - `textarea`: multi-line string.
+  - `textarea` and `rich_text`: multi-line string.
   - `integer`: signed 64-bit whole number.
   - `decimal`: exact base-10 numeric string (optional `scale` maximum fractional digits); binary floating-point JSON numbers are rejected.
   - `boolean`: JSON boolean.
   - `date`: strict ISO-8601 calendar date (`YYYY-MM-DD`), validated against real calendar month/day/leap-year rules.
+  - `datetime`: RFC 3339 timestamp with a timezone and at most microsecond precision.
+  - `time`: `HH:MM` or `HH:MM:SS`.
+  - `email`: one `local@domain.tld` address of at most 254 characters without whitespace or control characters.
+  - `url`: absolute `http` or `https` URL with a host and without embedded credentials.
+  - `phone`: 3..=40 characters of digits, spaces and `+ - ( ) .`, containing at least one digit.
+  - `color`: `#RRGGBB`.
+  - `json`: JSON object or array.
+  - `attach` and `image`: non-nil UUID of an uploaded attachment.
+  - `geolocation`: object with exactly `lat` (-90..=90) and `lon` (-180..=180).
   - `select`: string constrained to a non-empty list of unique non-empty `options`.
   - `link`: non-empty identifier string referencing `target_doctype` (`"DocType"` in the same app or `"app.DocType"` in the same app or a declared dependency).
   - `table`: ordered JSON array of child row objects referencing `child_doctype` (a registered DocType with `is_child == true`). Row errors report indexed field paths such as `items[0].amount_vnd`.
-- Optional field metadata (`description`, `default`, `read_only`, `in_list_view`, `unique`, `section`) informs UI rendering, uniqueness enforcement, and metadata inspection without relaxing server validation. `unique` is allowed only on scalar fields (`text`, `integer`, `date`, `link`). If `default` is supplied, it must satisfy the field's type constraints.
+- Optional field metadata (`description`, `default`, `read_only`, `in_list_view`, `unique`, `section`) informs UI rendering, uniqueness enforcement, and metadata inspection without relaxing server validation. `unique` is allowed only on `text`, `integer`, `date`, `datetime`, `time`, `email`, `phone` and `link` fields. If `default` is supplied, it must satisfy the field's type constraints.
 
 ## Validation and lifecycle
 
@@ -42,4 +51,4 @@
 
 - Development server endpoints expose read-only metadata (`/api/health`, `/api/apps`, `/api/doctypes`, `/api/doctypes/{app}/{name}`, `/api/openapi.json`) and stateless server-side payload validation (`POST /api/doctypes/{app}/{name}/validate`).
 - `AppRegistry::with_custom_doctypes` overlays validated tenant-scoped custom DocTypes under the `custom` app namespace with access to all registered base apps as dependencies, without mutating shared base metadata.
-- No persistent write endpoints are exposed until tenant isolation and authorization (SPEC 005) are enforced.
+- Persistent write endpoints exist only behind authentication, tenant isolation and authorization (SPEC 003 and SPEC 005).

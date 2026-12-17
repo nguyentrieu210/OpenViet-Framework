@@ -59,7 +59,7 @@ OpenVietFramework separates identity verification from business authorization. A
 - Authentication resolves the verified subject against its tenant directory on every request. An existing directory row overrides token capabilities; suspension, account type and role/profile changes apply to already-issued JWTs on the next request. Removing access retains a suspended row so that an old token cannot fall back to its original grants.
 - When no directory row exists, only built-in capabilities already asserted by the configured trusted identity provider are accepted for bootstrap. Unrecognized role names never become capabilities.
 - Tenant administrators manage versioned business role profiles with identifier, label, enabled status and an explicit set of built-in capability roles. Business role names participate in document/workflow rules; Cedar receives only their server-expanded capabilities. Profile writes use optimistic revisions and append immutable security history.
-- Directory changes append security history in the same transaction. A current administrator cannot suspend, remove or demote their own administrator membership through the directory API.
+- FR-001 Directory changes append security history in the same transaction. A current administrator cannot suspend, remove or demote their own administrator membership through the directory API.
 - A directory member is either `system` or `website`. Website members cannot obtain Workbench access or administrator capabilities, require explicit document permission grants, and are restricted to their own records. Identity registration does not create a system membership.
 
 ## Row scope and capability composition

@@ -17,10 +17,10 @@ PostgreSQL is the authoritative transactional datastore for OpenVietFramework do
 
 ## Row-Level Security and runtime privileges
 
-- All tables in `ovf` enable both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+- FR-001 All tables in `ovf` enable both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
 - Tenant policies require `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid` for both `USING` and `WITH CHECK`.
 - Every repository transaction sets `SELECT set_config('app.tenant_id', $1, true)` before reading or writing any row.
-- `PgDocumentStore::connect` checks `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user` and rejects connections from roles that can bypass RLS.
+- FR-002 `PgDocumentStore::connect` checks `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user` and rejects connections from roles that can bypass RLS.
 
 
 ## Platform security records and logical recovery
@@ -41,7 +41,7 @@ SPEC 026 defines the primary complete-backup flow using `ovf-tenant-archive/3`. 
 
 ## Bounded forward draft migrations
 
-POST /api/docs/{app}/{doctype}/migrate-drafts accepts explicit source_version and target_version plus 1–100 distinct rows containing id, expected_version and a data object. The request requires schema management, read, update and import access on a native DocType. No scripts or SQL are accepted. Signed packages use their own lifecycle. The target must be the current schema and higher than the source. With every draft locked in ID order, source schema and revision must still match. Unique reservations, document updates, migrate audit entries and document.updated outbox events commit or roll back together. A stale replay cannot overwrite subsequent edits. The client re-reads before retrying. This operation does not change the installation pin.
+FR-003 POST /api/docs/{app}/{doctype}/migrate-drafts accepts explicit source_version and target_version plus 1–100 distinct rows containing id, expected_version and a data object. The request requires schema management, read, update and import access on a native DocType. No scripts or SQL are accepted. Signed packages use their own lifecycle. The target must be the current schema and higher than the source. With every draft locked in ID order, source schema and revision must still match. Unique reservations, document updates, migrate audit entries and document.updated outbox events commit or roll back together. A stale replay cannot overwrite subsequent edits. The client re-reads before retrying. This operation does not change the installation pin.
 
 ## Version floor for installed native apps
 
@@ -53,6 +53,6 @@ For a compatible change, route writes to current instances, activate the floor a
 
 ## Readiness and failover
 
-GET /api/ready returns 200 when the configured document store passes its readiness probe within two seconds and 503 on an absent store, failed check or timeout. Responses are not cacheable. PostgreSQL requires a primary, writable session, active row security, document read, insert and update privileges and the soft deletion column. This predicate is a traffic hint. It neither writes tenant data nor certifies all schema migrations, external dependencies or tenant installation floors. The development memory store reports ready while the runtime is configured.
+FR-004 GET /api/ready returns 200 when the configured document store passes its readiness probe within two seconds and 503 on an absent store, failed check or timeout. Responses are not cacheable. PostgreSQL requires a primary, writable session, active row security, document read, insert and update privileges and the soft deletion column. This predicate is a traffic hint. It neither writes tenant data nor certifies all schema migrations, external dependencies or tenant installation floors. The development memory store reports ready while the runtime is configured.
 
 Replica-aware clients can retry reads and creation with the same idempotency key and exact body on a trusted peer after transport failures or HTTP 502, 503 or 504. Each origin is attempted at most once. Permission denials and version conflicts are final. A lost response for other mutations requires explicit reconciliation.

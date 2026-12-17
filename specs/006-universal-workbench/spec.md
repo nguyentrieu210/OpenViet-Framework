@@ -17,7 +17,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - The shell owns the shared navigation rail and Dockview host. Each installed application can declare independent business workspaces with its own panels, document types, initial split positions, toolbar, navigation and state provider.
 - Only trusted application bundles register components. Server metadata identifies documents and available applications.
 - Each visited workspace keeps its Dockview instance and draft state for the current signed-in session. Switching applications or business areas restores the active tab and split layout. Changing tenant or account discards the mounted workspaces.
-- Team chat and the assistant share the right edge. An explicit choice of panel, collapsed bubble and its position persist per browser, tenant and account. New messages never open a panel. No message or draft is stored in layout preferences. The shared room is for active internal members only. Named groups are restricted to invited members. Message bodies are plain text, separate from AI and absent from notification previews.
+- FR-001 Team chat and the assistant share the right edge. An explicit choice of panel, collapsed bubble and its position persist per browser, tenant and account. New messages never open a panel. No message or draft is stored in layout preferences. The shared room is for active internal members only. Named groups are restricted to invited members. Message bodies are plain text, separate from AI and absent from notification previews.
 - The signed-in Framework shell keeps one assistant on the right across home, Cloud and application workspaces. It can collapse and becomes a drawer on narrow screens. Table tools remain bound to the active form. The Cloud library and application marketplace are pages within the shell. Opening either retains visited workspaces and does not create utility tabs.
 - My Work has one list and inspector on the Framework page and in restored workspaces. Retire legacy detail and recent-work tabs on restore. Keep recently opened items in the list. Preserve other saved panels.
 - The personal portal and notification bell share the same inbox and read status. When the inbox is visible, the bell focuses it. Portal-only accounts keep notification access without loading an application workspace.
@@ -29,7 +29,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - Selection is limited to visible IDs and versions on the current page. Export selected rows through the authorized export endpoint. A confirmed batch update skips locked, unchanged and unique fields, reports failures by document and never retries conflicts automatically. Column order and density persist on this browser per tenant, user, app and document type.
 - Trusted field renderers use field types, layout overrides, workflow, visible fields and document permissions for the grid, filters, editor and actions. A row supports Enter, Shift+F10 and quick preview. Ctrl+Shift+F searches, Alt+N creates and Ctrl+S saves the active editable document. Unsaved data stays in memory and must never be written to layout storage.
 - The authenticated assistant uses one input for navigation, scoped read-only work summaries, explicit memory and chat. Only current registered navigation targets may be opened. Model output is text and cannot execute commands. Local lookups and commands stay out of model context and chat archives.
-- Saved notes and optional recent Cloud chat history are encrypted and isolated by verified account, tenant and member. External API keys cannot access memory. Personal providers never receive Cloud history or notes. Clearing a conversation preserves explicit notes, which can be removed individually.
+- FR-002 Saved notes and optional recent Cloud chat history are encrypted and isolated by verified account, tenant and member. External API keys cannot access memory. Personal providers never receive Cloud history or notes. Clearing a conversation preserves explicit notes, which can be removed individually.
 - Layout persistence is scoped by tenant, user, application and workspace. Draft values stay in memory and are excluded from layout storage.
 
 ## Panel and tab invariants
@@ -42,7 +42,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 ## Layout persistence
 
 - Dockview layout state persists in client storage scoped by workspace and user identifier inside a versioned payload.
-- On startup, persisted layout is restored only if valid and compatible with registered panel types; corrupt, unknown, or empty layouts fall back cleanly to the default Overview tab without crashing.
+- FR-003 On startup, persisted layout is restored only if valid and compatible with registered panel types; corrupt, unknown, or empty layouts fall back cleanly to the default Overview tab without crashing.
 - Users can explicitly reset the workspace layout to its default state via the command registry.
 
 ## Keyboard navigation and responsiveness
@@ -53,7 +53,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 
 ## Reusable workbench package and DocType Builder
 
-- `@openviet-framework/workbench` exports the reusable Dockview shell (`WorkbenchApp`), registries, and standard panels (`OverviewPanel`, `DocTypePanel`, `DocTypeBuilderPanel`, `OutboxPanel`, `CommandPalette`, `SessionDialog`) with typed extension hooks (`brandName`, `extraPanels`, `extraNavItems`, `extraCommands`) so downstream application suites (such as `OpenViet-ERP`) mount domain panels without duplicating workbench shell code.
+- `@openviet-framework/workbench` exports the reusable shell (`ApplicationShell`, `WorkbenchApp`), its context, the command and metadata registries, and shared document helpers (creation dialog, lookup and money fields). Standard panels such as the DocType, DocType Builder and Outbox panels stay internal and are opened through registered commands. Downstream application suites (such as `OpenViet-ERP`) mount domain UI through typed `WorkbenchAppProps` hooks (`brandName`, `extensions`, `workspaces`, `applicationWorkspaces`) without duplicating workbench shell code.
 - The built-in `DocTypeBuilderPanel` enables authenticated tenant administrators to define and register custom DocTypes (`POST /api/custom-doctypes`) and immediately open them in the Workbench.
 
 
@@ -106,4 +106,4 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 
 ## Same-origin GIS project mode
 
-A tenant opted into hosted PostGIS opens the shared project panels in the existing workbench, with no second app shell or GIS login. A configured service runtime retains precedence even when stopped. The deployment selector is only a UI hint. The session service must validate the Framework principal and the pinned tenant independently on each request and preserve GIS permissions. Activation requires explicit consent from the pre-bound owner. Never fall back to local files on a failed or revoked session.
+FR-004 A tenant opted into hosted PostGIS opens the shared project panels in the existing workbench, with no second app shell or GIS login. A configured service runtime retains precedence even when stopped. The deployment selector is only a UI hint. The session service must validate the Framework principal and the pinned tenant independently on each request and preserve GIS permissions. Activation requires explicit consent from the pre-bound owner. Never fall back to local files on a failed or revoked session.
