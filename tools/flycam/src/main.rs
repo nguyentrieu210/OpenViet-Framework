@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, BufWriter, Read, Write},
+    sync::atomic::AtomicBool,
 };
 type XYZ = [f64; 3];
 #[derive(Deserialize)]
@@ -48,6 +49,9 @@ struct Request {
     #[serde(default)]
     gps: Vec<(usize, XYZ)>,
     grid: Option<(f64, f64, f64, u32, u32)>,
+    /// Thread budget of the job; every core when absent.
+    #[serde(default)]
+    threads: Option<usize>,
 }
 fn align(q: &Request) -> Result<Value, String> {
     if q.marks.is_empty() {
@@ -181,7 +185,21 @@ fn surface(q: &Request, grid: Grid) -> Result<Value, String> {
             rgb,
         })
         .collect::<Vec<_>>();
-    let rgba = ortho::render(grid, &dem, &images, None, 32 << 20, 1_024_000_000)
+    let threads = q
+        .threads
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let rgba = ortho::Renderer::new(threads.clamp(1, 32))
+        .and_then(|r| {
+            r.render(
+                grid,
+                &dem,
+                &images,
+                None,
+                32 << 20,
+                1_024_000_000,
+                &AtomicBool::new(false),
+            )
+        })
         .map_err(|e| format!("render {e:?}"))?;
     write("ortho.rgba", &rgba)?;
     let model = mesh::terrain(

@@ -343,7 +343,12 @@ end_header
                         scratch / f"{j}.rgb"
                     )
                 stats = kernel(
-                    dict(views=selected, grid=[x1, y1, gsd, tw, th]), scratch
+                    dict(
+                        views=selected,
+                        grid=[x1, y1, gsd, tw, th],
+                        threads=profile["threads"],
+                    ),
+                    scratch,
                 )
                 rgba = np.fromfile(scratch / "ortho.rgba", "u1").reshape(th, tw, 4)
                 covered += np.count_nonzero(
