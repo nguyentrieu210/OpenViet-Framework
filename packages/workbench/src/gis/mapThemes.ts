@@ -69,7 +69,7 @@ function validDisplay(value:Record<string,unknown>){
     if(!v||typeof v!=='object')return false;
     const c=v as Record<string,unknown>;
     if(!Object.keys(c).every(k=>['field','mode','keys','edges','colors'].includes(k))||
-       typeof c.field!=='string'||!['category','equal','quantile'].includes(String(c.mode))||
+       typeof c.field!=='string'||!['category','equal','quantile','jenks','stddev','pretty'].includes(String(c.mode))||
        !Array.isArray(c.keys)||c.keys.length>32||!c.keys.every(k=>typeof k==='string'&&/^(null|[0-9a-f]{16})$/.test(k))||
        !Array.isArray(c.edges)||c.edges.length>10||!c.edges.every(Number.isFinite)||
        !Array.isArray(c.colors)||c.colors.length>33||!c.colors.every(color=>typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color)))return false;

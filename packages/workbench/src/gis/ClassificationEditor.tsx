@@ -7,6 +7,8 @@ import type {StylePatch} from './mapLabels';
 import type {LayerState} from './useProject';
 import './classification.css';
 
+const ranges={equal:'Khoảng đều',quantile:'Phân vị',jenks:'Ngắt tự nhiên (Jenks)',stddev:'Độ lệch chuẩn',pretty:'Số tròn'};
+
 export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:StylePatch)=>void}){
   const c=classesFor(row);
   const [error,report]=useState('');
@@ -29,8 +31,8 @@ export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:St
       onChange={e=>change(e.target.value as Classes['mode']|'single')}>
       <option value="single">Ký hiệu đơn</option>
       <option value="category" disabled={!row.features.length||!row.meta.fields.length}>Phân loại theo giá trị</option>
-      <option value="equal" disabled={!row.features.length||!numeric.length}>Khoảng đều</option>
-      <option value="quantile" disabled={!row.features.length||!numeric.length}>Phân vị</option>
+      {Object.entries(ranges).map(([value,title])=>
+        <option key={value} value={value} disabled={!row.features.length||!numeric.length}>{title}</option>)}
     </select></label>
     {error&&<small role="alert">{error}</small>}
     {c&&<>

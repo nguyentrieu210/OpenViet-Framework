@@ -14,6 +14,8 @@ test('STYLE-09 · gear edits a single layer without opening either property view
     await dock.locator('summary').filter({hasText:'Lọc và mức zoom'}).click();
   };
   await open();
+  const [box,map]=await Promise.all([dock.boundingBox(),page.locator('.ovg-surface').first().boundingBox()]);
+  assert.ok(box.x>=map.x+map.width-2,'Kiểu lớp opens to the right of the map');
   await dock.getByLabel('Màu ký hiệu').fill('#658733');
   await dock.getByLabel('Trường lọc').selectOption('name');
   await dock.getByLabel('Điều kiện lọc').selectOption('equals');

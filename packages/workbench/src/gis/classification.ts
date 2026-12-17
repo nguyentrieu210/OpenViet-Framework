@@ -1,6 +1,7 @@
 import type {LayerState} from './useProject';
 
-type Mode='category'|'equal'|'quantile';
+type Mode='category'|'equal'|'quantile'|'jenks'|'stddev'|'pretty';
+const ranged=(m:unknown):m is Mode=>['equal','quantile','jenks','stddev','pretty'].includes(m as string);
 export type Classes={mode:Mode;field:string;keys:string[];edges:number[];colors:string[]};
 type Bucket={name:string;color:string;count:number};
 const palette=['#1475ca','#dc7230','#199665','#9956cc','#c13962','#188d9e','#aa8410','#574ac9'];
@@ -31,9 +32,54 @@ export function classesFor(row:LayerState):Classes|undefined{
   if(mode==='category'){
     if(edges.length||!keys.length||keys.length>32||colors.length!==keys.length+1||
       new Set(keys).size!==keys.length||!keys.every(k=>typeof k==='string'&&/^(null|[a-f0-9]{16})$/.test(k)))return;
-  }else if((mode!=='equal'&&mode!=='quantile')||!numericField(f)||keys.length||edges.length<2||
-    edges.length>10||colors.length!==edges.length||!edges.every((n,i)=>finite(n)&&(!i||n>edges[i-1]||edges.length===2&&n===edges[0])))return;
+  }else if(!ranged(mode)||!numericField(f)||keys.length||edges.length<2||
+    edges.length>10||colors.length!==edges.length||!edges.every((n,i)=>finite(n)&&(!i||n>edges[i-1]||i===1&&n===edges[0])))return;
   return {mode,field,keys,edges,colors};
+}
+// Jenks, standard deviation and pretty breaks from OpenVietGis 0c49d376 symbology/graduated.ts.
+// Jenks keeps a lowest class that holds only the minimum, as QgsClassificationJenks does.
+function jenks(sorted:number[],k:number){
+  // O(k·n²): QGIS 3.44 classifies up to 3000 values exactly. Larger layers use an even sample with both ends.
+  const data=sorted.length>3000?Array.from({length:3000},(_,i)=>sorted[Math.round(i*(sorted.length-1)/2999)]):sorted;
+  const n=data.length;
+  if(n<=k)return [data[0],...data];
+  const lower=Array.from({length:n+1},()=>new Array<number>(k+1).fill(0));
+  const cost=Array.from({length:n+1},(_,i)=>new Array<number>(k+1).fill(i>1?Infinity:0));
+  for(let j=1;j<=k;j++)lower[1][j]=1;
+  for(let l=2;l<=n;l++){
+    let s1=0,s2=0,variance=0;
+    for(let m=1;m<=l;m++){
+      const i3=l-m+1,x=data[i3-1],i4=i3-1;
+      s1+=x;s2+=x*x;variance=s2-s1*s1/m;
+      if(i4)for(let j=2;j<=k;j++)if(cost[l][j]>=variance+cost[i4][j-1]){lower[l][j]=i3;cost[l][j]=variance+cost[i4][j-1]}
+    }
+    lower[l][1]=1;cost[l][1]=variance;
+  }
+  const out=new Array<number>(k+1);
+  out[0]=data[0];out[k]=data[n-1];
+  for(let j=k,at=n;j>=2;j--){out[j-1]=data[Math.max(0,lower[at][j]-2)];at=lower[at][j]-1}
+  return out;
+}
+// Mean ± s·σ with the smallest s on a fixed ladder that gives at most k classes.
+function deviation(v:number[],k:number){
+  const lo=v[0],hi=v[v.length-1],mean=v.reduce((a,b)=>a+b,0)/v.length;
+  const sd=Math.sqrt(v.reduce((a,b)=>a+(b-mean)**2,0)/v.length);
+  for(const s of [.25,.5,1,2,3,5,10]){
+    const step=sd*s,first=Math.floor((lo-mean)/step)+1,last=Math.ceil((hi-mean)/step)-1;
+    if(last-first+2<=k)return [lo,...Array.from({length:Math.max(0,last-first+1)},(_,i)=>mean+(first+i)*step),hi];
+  }
+  return [lo,hi];
+}
+// A 1, 2 or 5 × 10ⁿ step covering [lo, hi] in at most k classes.
+function pretty(lo:number,hi:number,k:number){
+  const unit=10**Math.floor(Math.log10((hi-lo)/k));
+  for(let i=0;i<12;i++){
+    const step=[1,2,5][i%3]*unit*10**Math.floor(i/3),a=Math.floor(lo/step),b=Math.ceil(hi/step);
+    if(b-a>k)continue;
+    const digits=Math.min(15,Math.max(0,-Math.floor(Math.log10(step))+1));
+    return Array.from({length:b-a+1},(_,j)=>Number(((a+j)*step).toFixed(digits)));
+  }
+  return [lo,hi];
 }
 function ramp(i:number,n:number){
   const t=i/Math.max(1,n-1);
@@ -58,12 +104,17 @@ export function generate(row:LayerState,mode:Mode,field:string,steps=5):Classes|
     const data=values.map(number).filter(finite).sort((a,b)=>a-b);
     if(!data.length||!Number.isInteger(steps)||steps<2||steps>9)return;
     const lo=data[0],hi=data[data.length-1];
-    edges.push(lo);
-    for(let i=1;i<steps;i++){
-      const x=mode==='equal'?lo+(hi-lo)*i/steps:data[Math.round((data.length-1)*i/steps)];
-      if(finite(x)&&x>edges[edges.length-1]&&x<hi)edges.push(x);
+    const cuts=lo===hi||mode==='equal'||mode==='quantile'?undefined:
+      mode==='jenks'?jenks(data,steps):mode==='stddev'?deviation(data,steps):pretty(lo,hi,steps);
+    if(cuts)edges.push(...cuts.filter((x,i)=>!i||x>cuts[i-1]||i===1&&x===cuts[0]));
+    else{
+      edges.push(lo);
+      for(let i=1;i<steps;i++){
+        const x=mode==='equal'?lo+(hi-lo)*i/steps:data[Math.round((data.length-1)*i/steps)];
+        if(finite(x)&&x>edges[edges.length-1]&&x<hi)edges.push(x);
+      }
+      edges.push(hi);
     }
-    edges.push(hi);
     for(let i=0;i<edges.length-1;i++)colors.push(ramp(i,edges.length-1));
   }
   colors.push('#788493');
