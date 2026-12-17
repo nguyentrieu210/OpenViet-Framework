@@ -39,7 +39,8 @@
     "colmap-wasm": "0.1.0",
     "delaunator": "5.0.1",
     "ml-matrix": "6.12.1",
-    "proj4": "2.23.0"
+    "proj4": "2.23.0",
+    "geotiff": "3.0.5"
   },
   "devDependencies": {
     "@types/d3-geo": "^3.1.1",

@@ -42,6 +42,9 @@ export type Result = {
     threads: number;
     stage: string;
     pairs: string;
+    focalSource?: 'user' | 'exif' | 'estimated';
+    pairing?: 'sequence' | 'gps' | 'all';
+    freeMiB?: number;
   };
   fit: {
     mode: string;
@@ -51,7 +54,11 @@ export type Result = {
     z?: number;
     rejected?: string[];
     residuals?: { id: string; distance_m: number }[];
+    /** Residuals in metres in the result system (SPEC 116). */
+    markers?: { id: string; role: 'control' | 'check'; dx: number; dy: number; dz: number; rays: number }[];
+    cameras?: { index: number; dx: number; dy: number; dz: number }[];
   };
+  stages?: { name: string; seconds: number }[];
   grid?: { left: number; top: number; gsd: number; width: number; height: number };
   warnings: string[];
   points: number[][];
@@ -110,5 +117,19 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     )
   )
     throw Error('Kết quả bản đồ thiếu định vị, không đạt kiểm tra hoặc sai lưới đo.');
+  // SPEC 116 fields are optional; when present they must be well formed.
+  const table = (a: unknown, row: (x: Record<string, unknown>) => boolean) =>
+    a === undefined || (Array.isArray(a) && a.every((x) => x && typeof x === 'object' && row(x)));
+  const finite = (x: Record<string, unknown>, ...k: string[]) => k.every((key) => Number.isFinite(x[key]));
+  const count = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
+  if (
+    !table(v.stages, (x) => typeof x.name === 'string' && !!x.name && finite(x, 'seconds') && (x.seconds as number) >= 0) ||
+    !table(v.fit.markers, (x) => typeof x.id === 'string' && ['control', 'check'].includes(x.role as string) && finite(x, 'dx', 'dy', 'dz') && count(x.rays)) ||
+    !table(v.fit.cameras, (x) => count(x.index) && finite(x, 'dx', 'dy', 'dz')) ||
+    ![undefined, 'user', 'exif', 'estimated'].includes(v.config.focalSource) ||
+    ![undefined, 'sequence', 'gps', 'all'].includes(v.config.pairing) ||
+    (v.config.freeMiB !== undefined && !(Number.isFinite(v.config.freeMiB) && v.config.freeMiB >= 0))
+  )
+    throw Error('Bảng báo cáo (thời gian, sai số mốc, sai số camera hoặc cấu hình) sai dạng.');
   return v;
 }
