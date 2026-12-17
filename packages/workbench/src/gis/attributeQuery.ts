@@ -1,4 +1,4 @@
-import type {AttributeOptions,GisClient,GisFeature,GisField,GisLayer,GisScope} from './api';
+import type {AttributeCondition,AttributeFilter,GisClient,GisFeature,GisField,GisLayer,GisScope} from './api';
 
 export type Result=Awaited<ReturnType<GisClient['attributePage']>>;
 export type QueryMode='replace'|'add'|'remove'|'intersect'|'invert';
@@ -12,7 +12,7 @@ export function formatAttribute(value:unknown){
   return String(value);
 }
 
-export function condition(field:GisField,op:string,raw:string):NonNullable<AttributeOptions['filter']>{
+export function condition(field:GisField,op:string,raw:string):AttributeCondition{
   const id=field.id;
   if(op==='null'||op==='present'){
     valid(field.nullable,'Trường không nhận NULL.');
@@ -33,6 +33,19 @@ export function condition(field:GisField,op:string,raw:string):NonNullable<Attri
   }
   valid(op!=='contains'||(field.type==='text'&&!!raw),'Cần chuỗi để tìm.');
   return {field:id,op,value};
+}
+
+export type Clause={field:string;op:string;raw:string;negate:boolean};
+// Rows of 0c49d376 query-filters: one node or an AND/OR group, NOT per row. Rows without a field are skipped.
+export function expression(fields:GisField[],clauses:Clause[],join:'and'|'or'):AttributeFilter|undefined{
+  const nodes=clauses.filter(c=>c.field).map(c=>{
+    const field=fields.find(f=>f.id===c.field);
+    if(!field)throw Error('Trường lọc không còn trong schema.');
+    const node=condition(field,c.op,c.raw);
+    return c.negate?{op:'not' as const,condition:node}:node;
+  });
+  valid(nodes.length<=6,'Tối đa 6 điều kiện.');
+  return nodes.length>1?{op:join,conditions:nodes}:nodes[0];
 }
 
 export function rectangle(text:string,predicate:string){

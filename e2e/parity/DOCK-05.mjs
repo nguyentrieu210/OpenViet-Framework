@@ -63,3 +63,27 @@ test('DOCK-05 · identically named siblings keep independent state after save an
   await expect(page.locator('[data-tree-layer]').first()).toHaveAttribute('data-tree-layer',a.wire.id);
   await expect(page.locator('[data-tree-layer]').last()).toHaveAttribute('data-tree-layer',b.wire.id);
 });
+
+test('DOCK-05 · legacy UP and DOWN move only the active layer from Ctrl+K',async t=>{
+  const {page,find,input,service}=await session(t);
+  const [a,b]=service.layers.map(l=>l.wire.id);
+  const order=()=>page.locator('[data-tree-layer]').evaluateAll(rows=>rows.map(r=>r.dataset.treeLayer));
+  const up='dialog[open] [data-command="gis:layer.up"]';
+  await expect.poll(order).toEqual([a,b]);
+  await find('UP');
+  await expect(page.locator(up)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(input).toBeHidden();
+  await page.locator('[data-tree-layer="'+b+'"]').click();
+  await expect(page.locator('.gis-layer[data-active=true] strong')).toHaveText('Ranh giới');
+  await expect((await find('UP')).first()).toHaveAttribute('data-command','gis:layer.up');
+  await page.keyboard.press('Enter');
+  await expect.poll(order).toEqual([b,a]);
+  await expect(page.getByLabel('Hiển thị Ranh giới',{exact:true})).toBeChecked();
+  await find('UP');
+  await expect(page.locator(up)).toHaveCount(0);
+  await expect((await find('DOWN')).first()).toHaveAttribute('data-command','gis:layer.down');
+  await page.keyboard.press('Enter');
+  await expect.poll(order).toEqual([a,b]);
+  await expect(page.locator('.gis-layer[data-active=true] strong')).toHaveText('Ranh giới');
+});

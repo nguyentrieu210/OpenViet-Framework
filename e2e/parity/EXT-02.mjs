@@ -13,12 +13,13 @@ test('EXT-02 · reject stale or out-of-domain fixes and prepare a scoped ERP han
   const path=projectLink({organizationId,projectId},true);
   assert.equal(path,'/app?app=openviet_erp&module=gis-expenses&ovg_org='+organizationId+'&ovg_project='+projectId);
 });
-test('EXT-02 · GPS on request only, denial then preview without automatic write',async t=>{
+test('EXT-02 · GPS on request only, denial and no signal then preview without automatic write',async t=>{
   const {page,button}=await session(t);
   await page.evaluate(()=>{
     window.requests=0;
     Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition(ok,fail){
-      if(!window.requests++)return fail({code:1});
+      const n=window.requests++;
+      if(n<2)return fail({code:n+1});
       ok({coords:{longitude:108.438,latitude:11.942,accuracy:8},timestamp:Date.now()});
     }}});
   });
@@ -29,6 +30,8 @@ test('EXT-02 · GPS on request only, denial then preview without automatic write
   assert.equal(await page.evaluate(()=>window.requests),0);
   await button('Lấy vị trí hiện tại').click();
   await expect(panel).toContainText('chưa cấp quyền');
+  await button('Lấy vị trí hiện tại').click();
+  await expect(panel).toContainText('Không nhận được tín hiệu');
   await button('Lấy vị trí hiện tại').click();
   await expect(panel).toContainText('±8 m');
   await button('Tạo điểm GPS').click();

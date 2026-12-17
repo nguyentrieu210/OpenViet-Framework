@@ -95,3 +95,13 @@ export function identify(shape:Shape,p:XY,screen:(p:XY)=>XY,radius=5,width=2){
   return shape.lines.some(nearEdge)||shape.polygons.some(rings=>rings.some(nearEdge)||
     rings.reduce((odd,ring)=>odd!==inside(p,ring.map(screen)),false));
 }
+
+// WGS 84 query polygon as in 0c49d376 selectionPolygon: 3–256 vertices, closed here, no self-crossing.
+export function queryPolygon(text:string,predicate:string){
+  const ring=text.trim().split(/\s*[;\n]\s*/).filter(Boolean).map(p=>p.split(/[\s,]+/).map(Number) as XY);
+  const first=ring[0],end=ring.at(-1);
+  if(ring.length>3&&first[0]===end![0]&&first[1]===end![1])ring.pop();
+  if(!ring.every(p=>p.length===2&&Math.abs(p[0])<=180&&Math.abs(p[1])<=85.05112878)||!simpleRegion(ring,256,1e-12))
+    throw Error('Nhập 3–256 đỉnh kinh độ, vĩ độ WGS 84, mỗi đỉnh một dòng, không tự cắt.');
+  return {predicate,crs_code:4326,geometry:{type:'Polygon',coordinates:[[...ring,ring[0]]]}};
+}

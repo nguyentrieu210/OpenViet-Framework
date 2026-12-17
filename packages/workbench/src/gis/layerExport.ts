@@ -69,15 +69,16 @@ export type Format=keyof typeof formats;
 export function encode(format:Format,features:GisFeature[],fields:string[],project?:(p:XY)=>XY){
   const doc='<?xml version="1.0" encoding="UTF-8"?>';
   if(format==='geojson')return new Blob([JSON.stringify({type:'FeatureCollection',features})],{type:'application/geo+json'});
+  // Prefix reserved columns until they no longer collide with a layer field.
+  const free=(name:string)=>{while(fields.includes(name))name='_'+name;return name};
   if(format==='csv'){
-    const header=['_id','_wkt'];
-    for(let i=0;i<2;i++)while(fields.includes(header[i]))header[i]='_'+header[i];
-    const rows=[[...header,...fields],...features.map(f=>[f.id,wkt(f.geometry),...fields.map(k=>f.properties[k])])];
+    const rows=[[free('_id'),free('_wkt'),...fields],...features.map(f=>[f.id,wkt(f.geometry),...fields.map(k=>f.properties[k])])];
     return new Blob(['\ufeff',rows.map(row=>row.map(csv).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   }
   const title=(f:GisFeature)=>'<name>'+xml(f.properties.name??f.id)+'</name>';
   if(format==='kml'){
-    const content=features.map(f=>'<Placemark>'+title(f)+'<ExtendedData>'+fields.map(k=>'<Data name="'+xml(k)+'"><value>'+
+    const id='<Data name="'+xml(free('_id'))+'"><value>';
+    const content=features.map(f=>'<Placemark>'+title(f)+'<ExtendedData>'+id+xml(f.id)+'</value></Data>'+fields.map(k=>'<Data name="'+xml(k)+'"><value>'+
       xml(f.properties[k])+'</value></Data>').join('')+'</ExtendedData>'+kml(f.geometry)+'</Placemark>').join('');
     return new Blob([doc,'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',content,'</Document></kml>'],{type:'application/vnd.google-earth.kml+xml'});
   }
@@ -100,7 +101,8 @@ export function encode(format:Format,features:GisFeature[],fields:string[],proje
   const pairs=project?['0','SECTION','2','HEADER','9','$INSUNITS','70','6','0','ENDSEC','0','SECTION','2','ENTITIES']:['0','SECTION','2','ENTITIES'];
   const vertex=(kind:string,p:XY)=>{
     const [x,y]=project?project(p):p;
-    pairs.push('0',kind,'8','0','10',String(x),'20',String(y),'30','0');
+    // XY only. A Z group makes readers such as QGIS report every entity as 3D.
+    pairs.push('0',kind,'8','0','10',String(x),'20',String(y));
   };
   for(const {shape} of shapes){
     for(const p of shape.points)vertex('POINT',p);

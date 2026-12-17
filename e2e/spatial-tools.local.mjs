@@ -537,6 +537,9 @@ try{
     await expect(online.locator('.ovg-map[data-space]')).toHaveCount(0);
     // Stall every new level. The loaded, geometrically aligned level must
     // remain in the DOM until its replacement has painted, in both directions.
+    // Chromium paints cells this page already loaded without a request, so
+    // both steps go to levels not seen yet, then the scale is restored.
+    const scale=online.getByLabel('Mẫu số tỷ lệ'),initial=await scale.inputValue();
     for(const factor of [.35,1/.35]){
       const sample=tiles.locator('image[data-loaded]').first();
       const original=await sample.elementHandle();
@@ -544,9 +547,8 @@ try{
       const gate=new Promise(r=>resume=r);
       const hold=async r=>{await gate;await r.fulfill({body:image,contentType:'image/jpeg'})};
       await online.route('https://mt0.google.com/**',hold);
-      const scale=online.getByLabel('Mẫu số tỷ lệ');
       try{
-        await scale.fill(String(Math.round(Number(await scale.inputValue())*factor)));
+        await scale.fill(String(Math.round(Number(initial)*factor)));
         await scale.press('Enter');
         const prev=online.getByTestId('gis-previous-tiles');
         await expect(prev.locator('image[data-loaded]').first()).toBeVisible();
@@ -556,6 +558,7 @@ try{
       await expect(online.getByTestId('gis-previous-tiles')).toHaveCount(0);
       await expect(sample).toBeVisible();
     }
+    await scale.fill(initial);await scale.press('Enter');
     console.log('Zoom in and out retain loaded imagery during stalled tile requests.');
     const first=online.getByRole('toolbar',{name:'Dự án GIS'}).locator('[data-band]').first();
     await onlineButton('Di chuyển cụm Biên tập').dragTo(first,{targetPosition:{x:3,y:6}});
@@ -1161,6 +1164,10 @@ try{
   await expect(baseLayer).toHaveValue('google-satellite');
   // One broken cell must not clear all of the satellite images.
   await baseLayer.selectOption('off');
+  // Move two levels in so the cells are new to this document and reach the route.
+  const denominator=online.getByLabel('Mẫu số tỷ lệ');
+  await denominator.fill(String(Math.round(Number(await denominator.inputValue())/4)));
+  await denominator.press('Enter');
   let missing='';
   await online.route('https://mt0.google.com/**',r=>{
     missing||=r.request().url();

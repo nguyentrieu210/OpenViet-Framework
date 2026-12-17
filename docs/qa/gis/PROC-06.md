@@ -9,3 +9,5 @@ Nhật ký trong thẻ trình duyệt chỉ chứa mã và hàm băm. Mỗi bư�
 Chưa đối chiếu mô hình raster, hai người thật đồng thời và khôi phục khi mất hẳn bộ nhớ phiên.
 
 T150 Khôi phục sơ đồ đã lưu sau F5 bằng MODELER qua Ctrl+K. Không tự chạy mô hình.
+
+Đợt proc-output trên f54fefb: ca trình duyệt lưu mô hình phiên bản 1, máy chủ giả trả 409 khi cập nhật vì phiên bản đã lên 2. Giao diện báo phiên bản đã đổi, không ghi đè, danh sách đọc lại v2, rồi Lưu bản sao tạo mô hình mới. Bản sao giữ nguyên tên đang sửa.

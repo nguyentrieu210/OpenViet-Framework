@@ -9,7 +9,9 @@ test('COLLAB-06 · official registry, transition, inspect permissions and deacti
   const old={...base,id:id(),version:'1'},next={...base,id:id()},manifests=[old],calls=[];
   const row={id:id(),manifest_id:old.id,manifest_version:'1',extension_key:base.extension_key,revision:1,status:'active'};
   await page.route('**/extensions/**',r=>{
-    const q=r.request(),leaf=new URL(q.url()).pathname.split('/').pop();
+    const q=r.request(),path=new URL(q.url()).pathname,leaf=path.split('/').pop();
+    // Activation state is per project; only the organization catalog is shared.
+    if(path.includes('/activations'))assert.ok(path.includes('/projects/'+service.projects[0].id+'/extensions/activations'),path);
     if(q.method()==='GET')return r.fulfill({json:{items:({official:[base],manifests,activations:[row]})[leaf]}});
     assert.ok(q.headers()['x-openvietgis-csrf']);calls.push(leaf);
     if(leaf==='register')manifests.push(next);

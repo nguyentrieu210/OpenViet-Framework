@@ -24,7 +24,8 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
     '- [ ] T001 FR-001 `source` | check: fixture',
     '- [ ] T002 FR-001 Extra DO_NOT_FORWARD `other` | check: linked',
     '- [x] T003 FR-001 `other` | check: already',
-    '- [ ] T004 FR-0011 `other` | check: different'
+    '- [ ] T004 FR-0011 `other` | check: different',
+    ...['T005','T006','T007','T008','T009','T010'].map(id=>'- [ ] '+id+' FR-001 `other` | check: sibling')
   ].join('\n'));
   const patch=command=>JSON.parse(run(['hook'],JSON.stringify({hook_event_name:'PreToolUse',cwd,tool_input:{command}})).stdout||'{}').hookSpecificOutput?.permissionDecision;
   const valid='*** Update File: source';
@@ -48,7 +49,8 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   for(const name of ['SessionStart','SubagentStart','UserPromptSubmit','Stop','SubagentStop']){
     const event=hook(name),guide=event.reason??event.hookSpecificOutput.additionalContext;
     assert.ok(guide.includes('T002 FR-001 specs/test/tasks.md:2'));
-    assert.doesNotMatch(guide,/T003|T004|DO_NOT_FORWARD/);
+    assert.doesNotMatch(guide,/T003|T004|T010|DO_NOT_FORWARD/);
+    assert.match(guide,/stage cả đợt, chạy review ready/);
   }
   assert.equal(hook('Stop').decision,'block');
   assert.equal(hook('SubagentStop').decision,'block');
@@ -59,8 +61,14 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.equal(review('blocked'),0);assert.equal(hook('Stop').decision,undefined);assert.equal(verify(),1);
   assert.equal(review('ready'),0);assert.equal(shell('pnpm test'),undefined);
   file('check.mjs','process.exit(1)');assert.equal(verify(),1);assert.equal(commit(),1);
-  file('check.mjs','process.exit(0)');assert.equal(verify(),0);assert.equal(commit(),1);
-  assert.equal(hook('Stop').decision,'block');assert.equal(review('next'),0);assert.equal(commit(),0);
+  file('check.mjs','process.exit(0)');
+  const checked=run(['verify','node','check.mjs']);
+  assert.equal(checked.status,0);assert.ok(checked.stdout.includes('T002 FR-001 specs/test/tasks.md:2'));assert.equal(commit(),1);
+  assert.equal(hook('Stop').decision,'block');
+  // A handed-off task outranks the six nearest siblings.
+  const handed=run(['review','next','Checked reference, T010 keeps the shared rule']);
+  assert.equal(handed.status,0);assert.match(handed.stdout,/^T010 FR-001 specs\/test\/tasks\.md:10\nT002 FR-001 specs\/test\/tasks\.md:2$/m);
+  assert.equal(commit(),0);
   assert.equal(run(['finish']).status,1);
   assert.match(run(['brief']).stdout,/Đối chiếu cây đã kiểm/);
   for(const name of ['Stop','SubagentStop']){

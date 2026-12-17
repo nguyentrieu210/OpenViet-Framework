@@ -17,7 +17,7 @@ const aliases:Record<string,string[]>={
   'workspace.plugins':['plugin','plugins','extensions'],
   'layer.sources':['data source manager','dsm','connections'],
   'layer.manage':['newlayer','la','add layer','new layer'], 'layer.properties':['layer properties'],
-  'view.layers':['layers'], 'view.browser':['browser'], 'view.attributes':['attr','attribute table'],
+  'view.layers':['layers'], 'layer.up':['up'], 'layer.down':['down'], 'layer.hide':['hide'], 'layer.show_all':['show'], 'view.browser':['browser'], 'view.attributes':['attr','attribute table'],
   'view.points3d':['las','laz','copc','point cloud','mesh'],
   'view.scene':['3d','3d map view','terrain','dem'],'view.drawingRef':['cad','dxf','xref'],
   'view.style':['style'], 'view.legend':['legend'], 'map.compare':['mapview'], 'map.temporal':['temporal'], 'edit.history':['edithistory','history'],

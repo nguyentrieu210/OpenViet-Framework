@@ -25,9 +25,12 @@ export type GisLayer = GisScope & {
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
+export type AttributeCondition={field:string;op:string;value:boolean|string|number};
+// Typed filter AST of 0c49d376 queries/domain.rs. The server binds every value.
+export type AttributeFilter=AttributeCondition|{op:'not';condition:AttributeFilter}|{op:'and'|'or';conditions:AttributeFilter[]};
 export type AttributeOptions={
   sort?:string;descending?:boolean;offset?:number;fingerprint?:string;
-  filter?:{field:string;op:string;value:boolean|string|number};
+  filter?:AttributeFilter;
   spatial?:{predicate:string;reference_layer_id?:string;crs_code?:number;geometry?:GisGeometry};
   reference?:GisLayer;
 };
@@ -919,7 +922,9 @@ export class GisClient {
     check(Number.isSafeInteger(offset)&&offset>=0&&offset<=50000&&offset%limit===0);
     check(!offset||fingerprint);
     if(sort)check(layer.fields.some(f=>f.id===sort));
-    if(filter)check(layer.fields.some(f=>f.id===filter.field));
+    const known=(f:AttributeFilter):boolean=>'conditions' in f?f.conditions.length>0&&f.conditions.length<=8&&f.conditions.every(known)
+      :'condition' in f?known(f.condition):layer.fields.some(x=>x.id===f.field);
+    if(filter)check(known(filter));
     if(reference){
       requireScope(scope,reference);
       check(reference.readable&&reference.id===spatial?.reference_layer_id);
