@@ -553,6 +553,32 @@ test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with p
   assert.deepEqual((await linked(rows, chosen, sum)).map((x) => x.file), chosen.map((c) => c.file));
   const wrong = folder({ 'a.jpg': list[0].file, sub: { 'b.jpg': jpg(shot(8), 'b.jpg') } });
   await assert.rejects(match(rows, await handles.collect([wrong]), sum), { message: 'Thư mục đã chọn thiếu ảnh hoặc có ảnh khác: b.jpg.' });
+  // DJI names restart in every flight folder: the folder above both flights matches each row by
+  // SHA-256, and each file is hashed once.
+  const one = jpg(fixture(), 'DJI_0001.JPG'),
+    two = jpg(shot(9), 'DJI_0001.JPG');
+  const twins = await Promise.all(
+    [two, one].map(async (f) => ({ name: f.name, sha256: await hash(f), ref: { path: f.name, size: f.size, modified: 1 } })),
+  );
+  sums = 0;
+  const dcim = folder({ F1: { 'DJI_0001.JPG': one }, F2: { 'DJI_0001.JPG': two } }, undefined, 'DCIM');
+  assert.deepEqual((await match(twins, await handles.collect([dcim]), sum)).map((c) => c.ref.path), ['F2/DJI_0001.JPG', 'F1/DJI_0001.JPG']);
+  assert.equal(sums, 2);
+  // Photos picked one by one are one root each: an answer that grants them all (Chrome's restore
+  // prompt) is asked once; once the click's activation lapses, the rest wait for the next click.
+  const each = { state: 'prompt', asked: 0 };
+  await grant(['a.jpg', 'b.jpg', 'c.jpg'].map((n) => fileHandle(n, {}, each)));
+  assert.equal(each.asked, 1);
+  const lapsed = { state: 'prompt', asked: 0 };
+  const late = ['a.jpg', 'b.jpg'].map((n) => ({
+    ...fileHandle(n, {}, lapsed),
+    requestPermission: async () => {
+      lapsed.asked++;
+      throw new DOMException('', 'SecurityError');
+    },
+  }));
+  await grant(late);
+  assert.equal(lapsed.asked, 1);
   // The file input of other browsers: relative paths come from webkitRelativePath.
   const inputs = [['a.jpg', list[0].file], ['sub/b.jpg', list[1].file]].map(([path, f]) =>
     Object.defineProperty(new File([f], f.name), 'webkitRelativePath', { value: 'bay/' + path }),

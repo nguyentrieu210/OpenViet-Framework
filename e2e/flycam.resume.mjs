@@ -292,10 +292,14 @@ export async function checkResume(origin, root, src, reference) {
     await page.evaluate(() => (localStorage.pick = 'good'));
     await button('Chọn lại thư mục ảnh').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
-    await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('pick')).removeEntry(name), shots[5][0]);
+    // The autosave keeps the folder picked again: after a reload it opens without asking.
     await page.reload();
     await button('Mở kết quả đã lưu').click();
-    await expect(status()).toContainText('Ảnh đã thay đổi: ' + names[2] + '. Không đọc được ảnh: ' + names[5] + '.');
+    await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+    await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('good')).removeEntry(name), shots[5][0]);
+    await page.reload();
+    await button('Mở kết quả đã lưu').click();
+    await expect(status()).toContainText('Không đọc được ảnh: ' + names[5] + '. Chọn lại thư mục ảnh gốc.');
     await expect(button('Chọn lại thư mục ảnh')).toBeVisible();
     await page.evaluate(() => localStorage.removeItem('pick'));
     await page.reload();
@@ -360,8 +364,9 @@ export async function checkResume(origin, root, src, reference) {
         return autosave(tab);
       };
       const bare = await run('Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ. Mở lại trang thì cần chọn lại thư mục ảnh.');
-      assert.ok(bare.job.linked && !bare.files && bare.blobs.every((b) => b.key === 'thumb' && !b.file), JSON.stringify(bare));
+      assert.ok(bare.job.linked && bare.job.lost && !bare.files && bare.blobs.every((b) => b.key === 'thumb' && !b.file), JSON.stringify(bare));
       await tab.reload();
+      await expect(tab.locator('.fly-recovery article')).toContainText('Cần chọn lại ảnh');
       await button('Chạy tiếp', tab).click();
       await expect(at()).toContainText('Không đọc được ảnh: ' + names.slice(0, 5).join(', ') + ' và 3 ảnh khác.');
       await expect(button('Chọn lại thư mục ảnh', tab)).toBeVisible();
@@ -386,7 +391,7 @@ export async function checkResume(origin, root, src, reference) {
     assert.deepEqual(errors, []);
     assert.deepEqual(uploads, []);
     console.log(
-      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho, 4 identical hashes and alignment, reopen, changed, missing and picked again, delete, low quota, opt-out; no API: no photo bytes, picked again, copy and old autosave resume',
+      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho, 4 identical hashes and alignment, reopen, changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
     );
   } catch (e) {
     if (!page.isClosed()) console.log((await page.locator('body').innerText()).slice(0, 700), errors);
@@ -470,11 +475,7 @@ async function measure(dist, data, mode = 'pick') {
       saved: await save(),
     };
     if (mode !== 'input') {
-      // Chép ảnh vào dự án; renaming and back clears the saved state with the same project.json.
-      const title = page.getByLabel('Tên dự án'),
-        name = await title.inputValue();
-      await title.fill(name + '.');
-      await title.fill(name);
+      // Chép ảnh vào dự án, ticked after the version 3 was saved.
       await page.getByLabel('Chép ảnh vào dự án').check();
       result.copied = await save();
     }

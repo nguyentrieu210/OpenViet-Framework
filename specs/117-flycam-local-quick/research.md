@@ -73,5 +73,24 @@
   - Bản Windows từ chối phiên bản 3: chỉ kiểm thử đơn vị.
   - Thời gian mở lại dự án phiên bản 3 với 176 ảnh.
 
+### Sửa theo review PR #89 (T015, 18/12/2026)
+- **Bản Windows mất liên kết ảnh.** Trang file:// của Electron cũng có hộp chọn của trình duyệt, nhưng File lấy từ `getFile()` không có đường dẫn đĩa, nên `webUtils.getPathForFile` trả về chuỗi rỗng.
+  - Chọn ảnh, Chọn thư mục, Ctrl+O và kéo thả trên bản Windows nay dùng ô chọn tệp và tệp thường như trước SPEC 117.
+  - e2e `flycam.local.mjs` giả cầu nối Windows trong Chromium. Trước khi sửa, Chọn thư mục gọi `showDirectoryPicker` và không mở ô chọn tệp. Sau khi sửa, ô chọn tệp mở và không hàm API nào được gọi.
+- **Chọn lại thư mục ảnh với tên trùng.** Ảnh DJI đánh số lại ở mỗi thư mục chuyến bay. Trước đây mỗi tên chỉ giữ một tệp, nên chọn thư mục cha bị từ chối.
+  - Nay mọi tệp cùng tên đều được thử theo SHA-256, mỗi tệp băm tối đa một lần.
+  - Kiểm thử đơn vị: hai chuyến bay cùng có DJI_0001.JPG. Trước khi sửa báo "Thư mục đã chọn thiếu ảnh…". Sau khi sửa khớp đúng cả hai và chỉ băm 2 lần.
+- **Chép ảnh vào dự án sau khi đã lưu.** Tích ô nay bỏ trạng thái Đã lưu, nên Lưu dự án ghi được phiên bản 1. Trước khi sửa, e2e dừng vì nút Lưu dự án mờ với lý do "Đã lưu". Bộ đo không còn phải đổi tên dự án rồi đổi lại.
+- **Bản tự lưu nhớ thư mục chọn lại.** Sau khi chọn lại thư mục ảnh, phần `input` ghi tham chiếu mới.
+  - e2e chạy tiếp: tải lại trang rồi Mở kết quả đã lưu chạy luôn, không hỏi lại. Trước khi sửa, e2e dừng ở bước này.
+- **Nhãn bản lưu.** Ảnh nạp qua ô chọn tệp mà không chép thì ghi "Cần chọn lại ảnh", thay cho "Ảnh liên kết". Bản lưu có thêm cờ `lost`.
+- **Cho phép đọc ảnh gốc.** Nút chỉ hỏi những tham chiếu còn `prompt`, vì một câu trả lời có thể cấp quyền cho tất cả. Gặp `SecurityError` khi hết kích hoạt của cú bấm thì dừng, phần còn lại chờ cú bấm sau.
+  - Kiểm thử đơn vị: ba tệp cùng được cấp trong một câu trả lời thì chỉ hỏi 1 lần, trước đây hỏi 3 lần.
+  - Chưa thử trên Chrome có giao diện sau khi khởi động lại. Ảnh chọn bằng Chọn ảnh có mỗi tệp là một tham chiếu, nên có thể vẫn cần vài cú bấm.
+- **Đo lại phần đổi được** (chỉ nhánh, vì main không có ô Chép ảnh vào dự án). Bộ 176 ảnh như trên, 3 lần liền nhau, tải 1 phút lúc bắt đầu 1,58 / 1,67 / 1,49.
+  - Chép ảnh vào dự án, tích sau khi đã lưu phiên bản 3: 1336 ms (1338, 1333, 1336). Băm project.json bỏ id `1fae463051406ac0` và băm images/ `0f4b4c11f801325a`, trùng main ở cả 3 lần.
+  - Lưu dự án phiên bản 3: 868 ms (868, 868, 864). Phần `input` vẫn 564 763 B. Mức tăng `usage` 572 693 B, hơn 7 B do cờ `lost`.
+- **Chưa kiểm:** gói Electron thật trên Windows, vì e2e chỉ giả cầu nối trong Chromium. Thời gian Chọn lại thư mục khi thư mục cha có nhiều chuyến bay trùng tên.
+
 ## 5. Cụm nut
 Chưa đo.

@@ -209,16 +209,65 @@ try {
   } finally {
     await fresher.close();
   }
+  // Windows links photos by their disk path, which only Files from the inputs carry, and its file://
+  // page has the pickers too: Chọn thư mục, a drop and Ctrl+O keep to the inputs and plain files there.
+  const desk = await browser.newContext({ viewport: { width: 1280, height: 760 } });
+  try {
+    const tab = await desk.newPage();
+    tab.setDefaultTimeout(5000);
+    tab.on('pageerror', (e) => errors.push(e.message));
+    await serve(tab);
+    await tab.addInitScript(pickers);
+    await tab.addInitScript(() => {
+      window.used = [];
+      for (const [o, k] of [[window, 'showOpenFilePicker'], [window, 'showDirectoryPicker'], [DataTransferItem.prototype, 'getAsFileSystemHandle']]) {
+        const f = o[k];
+        o[k] = function (...a) {
+          window.used.push(k);
+          return f.apply(this, a);
+        };
+      }
+      window.flycamNative = new Proxy({}, { get: (_, k) => (k === 'subscribe' ? () => () => {} : async () => ({})) });
+    });
+    await tab.goto(origin + '/flycam.html');
+    const rows = tab.locator('.ov-fly-list button');
+    const chooser = tab.waitForEvent('filechooser');
+    await tab.getByRole('button', { name: 'Chọn thư mục', exact: true }).click();
+    await (await chooser).setFiles(join(disk, 'bay'));
+    await expect(rows).toHaveCount(4);
+    await tab.locator('.ov-fly').evaluate((el, data) => {
+      const items = new DataTransfer();
+      items.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], 'drop.jpg', { type: 'image/jpeg' }));
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: items }));
+    }, img.toString('base64'));
+    await expect(rows).toHaveCount(5);
+    const more = tab.waitForEvent('filechooser');
+    await tab.locator('.fly-appbar small').click();
+    await tab.keyboard.press('Control+o');
+    await (await more).setFiles({ ...f, name: 'more.jpg', buffer: img });
+    await expect(rows).toHaveCount(6);
+    assert.deepEqual(await tab.evaluate(() => window.used), []);
+  } finally {
+    await desk.close();
+  }
   // Chép ảnh vào dự án writes version 1 as before SPEC 117: the photos in images/, the same
-  // project.json but for the id, the version and the photo fields of version 3.
+  // project.json but for the id, the version and the photo fields of version 3. Ticked after a
+  // version 3 was saved, to take the photos to another machine.
+  const saved = async () => {
+    await button('Lưu dự án').click();
+    await expect.poll(async () => (await readOpfs(page, 'out')).some(([p]) => p.endsWith('/project.json'))).toBe(true);
+    await expect(status).toContainText('Đã lưu dự án .ovfly');
+  };
   await writeOpfs(page, 'out', [], true);
   await writeOpfs(page, 'pick', shots);
   await fresh();
   await button('Chọn thư mục').click();
   await expect(list).toHaveCount(4);
+  await saved();
+  await writeOpfs(page, 'out', [], true);
   await page.getByLabel('Chép ảnh vào dự án').check();
-  await button('Lưu dự án').click();
-  await expect(status).toContainText('Đã lưu dự án .ovfly');
+  await expect(button('Lưu dự án')).toBeEnabled();
+  await saved();
   const v1 = await readOpfs(page, 'out');
   const { id: a, version, photos: rows, ...rest1 } = json(v1);
   const { id: b, version: _, photos: rows3, ...rest3 } = json3;
@@ -232,7 +281,7 @@ try {
 
   assert.deepEqual(errors, []);
   assert.deepEqual(remote, []);
-  console.log('PASS Flycam local filters, marking, undo, four profiles; picked folder, file and drop; project version 3 saved, reopened, changed, new profile, copy as version 1; no remote requests');
+  console.log('PASS Flycam local filters, marking, undo, four profiles; picked folder, file and drop; project version 3 saved, reopened, changed, new profile, copy ticked after saving as version 1; Windows picks and drops through the inputs; no remote requests');
 } finally {
   await browser.close();
   await rm(disk, { recursive: true, force: true });

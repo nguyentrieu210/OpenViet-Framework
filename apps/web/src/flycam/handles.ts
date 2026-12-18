@@ -82,9 +82,17 @@ export async function dropped(pending: Promise<FileSystemHandle | null>[]) {
   return handles.every(Boolean) ? collect(handles as FileSystemHandle[]) : undefined;
 }
 
-// SPEC 117 FR-1173: requestPermission needs the user's click; each root is asked once.
+// SPEC 117 FR-1173: requestPermission needs the user's click; each root is asked once. One answer
+// may grant every handle (Chrome's restore prompt), so only roots still waiting are asked. Once the
+// click's activation has lapsed the rest throw SecurityError: they stay for the next click.
+// shortcut: photos picked through Chọn ảnh are one root each, so this may still take a few clicks;
+// not tried in a headed Chrome after a restart (headless cannot show the prompt).
 export async function grant(roots: FileSystemHandle[]) {
-  for (const root of roots) await (root as Readable).requestPermission({ mode: 'read' }).catch(() => undefined);
+  for (const root of roots) {
+    const r = root as Readable;
+    if ((await r.queryPermission({ mode: 'read' })) !== 'prompt') continue;
+    if (await r.requestPermission({ mode: 'read' }).then(() => false, (e) => e?.name === 'SecurityError')) break;
+  }
 }
 
 async function read(root: FileSystemHandle, path: string) {
@@ -156,19 +164,23 @@ export async function linked(rows: Saved[], chosen: Found[] = [], sum?: (file: F
 }
 
 // SPEC 117 FR-1173: photos picked again, by relative path and then by name, only with the same
-// SHA-256. Rows that carry their bytes need nothing.
+// SHA-256. Rows that carry their bytes need nothing. DJI names restart in every flight folder, so
+// every file of a name is tried; each file is hashed at most once.
 export async function match(rows: Saved[], picked: Picked, sum?: (file: File) => Promise<string>) {
   const [hash, close] = hasher(sum);
   const path = (f: File) => picked.refs.get(f)?.path ?? (f.webkitRelativePath.split('/').slice(1).join('/') || f.name);
   const byPath = new Map(picked.files.map((f) => [path(f), f])),
-    byName = new Map(picked.files.map((f) => [f.name, f]));
+    byName = new Map<string, File[]>(),
+    sums = new Map<File, string>();
+  for (const f of picked.files) byName.get(f.name)?.push(f) ?? byName.set(f.name, [f]);
+  const digest = async (f: File) => sums.get(f) ?? sums.set(f, await hash(f)).get(f)!;
   const out: Found[] = [],
     lost: string[] = [];
   try {
     for (const [i, row] of rows.entries()) {
       if (row.file) continue;
-      for (const f of new Set([byPath.get(row.ref?.path ?? ''), byName.get(photoName(row))]))
-        if (f && (await hash(f)) === row.sha256) {
+      for (const f of new Set([byPath.get(row.ref?.path ?? ''), ...(byName.get(photoName(row)) ?? [])]))
+        if (f && (await digest(f)) === row.sha256) {
           out[i] = { file: f, ref: picked.refs.get(f) };
           break;
         }

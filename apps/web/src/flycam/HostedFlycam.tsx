@@ -2,7 +2,7 @@ import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type 
 import { Button } from '@arco-design/web-react';
 import { IconLocation } from '@arco-design/web-react/icon';
 import { Recovery, volume } from './SavedFlights';
-import { begin, exclusive, reopen, type Phase, type Job } from './recovery';
+import { begin, exclusive, relink, reopen, type Phase, type Job } from './recovery';
 import { canChoose, changedDuring, choose, dropped, grant, linked, match, Missing, type Found, type Picked } from './handles';
 import { useIdentity, downloadBlob, WorkbenchContext } from '@openviet-framework/workbench';
 import '@openviet-framework/workbench/gis/desktop.css';
@@ -534,6 +534,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         // SPEC 117 FR-1173: linked photos are read again where they are.
         const found = await linked(saved.photos, chosen);
         abort.signal.throwIfAborted();
+        // The folder picked again stays in the autosave: a later Chạy tiếp reads it without asking.
+        if (chosen) await relink(restore, found);
         input = { photos: saved.photos.map((p, i) => ({ ...p, ...found[i] })), params: saved.params, snapshot: saved.snapshot };
         setPhotos(input.photos);
         setParams(input.params);
@@ -657,8 +659,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     }
   }
   // SPEC 117 FR-1171: the browser's pickers keep a reference to each photo; other browsers use the inputs.
+  // Windows links photos by their disk path, which only Files from the inputs carry.
   function pick(folder: boolean) {
-    if (!canChoose(folder)) return (folder ? directory : input).current?.click();
+    if (native || !canChoose(folder)) return (folder ? directory : input).current?.click();
     void choose(folder).then((p) => p && add(p.files, false, p.refs), (e) => say(friendlyError(e)));
   }
   // SPEC 117 FR-1173: run the saved job, or open the project, again once its photos can be read.
@@ -1087,12 +1090,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       onDrop={(e) => {
         e.preventDefault();
         drag(false);
-        // SPEC 117 FR-1171: handles can only be asked for during the drop event itself.
+        // SPEC 117 FR-1171: handles can only be asked for during the drop event itself. Windows keeps
+        // the plain files, which carry their disk path.
         const plain = Array.from(e.dataTransfer.files),
           items = [...e.dataTransfer.items].filter((i) => i.kind === 'file') as (DataTransferItem & {
             getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
           })[];
-        if (!items.length || !items.every((i) => i.getAsFileSystemHandle)) return void add(plain);
+        if (native || !items.length || !items.every((i) => i.getAsFileSystemHandle)) return void add(plain);
         void dropped(items.map((i) => i.getAsFileSystemHandle!())).then(
           (p) => (p ? add(p.files, false, p.refs) : add(plain)),
           (err) => say(friendlyError(err)),
@@ -1207,7 +1211,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           )}
           {!native && current && !unlinked.length && (
             <label className="fly-autosave" title="Lưu dự án kèm bản sao ảnh gốc, để mở ở máy khác không cần thư mục ảnh.">
-              <input disabled={busy} type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} />
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={bundle}
+                onChange={(e) => {
+                  setBundle(e.target.checked);
+                  // A project saved without the photos can be saved again with them.
+                  save(undefined);
+                }}
+              />
               Chép ảnh vào dự án
             </label>
           )}

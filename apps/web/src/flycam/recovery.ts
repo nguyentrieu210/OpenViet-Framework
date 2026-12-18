@@ -1,5 +1,5 @@
 import { original, changedParts, type Quality } from './quality';
-import type { Photo, Saved } from './photos';
+import type { Photo, Ref, Saved } from './photos';
 import { bare } from './handles';
 import type { Params, Snapshot } from './project';
 export type Phase = 'align' | 'dense' | 'auto' | 'dem' | 'ortho';
@@ -20,6 +20,8 @@ export type Job = {
   revision: string;
   // SPEC 117 FR-1172: no photo bytes in the autosave. Absent in autosaves from before.
   linked?: boolean;
+  // Some photos have neither bytes nor a reference: Chạy tiếp asks for them again.
+  lost?: boolean;
 };
 export type Key = Pick<Job, 'id' | 'owner' | 'revision'>;
 const name = 'openviet-flycam-resume-v1';
@@ -123,6 +125,7 @@ export function erase(job: Job) {
     update(job, (parts) => parts.delete(IDBKeyRange.bound([job.id], [job.id, []])), undefined, true),
   );
 }
+const lost = (photos: Saved[]) => photos.some((p) => !p.file && !p.ref?.root);
 export async function begin(owner: string, phase: Phase, source: Source, id: string, old?: Job, copy = false) {
   // SPEC 117 FR-1172: photo bytes are copied only for photos without a reference, and only when asked.
   const photos = source.photos.map((p) => (copy && !p.ref?.root ? p : bare(p)));
@@ -147,6 +150,7 @@ export async function begin(owner: string, phase: Phase, source: Source, id: str
     name: source.params.name,
     count: source.photos.length,
     linked: input.linked,
+    lost: lost(photos),
   };
   if (owner !== base.owner) throw Error(conflict);
   return update(
@@ -207,6 +211,19 @@ export async function reopen(job: Job, owner: string) {
     data.snapshot = live.snapshot;
   }
   return data;
+}
+// SPEC 117 FR-1173: the references of photos picked again replace the saved ones.
+export async function relink(job: Job, found: { ref?: Ref }[]) {
+  const data = await readPart<{ photos: Saved[] }>(job, 'input');
+  if (!data || !found.some((f) => f.ref?.root)) return;
+  data.photos.forEach((p, i) => {
+    if (!p.file && found[i]?.ref?.root) p.ref = found[i].ref;
+  });
+  await update(job, (parts, next) => {
+    parts.put(data, [job.id, 'input']);
+    next.sizes.input = bytes(data);
+    next.lost = lost(data.photos);
+  });
 }
 export async function writePart(
   key: Key | undefined,
