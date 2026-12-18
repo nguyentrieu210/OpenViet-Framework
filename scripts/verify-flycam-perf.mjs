@@ -33,8 +33,9 @@ if (web) {
       ],
       'apps/web',
     );
-    // flycam.wasm.mjs also runs the compute, resume and S3 checks and needs `python` with the fixture packages.
-    for (const flow of ['flycam.local.mjs', 'flycam.workbench.mjs', 'flycam.viewer.mjs', 'flycam.wasm.mjs'])
+    // flycam.wasm.mjs also runs the compute, resume and S3 checks; it and flycam.quick.mjs (SPEC 117 runs)
+    // need `python` with the fixture packages.
+    for (const flow of ['flycam.local.mjs', 'flycam.workbench.mjs', 'flycam.viewer.mjs', 'flycam.wasm.mjs', 'flycam.quick.mjs'])
       if (existsSync('e2e/' + flow)) run('node', ['e2e/' + flow, dist]);
   } finally {
     // The dev host is shared and short on disk.

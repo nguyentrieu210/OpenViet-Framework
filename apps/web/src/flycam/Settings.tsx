@@ -104,11 +104,13 @@ export function QualitySelect({
 export function Settings({
   params,
   qualityChange,
+  afterChange,
   change,
   gps,
 }: {
   gps: boolean;
   qualityChange: (quality: Quality) => void;
+  afterChange: (after: Profile['after']) => void;
   params: Params;
   change: (v: Params) => void;
 }) {
@@ -195,7 +197,7 @@ export function Settings({
         Sau khi thêm ảnh
         <select
           value={p.after ?? ''}
-          onChange={(e) => update({ after: (e.target.value || undefined) as Profile['after'] })}
+          onChange={(e) => afterChange((e.target.value || undefined) as Profile['after'])}
         >
           <option value="">Không làm gì</option>
           <option value="align">Căn ảnh</option>
