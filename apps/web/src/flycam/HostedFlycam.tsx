@@ -550,7 +550,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     const id = old?.id ?? crypto.randomUUID();
     let reached = target;
     // A finished autosave opened without its originals: the result shows, the photos are asked for.
-    let later: Missing | undefined;
+    let later: Missing | undefined,
+      applied = false;
     const execute = async () => {
       let input = { photos: restore ? photos : await originals(photos, chosen), params, snapshot };
       if (input.photos !== photos) setPhotos(input.photos);
@@ -583,6 +584,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         setAutoSave(true);
         browserModel.current = undefined;
         checkpoint.current = restore;
+        applied = true;
       }
       let job: Job | undefined;
       if (cache) {
@@ -651,7 +653,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
       // A saved run that reached its checkpoint goes on from there in this tab, with or without Tự lưu.
       if (e instanceof Missing)
-        setNeed({ e, launch, choice, job: restore && checkpoint.current?.id !== restore.id ? restore : undefined });
+        setNeed({ e, launch, choice, job: restore && !applied ? restore : undefined });
     }
   }
   async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho', chosen?: Found[]) {
@@ -661,11 +663,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       progress({ label: 'Chuẩn bị dự án', percent: 0 });
       if (launch && !native) return web(launch);
       if (launch === 'dense') throw Error('Chọn Chạy tự động để dựng điểm dày.');
+      const list = snapshot || native ? photos : await originals(photos, chosen);
+      if (list !== photos) setPhotos(list);
       const saved =
         snapshot ||
         (await saveProject(
           params,
-          native ? photos : await originals(photos, chosen),
+          list,
           (i) =>
             progress({
               label: (native ? 'Liên kết ảnh ' : 'Lưu ảnh ') + (i + 1),
