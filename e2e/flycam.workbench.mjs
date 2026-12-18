@@ -106,16 +106,17 @@ try {
   const header = Buffer.from(await fixture().arrayBuffer());
   const f = { name: 'test.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([header.subarray(0, -2), img.subarray(2)]) };
   // Count the picker request instead of opening the native dialog, which headless Chrome may refuse.
+  // SPEC 117 FR-1171: Chromium asks through showOpenFilePicker; a cancel adds nothing.
+  await page.evaluate(() => {
+    window.showOpenFilePicker = async () => {
+      window.picked = (window.picked ?? 0) + 1;
+      throw new DOMException('', 'AbortError');
+    };
+  });
   const picker = page.getByLabel('Chọn ảnh JPEG');
-  await picker.evaluate((input) =>
-    input.addEventListener('click', (e) => {
-      e.preventDefault();
-      input.dataset.picked = String(Number(input.dataset.picked ?? 0) + 1);
-    }),
-  );
   await page.locator('.fly-appbar small').click();
   await page.keyboard.press('Control+o');
-  await expect(picker).toHaveAttribute('data-picked', '1');
+  await expect.poll(() => page.evaluate(() => window.picked)).toBe(1);
   await picker.setInputFiles([f, { ...f, name: 'copy.jpg' }, { ...f, name: 'plain.jpg', buffer: img }]);
   await expect(page.locator('.fly-tree')).toContainText('Ảnh (3)');
   // Two distinct photos: one short of the three alignment needs.

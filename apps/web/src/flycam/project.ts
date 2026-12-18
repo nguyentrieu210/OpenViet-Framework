@@ -1,7 +1,8 @@
 import { standard, validQuality, type Quality } from './quality';
-import { hash, inspectPhotos, photoName, type Photo } from './photos';
+import { hash, inspectPhotos, photoName, type Photo, type Saved } from './photos';
 import { checkMarkers, validReference, type Marker, type Reference } from './survey';
 import { native } from './desktop';
+import { linked, recall, remember, type Found } from './handles';
 
 export type Profile = {
   quality?: Quality;
@@ -69,19 +70,23 @@ export async function saveProject(
   params: Params,
   photos: Photo[],
   step: (n: number) => void,
+  copy = false,
 ): Promise<Snapshot | undefined> {
   const id = crypto.randomUUID();
   checkMarkers(params.marks, photos.length);
   if (!params.name.trim()) throw Error('Điền tên dự án.');
+  // SPEC 117 FR-1174: photos picked through the browser stay where they are (version 3).
+  const link = !native && !copy && photos.every((p) => p.ref?.root);
   const json = JSON.stringify({
     ...params,
     id,
-    version: native ? 2 : 1,
+    version: native ? 2 : link ? 3 : 1,
     photos: photos.map((p) => ({
       sha256: p.sha256,
       name: photoName(p),
       position: p.position,
-      ...(native ? { camera: p.camera, captured: p.captured, error: p.error, unreadable: p.unreadable } : {}),
+      ...(link ? { path: p.ref!.path, size: p.file.size } : {}),
+      ...(native || link ? { camera: p.camera, captured: p.captured, error: p.error, unreadable: p.unreadable } : {}),
     })),
   });
   let root: Directory | undefined, dir: Directory | undefined;
@@ -92,30 +97,38 @@ export async function saveProject(
       .showDirectoryPicker;
     if (!picker) throw Error('Mở bằng Chrome, Edge hoặc bản Windows để lưu thư mục dự án.');
     root = await (await picker({ mode: 'readwrite' })).getDirectoryHandle(id + '.ovfly', { create: true });
-    dir = await root.getDirectoryHandle('images', { create: true });
+    dir = await root.getDirectoryHandle(link ? 'thumbs' : 'images', { create: true });
   }
   for (const [i, photo] of photos.entries()) {
     step(i);
     // SPEC 116 FR-1169: the thumbnail goes into the .ovfly, a worker cannot read a linked original.
     if (native)
       await native.image(i, photo.file, photo.link?.index, photo.thumb && new Uint8Array(await photo.thumb.arrayBuffer()));
-    else await write(dir!, i + '.jpg', photo.file);
+    else if (!link) await write(dir!, i + '.jpg', photo.file);
+    else if (photo.thumb) await write(dir!, i + '.jpg', photo.thumb);
   }
   if (native) await native.finish(json);
   else await write(root!, 'project.json', json);
+  // Without it, opening the project again asks for the photo folder.
+  if (link) await remember(id, photos.map((p) => p.ref!)).catch(() => {});
   return { id, source: await hash(new Blob([json])) };
 }
 export function filesByName(files: File[]) {
   return new Map(files.map((f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, f]));
 }
-// `spawn` starts photos.worker.ts, as for inspectPhotos.
-export async function openProject(files: File[], step: (n: number) => void, spawn?: () => Worker) {
+// `spawn` starts photos.worker.ts, as for inspectPhotos. `link` reads the photos of a version 3.
+export async function openProject(
+  files: File[],
+  step: (n: number) => void,
+  spawn?: () => Worker,
+  link: (rows: Saved[]) => Promise<Found[]> = (rows) => linked(rows),
+) {
   const tree = filesByName(files);
   const manifest = tree.get('project.json');
   if (!manifest) throw Error('Chọn đúng thư mục .ovfly có project.json.');
   const p = JSON.parse(await manifest.text());
   if (
-    ![1, 2].includes(p.version) ||
+    ![1, 2, 3].includes(p.version) ||
     typeof p.name !== 'string' ||
     !/^([a-f0-9-]{36})$/.test(p.id) ||
     !Array.isArray(p.photos) ||
@@ -132,11 +145,14 @@ export async function openProject(files: File[], step: (n: number) => void, spaw
     throw Error('Dự án không hợp lệ hoặc sai phiên bản.');
   checkMarkers(p.marks, p.photos.length);
   const source = await hash(manifest);
-  if (p.version === 2) {
-    if (!native) throw Error('Mở dự án liên kết bằng bản Windows để đọc ảnh gốc.');
+  if (p.version === 3 && native)
+    throw Error('Dự án lưu trên web: mở bằng Chrome hoặc Edge, hoặc lưu lại trên web kèm Chép ảnh vào dự án.');
+  if (p.version > 1) {
+    if (p.version === 2 && !native) throw Error('Mở dự án liên kết bằng bản Windows để đọc ảnh gốc.');
     for (const item of p.photos) {
       if (
         typeof item.name !== 'string' ||
+        (p.version === 3 && (typeof item.path !== 'string' || !Number.isSafeInteger(item.size) || item.size < 0)) ||
         !/^[a-f0-9]{64}$/.test(item.sha256) ||
         [item.camera, item.error, item.captured].some((x) => x != null && typeof x !== 'string') ||
         (item.position &&
@@ -172,11 +188,24 @@ export async function openProject(files: File[], step: (n: number) => void, spaw
       });
     }
   } else {
+    // SPEC 117 FR-1174: a version 3 reads its photos where they are, through the references this
+    // browser kept for the project or a folder picked again.
+    const refs = p.version === 3 ? await recall(p.id).catch(() => undefined) : undefined;
+    const picked =
+      p.version === 3
+        ? await link(
+            p.photos.map((item: { name: string; sha256: string; path: string; size: number }, i: number) => ({
+              name: item.name,
+              sha256: item.sha256,
+              ref: refs?.[i]?.path === item.path ? refs[i] : { path: item.path, size: item.size, modified: 0 },
+            })),
+          )
+        : undefined;
     // SPEC 116 FR-1169: inspect in workers up to the first missing photo, then report the first
     // missing or changed photo in order, as one by one did.
     const images: File[] = [];
     for (const [i, item] of p.photos.entries()) {
-      const file = tree.get('images/' + i + '.jpg');
+      const file = picked ? picked[i].file : tree.get('images/' + i + '.jpg');
       if (!file || typeof item.name !== 'string') break;
       images.push(file);
     }
@@ -186,8 +215,9 @@ export async function openProject(files: File[], step: (n: number) => void, spaw
       const photo = found![i];
       if (!photo) throw Error('Thiếu ảnh số ' + (i + 1));
       if (photo.sha256 !== item.sha256) throw Error('Ảnh số ' + (i + 1) + ' đã thay đổi.');
-      photos.push({ ...photo, name: item.name });
+      photos.push({ ...photo, name: item.name, ...(picked && { ref: picked[i].ref }) });
     }
+    if (picked && photos.every((x) => x.ref?.root)) await remember(p.id, photos.map((x) => x.ref!)).catch(() => {});
     await native?.activate(manifest, source);
   }
   const [side, threads, ram, tile] = presets[p.profile.mode as keyof typeof presets] ?? presets.balanced;

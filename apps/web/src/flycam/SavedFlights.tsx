@@ -68,7 +68,7 @@ export function Recovery({
             <strong>{j.name}</strong> · {j.count} ảnh
             <div>{j.label}</div>
             <small>
-              {new Date(j.date).toLocaleString('vi-VN')} · {volume(size(j))}
+              {new Date(j.date).toLocaleString('vi-VN')} · {volume(size(j))} · {j.lost ? 'Cần chọn lại ảnh' : j.linked ? 'Ảnh liên kết' : 'Có chép ảnh'}
               {j.durable ? '' : ' · Bộ nhớ tạm'}
             </small>
           </div>

@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { photoPoints, readPhoto } from '../apps/web/src/flycam/photos.ts';
 
-// project.ts imports siblings without an extension, as Vite resolves them.
+// Flycam modules import siblings without an extension, as Vite resolves them. `?web` (SPEC 117)
+// loads a second copy of a module and its siblings, without the Windows bridge.
 registerHooks({
-  resolve: (s, c, next) => next(/^\.\/[\w-]+$/.test(s) && c.parentURL?.endsWith('/flycam/project.ts') ? s + '.ts' : s, c),
+  resolve: (s, c, next) => {
+    const parent = /\/flycam\/[\w-]+\.ts(\?web)?$/.exec(c.parentURL ?? '');
+    return next(parent && /^\.\/[\w-]+$/.test(s) ? s + '.ts' + (parent[1] ?? '') : s, c);
+  },
 });
 // desktop.ts reads the Windows bridge at import: a stand-in that records saved images and project.json and returns `links`.
 const bridge = { images: [], links: undefined, json: '' };
@@ -369,6 +373,333 @@ test('SPEC 116 FR-1169: a Windows project saves its thumbnails into the .ovfly a
     bridge.images.map(([i, , prior, thumb]) => [i, prior, thumb && [...thumb]]),
     [[0, 0, [255, 216, 7]], [1, 1, undefined], [2, 2, [255, 216, 8]]],
   );
+});
+
+// SPEC 117: project.ts and handles.ts as the web build loads them, without the Windows bridge.
+async function web() {
+  const bridge = globalThis.window.flycamNative;
+  delete globalThis.window.flycamNative;
+  try {
+    const project = await import('../apps/web/src/flycam/project.ts?web');
+    return { project, handles: await import('../apps/web/src/flycam/handles.ts?web') };
+  } finally {
+    globalThis.window.flycamNative = bridge;
+  }
+}
+// File System Access stand-ins. `tree` maps names to Files or sub-trees and reads see later edits;
+// `perm.state` answers queryPermission and reads fail unless granted; requestPermission sets
+// `perm.grant` (default granted). getFile returns a new File each time, as Chromium does.
+const denied = () => new DOMException('denied', 'NotAllowedError');
+function fileHandle(name, tree, perm) {
+  return {
+    kind: 'file',
+    name,
+    async getFile() {
+      if (perm.state !== 'granted') throw denied();
+      const f = tree[name];
+      if (!(f instanceof File)) throw new DOMException(name, 'NotFoundError');
+      return new File([f], name, { lastModified: f.lastModified });
+    },
+    queryPermission: async () => perm.state,
+    requestPermission: async () => (perm.asked++, (perm.state = perm.grant ?? 'granted')),
+  };
+}
+function folder(tree, perm = { state: 'granted', asked: 0 }, name = 'flight') {
+  const entry = (k) => {
+    if (perm.state !== 'granted') throw denied();
+    if (!(k in tree)) throw new DOMException(k, 'NotFoundError');
+    return tree[k];
+  };
+  return {
+    kind: 'directory',
+    name,
+    async *values() {
+      if (perm.state !== 'granted') throw denied();
+      for (const k of Object.keys(tree)) yield tree[k] instanceof File ? fileHandle(k, tree, perm) : folder(tree[k], perm, k);
+    },
+    getDirectoryHandle: async (k) => folder(entry(k), perm, k),
+    getFileHandle: async (k) => (entry(k), fileHandle(k, tree, perm)),
+    queryPermission: async () => perm.state,
+    requestPermission: async () => (perm.asked++, (perm.state = perm.grant ?? 'granted')),
+  };
+}
+// A folder for showDirectoryPicker({ mode: 'readwrite' }); `tree` holds what was written.
+function writable(tree = {}) {
+  return {
+    tree,
+    getDirectoryHandle: async (k) => writable((tree[k] ??= {})),
+    getFileHandle: async (k) => ({
+      createWritable: async () => {
+        const parts = [];
+        return { write: async (b) => void parts.push(b), close: async () => void (tree[k] = new Blob(parts)), abort: async () => {} };
+      },
+    }),
+  };
+}
+const shot = (s) => fixture(true, ({ text }) => text(188, '2026:12:15 06:00:0' + s));
+const jpg = (data, name, lastModified = 1) => new File([data], name, { lastModified });
+
+test('SPEC 117 FR-1171: a picked folder walks in the order of the folder input, picked files keep their order, copies stay', async () => {
+  const { handles } = await web();
+  const { inspectPhotos, orderedFlight } = await photos;
+  const tree = {
+    'Đợt 2': { 'MAX_89.JPG': jpg(shot(1), 'MAX_89.JPG'), 'MAX_10.JPG': jpg(shot(2), 'MAX_10.JPG'), 'MAX_2.JPG': jpg(shot(1), 'MAX_2.JPG') },
+    'Đợt 1': { 'MAX_100.JPG': jpg(shot(3), 'MAX_100.JPG', 7) },
+    'ghi chú.txt': jpg('x', 'ghi chú.txt'),
+  };
+  const root = folder(tree);
+  const got = await handles.collect([root]);
+  const paths = ['Đợt 2/MAX_89.JPG', 'Đợt 2/MAX_10.JPG', 'Đợt 1/MAX_100.JPG', 'Đợt 2/MAX_2.JPG', 'ghi chú.txt'];
+  const input = paths.map((path) => ({ webkitRelativePath: 'flight/' + path }));
+  assert.deepEqual(
+    got.files.map((f) => got.refs.get(f).path),
+    orderedFlight(input, true).map((f) => f.webkitRelativePath.slice(7)),
+  );
+  for (const f of got.files) assert.deepEqual(got.refs.get(f), { root, path: got.refs.get(f).path, size: f.size, modified: f.lastModified });
+  assert.equal(got.refs.get(got.files[0]).modified, 7);
+  // The same bytes in two places stay two photos; inspectPhotos marks the later one.
+  await decoding(async () => {
+    const found = await inspectPhotos(got.files.filter((f) => f.name.endsWith('.JPG')), new Map(), 0);
+    assert.deepEqual(found.map((p) => p.duplicateOf), [undefined, undefined, undefined, 1]);
+  });
+  // Picked files keep the picked order; each is its own reference.
+  const perm = { state: 'granted', asked: 0 },
+    loose = { 'b.jpg': jpg(shot(4), 'b.jpg'), 'a.jpg': jpg(shot(5), 'a.jpg') };
+  const picks = ['b.jpg', 'a.jpg'].map((n) => fileHandle(n, loose, perm));
+  const one = await handles.collect(picks);
+  assert.deepEqual(one.files.map((f) => [f.name, one.refs.get(f).path, one.refs.get(f).root]), [['b.jpg', 'b.jpg', picks[0]], ['a.jpg', 'a.jpg', picks[1]]]);
+  // Dropped items: folders walked as above; an item without a handle drops back to the plain files.
+  const drop = await handles.dropped([Promise.resolve(picks[1]), Promise.resolve(root)]);
+  assert.deepEqual(drop.files.map((f) => f.name), ['a.jpg', ...got.files.map((f) => f.name)]);
+  assert.equal(await handles.dropped([Promise.resolve(root), Promise.resolve(null)]), undefined);
+  assert.equal(await handles.dropped([Promise.reject(Error('gone'))]), undefined);
+  // Cancelling a picker is not an error; other failures are.
+  try {
+    window.showDirectoryPicker = async () => {
+      throw new DOMException('', 'AbortError');
+    };
+    window.showOpenFilePicker = async () => {
+      throw new DOMException('', 'SecurityError');
+    };
+    assert.ok(handles.canChoose(true) && handles.canChoose(false));
+    assert.equal(await handles.choose(true), undefined);
+    await assert.rejects(handles.choose(false), { name: 'SecurityError' });
+    window.showDirectoryPicker = async (o) => (assert.equal(o.mode, 'read'), root);
+    assert.deepEqual((await handles.choose(true)).files.map((f) => f.name), got.files.map((f) => f.name));
+  } finally {
+    delete window.showDirectoryPicker;
+    delete window.showOpenFilePicker;
+  }
+  assert.ok(!handles.canChoose(true) && !handles.canChoose(false));
+});
+
+test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with permission, size, time and SHA-256 checks', async () => {
+  const { handles } = await web();
+  const { hash } = await photos;
+  const { bare, linked, grant, match, changedDuring, Missing } = handles;
+  const tree = { 'a.jpg': jpg(fixture(), 'a.jpg', 10), sub: { 'b.jpg': jpg(shot(1), 'b.jpg', 20) } },
+    perm = { state: 'granted', asked: 0 },
+    root = folder(tree, perm);
+  const picked = await handles.collect([root]);
+  const list = await Promise.all(picked.files.map(async (f) => ({ file: f, sha256: await hash(f), ref: picked.refs.get(f), thumb: new Blob(['t']) })));
+  // FR-1172: no bytes, only name, reference, size, time and what was read.
+  const rows = list.map(bare);
+  assert.ok(rows.every((r, i) => !('file' in r) && r.name === list[i].file.name && r.ref === list[i].ref && r.thumb === list[i].thumb));
+  const plain = Object.defineProperty(jpg('xyz', 'c.jpg', 30), 'webkitRelativePath', { value: 'bay/sub/c.jpg' });
+  assert.deepEqual(bare({ file: plain, sha256: 'c' }), { sha256: 'c', name: 'c.jpg', ref: { path: 'sub/c.jpg', size: 3, modified: 30 } });
+  let sums = 0;
+  const sum = (f) => (sums++, hash(f));
+  const sha = async (found) => Promise.all(found.map((x) => hash(x.file)));
+  // Granted: read through the references, nothing hashed.
+  assert.deepEqual(await sha(await linked(rows, [], sum)), rows.map((r) => r.sha256));
+  assert.equal(sums, 0);
+  // Prompt: one question for the folder, asked by the click, then it reads.
+  perm.state = 'prompt';
+  const ask = await linked(rows, [], sum).catch((e) => e);
+  assert.ok(ask instanceof Missing && ask.rows === rows && ask.ask.length === 1 && ask.ask[0] === root, String(ask));
+  await grant(ask.ask);
+  assert.equal(perm.asked, 1);
+  assert.equal((await linked(rows, [], sum)).length, 2);
+  // Denied: every photo named, the folder is picked again.
+  perm.state = 'prompt';
+  perm.grant = 'denied';
+  await grant((await linked(rows, [], sum).catch((e) => e)).ask);
+  const no = await linked(rows, [], sum).catch((e) => e);
+  assert.ok(no instanceof Missing && !no.ask.length);
+  assert.equal(no.message, 'Không đọc được ảnh: a.jpg, b.jpg. Chọn lại thư mục ảnh gốc.');
+  perm.state = 'granted';
+  // Same bytes, new time: hashed once and used.
+  tree['a.jpg'] = jpg(fixture(), 'a.jpg', 11);
+  assert.equal((await linked(rows, [], sum)).length, 2);
+  assert.equal(sums, 1);
+  // A read error while hashing is a changed photo, not a crash.
+  await assert.rejects(linked(rows, [], () => Promise.reject(new DOMException('', 'NotReadableError'))), {
+    message: 'Ảnh đã thay đổi: a.jpg. Chọn lại thư mục ảnh gốc.',
+  });
+  // A handle on a removed drive rejects queryPermission: its photos are named, still a Missing.
+  const gone = { kind: 'directory', queryPermission: async () => { throw new DOMException('', 'NotFoundError'); } };
+  const away = await linked(rows.map((r) => ({ ...r, ref: { ...r.ref, root: gone } })), [], sum).catch((e) => e);
+  assert.ok(away instanceof Missing && !away.ask.length, String(away));
+  assert.equal(away.message, 'Không đọc được ảnh: a.jpg, b.jpg. Chọn lại thư mục ảnh gốc.');
+  // Same size, other bytes; then another size, which needs no hash; then a missing photo.
+  tree['a.jpg'] = jpg(shot(7), 'a.jpg', 12);
+  assert.equal(tree['a.jpg'].size, list[0].file.size);
+  await assert.rejects(linked(rows, [], sum), { message: 'Ảnh đã thay đổi: a.jpg. Chọn lại thư mục ảnh gốc.' });
+  sums = 0;
+  tree['a.jpg'] = jpg(new Blob([fixture(), 'x']), 'a.jpg', 10);
+  await assert.rejects(linked(rows, [], sum), { message: 'Ảnh đã thay đổi: a.jpg. Chọn lại thư mục ảnh gốc.' });
+  assert.equal(sums, 0);
+  delete tree.sub['b.jpg'];
+  await assert.rejects(linked(rows, [], sum), { message: 'Ảnh đã thay đổi: a.jpg. Không đọc được ảnh: b.jpg. Chọn lại thư mục ảnh gốc.' });
+  // A photo from the file input with bytes not copied has no reference: picked again.
+  await assert.rejects(linked([bare({ file: plain })], [], sum), { message: 'Không đọc được ảnh: c.jpg. Chọn lại thư mục ảnh gốc.' });
+  // An autosave from before SPEC 117 (or with bytes copied) carries its photos: used as they are.
+  const old = [{ file: list[0].file, sha256: rows[0].sha256, name: 'a.jpg' }];
+  sums = 0;
+  assert.equal((await linked(old, [], sum))[0].file, list[0].file);
+  assert.equal(sums, 0);
+  // Picked again: moved photos match by relative path, then by name, only with the same SHA-256.
+  const moved = folder({ other: { 'a.jpg': list[0].file }, sub: { 'b.jpg': list[1].file } }, undefined, 'moved');
+  const chosen = await match(rows, await handles.collect([moved]), sum);
+  assert.deepEqual(chosen.map((c) => [c.file.name, c.ref.path, c.ref.root.name]), [['a.jpg', 'other/a.jpg', 'moved'], ['b.jpg', 'sub/b.jpg', 'moved']]);
+  assert.deepEqual((await linked(rows, chosen, sum)).map((x) => x.file), chosen.map((c) => c.file));
+  const wrong = folder({ 'a.jpg': list[0].file, sub: { 'b.jpg': jpg(shot(8), 'b.jpg') } });
+  await assert.rejects(match(rows, await handles.collect([wrong]), sum), { message: 'Thư mục đã chọn thiếu ảnh hoặc có ảnh khác: b.jpg.' });
+  // DJI names restart in every flight folder: the folder above both flights matches each row by
+  // SHA-256, and each file is hashed once.
+  const one = jpg(fixture(), 'DJI_0001.JPG'),
+    two = jpg(shot(9), 'DJI_0001.JPG');
+  const twins = await Promise.all(
+    [two, one].map(async (f) => ({ name: f.name, sha256: await hash(f), ref: { path: f.name, size: f.size, modified: 1 } })),
+  );
+  sums = 0;
+  const dcim = folder({ F1: { 'DJI_0001.JPG': one }, F2: { 'DJI_0001.JPG': two } }, undefined, 'DCIM');
+  assert.deepEqual((await match(twins, await handles.collect([dcim]), sum)).map((c) => c.ref.path), ['F2/DJI_0001.JPG', 'F1/DJI_0001.JPG']);
+  assert.equal(sums, 2);
+  // Photos picked one by one are one root each: an answer that grants them all (Chrome's restore
+  // prompt) is asked once; once the click's activation lapses, the rest wait for the next click.
+  const each = { state: 'prompt', asked: 0 };
+  await grant(['a.jpg', 'b.jpg', 'c.jpg'].map((n) => fileHandle(n, {}, each)));
+  assert.equal(each.asked, 1);
+  const lapsed = { state: 'prompt', asked: 0 };
+  const late = ['a.jpg', 'b.jpg'].map((n) => ({
+    ...fileHandle(n, {}, lapsed),
+    requestPermission: async () => {
+      lapsed.asked++;
+      throw new DOMException('', 'SecurityError');
+    },
+  }));
+  await grant(late);
+  assert.equal(lapsed.asked, 1);
+  // The file input of other browsers: relative paths come from webkitRelativePath.
+  const inputs = [['a.jpg', list[0].file], ['sub/b.jpg', list[1].file]].map(([path, f]) =>
+    Object.defineProperty(new File([f], f.name), 'webkitRelativePath', { value: 'bay/' + path }),
+  );
+  assert.deepEqual((await match(rows, { files: inputs, refs: new Map() }, sum)).map((c) => [c.file, c.ref]), inputs.map((f) => [f, undefined]));
+  // Rows with their bytes need no match: they go on as they are.
+  sums = 0;
+  assert.deepEqual((await match(old, { files: [], refs: new Map() }, sum)).map((c) => c.file), [list[0].file]);
+  assert.equal(sums, 0);
+  // A photo changed on disk during a run fails to read: it is named.
+  class Changed extends File {
+    slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('', 'NotReadableError')) });
+  }
+  const during = await changedDuring([list[1], { ...list[0], file: new Changed(['x'], 'a.jpg') }]);
+  assert.ok(during instanceof Missing && during.rows[0].file === list[1].file && !('file' in during.rows[1]));
+  assert.equal(during.message, 'Ảnh đã thay đổi trong lúc chạy: a.jpg. Chọn lại thư mục ảnh để chạy tiếp.');
+  // Only the changed photo is looked up again: b.jpg, still readable or copied, is not in the folder.
+  sums = 0;
+  const again = await match(during.rows, await handles.collect([folder({ 'a.jpg': list[0].file })]), sum);
+  assert.ok(again[0].file === list[1].file && again[1].ref.path === 'a.jpg' && sums === 1);
+  // File-input photos, Tự lưu on, copy off: the autosave rows have no bytes and no root. Picked again,
+  // only the changed photo is found; the rows still readable in the tab pass through, so it runs on.
+  const loose = [list[1], list[0]].map((p) => ({ ...bare(p), ref: { ...p.ref, root: undefined } }));
+  assert.deepEqual(await sha(await linked(loose, again, sum)), loose.map((r) => r.sha256));
+  assert.equal(await changedDuring(list), undefined);
+});
+
+test('SPEC 117 FR-1174: the web saves version 3 without images, opens it through the photo folder, copying writes version 1', async () => {
+  const { project: webProject, handles } = await web();
+  const { inspectPhotos, hash, photoName } = await photos;
+  const tree = { 'a.jpg': jpg(fixture(), 'a.jpg'), 'b.jpg': jpg(shot(1), 'b.jpg'), 'copy.jpg': jpg(fixture(), 'copy.jpg') };
+  const strip = ({ file, thumb, ref, ...rest }) => rest;
+  const ovfly = (dir) =>
+    Object.entries(dir).flatMap(([k, v]) =>
+      v instanceof Blob ? [picked(k, v, k.split('/').at(-1))] : ovfly(Object.fromEntries(Object.entries(v).map(([n, f]) => [k + '/' + n, f]))),
+    );
+  await decoding(async () => {
+    const got = await handles.collect([folder(tree)]);
+    const list = (await inspectPhotos(got.files, new Map(), 0)).map((p) => ({ ...p, ref: got.refs.get(p.file) }));
+    const params = { ...webProject.defaults, name: 'Bay' };
+    const save = async (copy, photos = list) => {
+      const out = writable();
+      window.showDirectoryPicker = async (o) => (assert.equal(o.mode, 'readwrite'), out);
+      try {
+        await webProject.saveProject(params, photos, () => {}, copy);
+      } finally {
+        delete window.showDirectoryPicker;
+      }
+      const [name, dir] = Object.entries(out.tree)[0];
+      assert.match(name, /^[a-f0-9-]{36}\.ovfly$/);
+      return { dir, json: JSON.parse(await dir['project.json'].text()) };
+    };
+    const v3 = await save(false);
+    // project.json and the thumbnails, no images/.
+    assert.deepEqual(Object.keys(v3.dir).sort(), ['project.json', 'thumbs']);
+    assert.deepEqual(Object.keys(v3.dir.thumbs), list.flatMap((p, i) => (p.thumb ? [i + '.jpg'] : [])));
+    assert.equal(v3.json.version, 3);
+    assert.deepEqual(
+      v3.json.photos.map((p) => [p.name, p.path, p.size, p.sha256, p.camera, p.unreadable]),
+      list.map((p) => [p.file.name, p.file.name, p.file.size, p.sha256, 'TEST', false]),
+    );
+    // No references in this profile (no IndexedDB here): the photo folder is picked again.
+    const files = ovfly(v3.dir);
+    const missing = await webProject.openProject(files, () => {}).catch((e) => e);
+    assert.ok(missing instanceof handles.Missing, String(missing));
+    assert.deepEqual(missing.rows.map((r) => [r.name, r.ref.path, r.sha256]), list.map((p) => [p.file.name, p.file.name, p.sha256]));
+    const again = folder(tree, undefined, 'again');
+    const chosen = await handles.match(missing.rows, await handles.collect([again]), hash);
+    const opened = await webProject.openProject(files, () => {}, undefined, (rows) => handles.linked(rows, chosen, hash));
+    // Same order, copies and SHA-256 as the photos saved; the photos keep the new references.
+    assert.deepEqual(opened.photos.map(strip), list.map((p) => ({ ...strip(p), name: p.file.name })));
+    assert.deepEqual(opened.photos.map((p) => p.duplicateOf), [undefined, undefined, 0]);
+    assert.ok(opened.photos.every((p) => p.ref.root.name === 'again'));
+    assert.equal(opened.params.name, 'Bay');
+    // A photo changed after saving is named by the reference check.
+    const refs = (rows) => rows.map((r, i) => ({ ...r, ref: list[i].ref }));
+    assert.equal((await webProject.openProject(files, () => {}, undefined, (rows) => handles.linked(refs(rows), [], hash))).photos.length, 3);
+    tree['b.jpg'] = jpg(shot(2), 'b.jpg', 9);
+    await assert.rejects(webProject.openProject(files, () => {}, undefined, (rows) => handles.linked(refs(rows), [], hash)), {
+      message: 'Ảnh đã thay đổi: b.jpg. Chọn lại thư mục ảnh gốc.',
+    });
+    tree['b.jpg'] = list[1].file;
+    // Version 3 entries are checked.
+    const manifest = (photos) => picked('project.json', JSON.stringify({ ...v3.json, photos }));
+    for (const bad of [{ path: 1 }, { path: undefined }, { size: -1 }, { size: 1.5 }, { size: '9' }])
+      await assert.rejects(webProject.openProject([manifest(v3.json.photos.map((p) => ({ ...p, ...bad })))], () => {}), {
+        message: 'Dữ liệu ảnh không hợp lệ.',
+      });
+    // Chép ảnh vào dự án: version 1 as before SPEC 117, images/ and the same project.json except the id.
+    const v1 = await save(true);
+    assert.deepEqual(Object.keys(v1.dir).sort(), ['images', 'project.json']);
+    const { id, ...rest } = v1.json;
+    assert.deepEqual(rest, JSON.parse(JSON.stringify({ ...params, version: 1, photos: list.map((p) => ({ sha256: p.sha256, name: photoName(p), position: p.position })) })));
+    assert.deepEqual(
+      await Promise.all(Object.values(v1.dir.images).map((b) => b.arrayBuffer().then((x) => Buffer.from(x).toString('base64')))),
+      await Promise.all(list.map((p) => p.file.arrayBuffer().then((x) => Buffer.from(x).toString('base64')))),
+    );
+    // The version 1 opens as before, with the same photos as the version 3.
+    assert.deepEqual((await webProject.openProject(ovfly(v1.dir), () => {})).photos.map(strip), opened.photos.map(strip));
+    // Photos without a reference also write version 1.
+    assert.equal((await save(false, list.map(({ ref, ...p }) => p))).json.version, 1);
+  });
+  // Windows refuses a version 3 with the FR-1174 message; the web still refuses a version 2.
+  const { openProject, defaults } = await project;
+  const v3 = (version) => picked('project.json', JSON.stringify({ ...defaults, id: crypto.randomUUID(), version, photos: [{ sha256: 'a'.repeat(64), name: 'a.jpg', path: 'a.jpg', size: 1 }] }));
+  await assert.rejects(openProject([v3(3)], () => {}), {
+    message: 'Dự án lưu trên web: mở bằng Chrome hoặc Edge, hoặc lưu lại trên web kèm Chép ảnh vào dự án.',
+  });
+  await assert.rejects(webProject.openProject([v3(2)], () => {}), { message: 'Mở dự án liên kết bằng bản Windows để đọc ảnh gốc.' });
 });
 
 test('SPEC 117 FR-1176: Sau khi thêm ảnh is off by default, kept in project.json, and old projects still open', async () => {
