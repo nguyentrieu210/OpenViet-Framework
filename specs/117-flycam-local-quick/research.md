@@ -35,4 +35,25 @@
 Chưa đo.
 
 ## 5. Cụm nut
-Chưa đo.
+Đo ngày 18/12/2026 trên i7, Chromium headless của Playwright 1.66 với `--disable-gpu`, `nice -n 10`.
+- **Bộ ảnh:** 8 ảnh GPS 800×600 của e2e, dựng bằng `tools/flycam/fixture.py` rồi gắn EXIF GPS như flycam.wasm.
+- **Cách đo:** đo trong trang, từ sự kiện click tới khung hình đầu tiên có nhãn tiến độ (Căn ảnh), hoặc có dòng "Đã dừng. Có thể chạy lại." (Dừng).
+- **So sánh:** main 8763f3b và nhánh chạy liền nhau, mỗi bản 3 lần, ghi tải 1 phút từng lần. Tải gồm cả chính phép đo vì lúc đó Căn ảnh đang chạy worker.
+
+| | main 8763f3b | nhánh claude/flycam-117-nut |
+|---|---|---|
+| Số cú bấm để bắt đầu Căn ảnh | 2: Căn ảnh… rồi Căn ảnh trong hộp thoại | 1: Căn ảnh trên thanh công cụ |
+| Bấm → nhãn tiến độ, trung vị | 15,6 ms (14,1 / 15,6 / 17,7) | 10,7 ms (10,7 / 10,2 / 13,9) |
+| Bấm Dừng → "Đã dừng…", trung vị | 13,2 ms, nút Dừng ở dòng trạng thái (9,2 / 13,2 / 15,8) | 22,2 ms, nút Dừng xử lý trên thanh công cụ (22,2 / 23,2 / 20,6) |
+| Tải 1 phút từng lần | 3,41 / 3,41 / 4,41 | 4,94 / 5,59 / 6,50 |
+
+- **e2e flycam.workbench trên nhánh** (tải 2,65 lúc bắt đầu): bấm → tiến độ 13 / 13 / 14 ms, dừng 18 / 13 / 16 ms. Ngưỡng SC-1173 là 300 ms và 2 s.
+- **Chạy tự động trên thanh công cụ và trong hộp thoại:**
+  - Cùng 8 sản phẩm: cloud.ply, dsm.png, dsm.tif, dtm.png, dtm.tif, ortho.png, ortho.tif, sparse.zip.
+  - report.json cùng cấu trúc khóa.
+  - 7/8 tệp trùng SHA-256. Riêng sparse.zip khác giữa hai lần chạy.
+- **Máy chủ thử trong e2e:** flycam.workbench nay phục vụ trang bằng máy chủ HTTP cục bộ như flycam.wasm.
+  - Playwright không chặn được yêu cầu từ worker con, ví dụ pair.worker do dense.worker tạo.
+  - Khi chỉ dùng `route`, Dựng điểm dày báo "Không dựng được điểm dày", cả khi bấm nút trong hộp thoại.
+  - Đây là giới hạn của bộ thử, không phải lỗi sản phẩm.
+- **Chưa đo:** bản Windows (Electron). e2e flycam.desktop chỉ được sửa theo bố cục mới và chưa chạy, vì cần Electron và nhân Windows.

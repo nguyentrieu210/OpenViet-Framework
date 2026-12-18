@@ -7,14 +7,17 @@ import { photoPoints, readPhoto } from '../apps/web/src/flycam/photos.ts';
 registerHooks({
   resolve: (s, c, next) => next(/^\.\/[\w-]+$/.test(s) && c.parentURL?.endsWith('/flycam/project.ts') ? s + '.ts' : s, c),
 });
-// desktop.ts reads the Windows bridge at import: a stand-in that records saved images and returns `links`.
-const bridge = { images: [], links: undefined };
+// desktop.ts reads the Windows bridge at import: a stand-in that records saved images and project.json and returns `links`.
+const bridge = { images: [], links: undefined, json: '' };
 globalThis.window = {
   flycamNative: {
     activate: async (manifest) => (JSON.parse(await manifest.text()).version === 2 ? bridge.links : undefined),
     begin: async () => true,
     image: async (...args) => void bridge.images.push(args),
-    finish: async () => '',
+    finish: async (json) => {
+      bridge.json = json;
+      return '';
+    },
   },
 };
 
@@ -366,4 +369,25 @@ test('SPEC 116 FR-1169: a Windows project saves its thumbnails into the .ovfly a
     bridge.images.map(([i, , prior, thumb]) => [i, prior, thumb && [...thumb]]),
     [[0, 0, [255, 216, 7]], [1, 1, undefined], [2, 2, [255, 216, 8]]],
   );
+});
+
+test('SPEC 117 FR-1176: Sau khi thêm ảnh is off by default, kept in project.json, and old projects still open', async () => {
+  const { openProject, saveProject, defaults } = await project;
+  assert.equal(defaults.profile.after, undefined);
+  bridge.links = [{ url: 'file:///a.jpg', size: 9 }];
+  const manifest = (json) => picked('project.json', json);
+  const photos = [{ sha256: 'a'.repeat(64), name: 'a.jpg' }];
+  const open = (profile) =>
+    openProject([manifest(JSON.stringify({ ...defaults, profile, id: crypto.randomUUID(), version: 2, photos }))], () => {});
+  // A project saved before SPEC 117 has no `after` field.
+  assert.equal((await open(defaults.profile)).params.profile.after, undefined);
+  for (const after of ['align', 'auto']) {
+    const opened = await open({ ...defaults.profile, after });
+    assert.equal(opened.params.profile.after, after);
+    await saveProject(opened.params, opened.photos, () => {});
+    assert.equal(JSON.parse(bridge.json).profile.after, after);
+    assert.equal((await openProject([manifest(bridge.json)], () => {})).params.profile.after, after);
+  }
+  for (const after of ['dense', '', null, 1])
+    await assert.rejects(open({ ...defaults.profile, after }), { message: 'Dự án không hợp lệ hoặc sai phiên bản.' });
 });

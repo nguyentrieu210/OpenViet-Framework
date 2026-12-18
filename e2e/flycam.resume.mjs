@@ -13,6 +13,12 @@ export async function checkResume(origin, root, src, reference) {
     uploads = [];
   let ctx, page;
   const button = (name, tab = page) => tab.getByRole('button', { name, exact: true });
+  // SPEC 117: Căn ảnh… moved to the Quy trình menu, and the toolbar's run-now buttons share the dialog buttons' names.
+  const alignSettings = async () => {
+    await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  };
+  const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
   const boot = async () => {
     ctx = await chromium.launchPersistentContext(profile, {
       args: ['--disable-gpu'],
@@ -29,7 +35,7 @@ export async function checkResume(origin, root, src, reference) {
   const importPhotos = async (dir) => {
     await page.getByLabel('Thư mục dự án').setInputFiles(dir);
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
-    await button('Căn ảnh…').click();
+    await alignSettings();
   };
   const status = () => page.locator('.fly-status');
   const listen = async () =>
@@ -50,7 +56,7 @@ export async function checkResume(origin, root, src, reference) {
         if (document.querySelector('.fly-status')?.textContent?.includes('Căn ảnh')) location.reload();
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await button('Chạy tự động').click();
+    await inDialog('Chạy tự động').click();
     await expect(page.locator('.fly-recovery article')).toContainText('Ghép điểm', { timeout: 180000 });
     await listen();
     // Parallel pairs finish within one poll, so stop the run from the page at the first pair.
@@ -138,11 +144,11 @@ export async function checkResume(origin, root, src, reference) {
     await page.evaluate(() =>
       Object.defineProperty(navigator.storage, 'estimate', { value: async () => ({ usage: 0, quota: 1 }) }),
     );
-    await button('Căn ảnh').click();
+    await inDialog('Căn ảnh').click();
     await expect(status()).toContainText('Không đủ chỗ');
     await page.getByLabel('Tự lưu trên máy').uncheck();
-    await button('Căn ảnh…').click();
-    await button('Căn ảnh').click();
+    await alignSettings();
+    await inDialog('Căn ảnh').click();
     await expect(status()).toContainText('Tìm điểm', { timeout: 60000 });
     await button('Dừng').click();
     await expect(status()).toContainText('Đã dừng');

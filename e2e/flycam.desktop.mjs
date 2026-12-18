@@ -75,6 +75,12 @@ try {
     if (m.type() === 'error') console.log(m.text().slice(0, 250));
   });
   const button = (name) => page.getByRole('button', { name, exact: true });
+  // SPEC 117: Căn ảnh… moved to the Quy trình menu, and the toolbar's run-now buttons share the dialog buttons' names.
+  const alignSettings = async () => {
+    await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  };
+  const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
   const root = page.locator('.ov-fly');
   await expect(root).toBeVisible({ timeout: 10000 });
   const img = (i) => join(src, 'images', i + '.jpg');
@@ -86,12 +92,12 @@ try {
   await expect(root).toContainText('Cần thêm 1 ảnh');
   await expect(root).toContainText('1 trùng');
   await expect(root).toContainText('1 không đọc được');
-  await button('Căn ảnh…').click();
-  await expect(button('Chạy tự động')).toBeDisabled();
+  await alignSettings();
+  await expect(inDialog('Chạy tự động')).toBeDisabled();
   await button('Đóng').click();
   await page.getByLabel('Chọn ảnh JPEG').setInputFiles(img(2));
-  await button('Căn ảnh…').click();
-  await expect(button('Chạy tự động')).toBeEnabled();
+  await alignSettings();
+  await expect(inDialog('Chạy tự động')).toBeEnabled();
   await expect(root).not.toContainText(/colmap|invoking remote/i);
   await button('Đóng').click();
   // exact: the toolbar button 'Thêm thư mục ảnh…' also matches a substring search.
@@ -103,11 +109,11 @@ try {
   await app.evaluate(({ dialog }, base) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [base] });
   }, base);
-  await button('Căn ảnh…').click();
+  await alignSettings();
   if (process.env.FLYCAM_PREVIEW)
     await page.screenshot({ path: process.env.FLYCAM_PREVIEW + '.workspace.png' });
   await expect(page.getByLabel('Bộ xử lý')).toHaveValue('auto');
-  await button('Chạy tự động').click();
+  await inDialog('Chạy tự động').click();
   await expect(page.locator('canvas'))
     .toBeVisible({ timeout: 120000 })
     .catch(async (err) => {
@@ -122,15 +128,15 @@ try {
   console.log('opened', await page.locator('figcaption').textContent());
   await page.getByRole('treeitem', { name: /^Mốc đo/ }).click();
   await expect(page.getByLabel('Mốc đang đo')).toBeVisible();
-  await button('Căn ảnh…').click();
+  await alignSettings();
   await expect(button('Tiết kiệm')).toHaveAttribute('aria-pressed', 'true');
-  await button('Chạy tự động').click();
+  await inDialog('Chạy tự động').click();
   await expect(button('Dừng')).toBeVisible();
   await button('Dừng').click();
   await expect(page.locator('.fly-status')).toContainText('Đã dừng');
-  await button('Căn ảnh…').click();
+  await alignSettings();
   await page.getByLabel('Bộ xử lý').selectOption('cpu');
-  await button('Căn ảnh').click();
+  await inDialog('Căn ảnh').click();
   await expect(button('Tạo DEM…')).toBeEnabled({ timeout: 120000 });
   await expect(button('Bình đồ')).toBeDisabled();
   await expect(root).toContainText('Ghép điểm bằng CPU');

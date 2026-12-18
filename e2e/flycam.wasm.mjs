@@ -66,10 +66,16 @@ try {
   });
   await page.goto(origin + '/flycam.html');
   const button = (name) => page.getByRole('button', { name, exact: true });
+  // SPEC 117: Căn ảnh… moved to the Quy trình menu, and the toolbar's run-now buttons share the dialog buttons' names.
+  const alignSettings = async () => {
+    await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  };
+  const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
   // Quy trình steps open a settings dialog; its primary button runs the step.
   const step = async (name) => {
-    await button(name + '…').click();
-    await button(name).click();
+    await (name === 'Căn ảnh' ? alignSettings() : button(name + '…').click());
+    await inDialog(name).click();
   };
   const download = async (name) => {
     if (!(await button('↓ ' + name).isVisible())) await button('Xuất…').click();
@@ -84,10 +90,10 @@ try {
     await expect.poll(() => photoWorkers, { message: 'reopen without photos.worker' }).toBeGreaterThan(before);
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
     await expect(page.locator('.ov-fly-list img').first()).toHaveJSProperty('naturalWidth', 128);
-    await button('Căn ảnh…').click();
+    await alignSettings();
   };
   await open();
-  await button('Căn ảnh').click();
+  await inDialog('Căn ảnh').click();
   await button('Dừng').click();
   await expect(page.locator('.fly-status')).toContainText('Đã dừng');
   await step('Căn ảnh');
@@ -224,7 +230,7 @@ try {
   project.marks.find((m) => m.role === 'check').xyz[0] += 5;
   await writeFile(path, JSON.stringify(project));
   await open();
-  await button('Chạy tự động').click();
+  await inDialog('Chạy tự động').click();
   await expect(page.getByText('Điểm kiểm không đạt', { exact: true })).toBeVisible({ timeout: 210000 });
   await expect(button('↓ ortho.tif')).toHaveCount(0);
   await expect(button('WebP và S3')).toHaveCount(0);
@@ -250,10 +256,10 @@ try {
   await page
     .getByLabel('Chọn ảnh JPEG')
     .setInputFiles(Array.from({ length: 8 }, (_, i) => join(src, 'gps' + i + '.jpg')));
-  await button('Căn ảnh…').click();
+  await alignSettings();
   await expect(page.getByLabel('Sản phẩm khi chạy tự động')).toHaveValue('gps');
   await button('Tiết kiệm').click();
-  await button('Chạy tự động').click();
+  await inDialog('Chạy tự động').click();
   await expect(button('Bình đồ')).toBeEnabled({ timeout: 210000 });
   await download('report.json');
   const gps = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));

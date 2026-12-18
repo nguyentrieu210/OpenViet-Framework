@@ -60,7 +60,8 @@ try {
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
   const flow = page.getByRole('menu', { name: 'Quy trình' });
-  await expect(flow.getByRole('menuitem')).toHaveCount(7);
+  // SPEC 117: the menu also has the run-now Chạy tự động and Căn ảnh.
+  await expect(flow.getByRole('menuitem')).toHaveCount(9);
   await expect(flow.getByRole('menuitem', { name: /^Dựng điểm dày…/ })).toHaveAttribute('aria-disabled', 'true');
   await expect(flow.getByRole('menuitem', { name: /^Dựng điểm dày…/ })).toContainText('Căn ảnh trước');
   await flow.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
