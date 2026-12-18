@@ -17,8 +17,9 @@ import {
   type Photo,
 } from './photos';
 import { native, type Progress } from './desktop';
-import { defaults, filesByName, openProject, saveProject, type Params, type Snapshot } from './project';
+import { defaults, filesByName, openProject, saveProject, type Params, type Profile, type Snapshot } from './project';
 import { QualitySelect, Settings, type Stage } from './Settings';
+import { quickOff } from './quick';
 import { original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
@@ -370,6 +371,11 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     setFault(0);
     say('');
   }
+  // SPEC 117 FR-1176: only the next add reads it, so the run, the model, Chạy tiếp and the saved project stay.
+  // shortcut: a choice made after Lưu dự án reaches project.json only at the next save; mark the project dirty if users ask.
+  function afterChange(after: Profile['after']) {
+    setParams({ ...params, profile: { ...params.profile, after } });
+  }
   useEffect(() => {
     const unsubscribe = native?.subscribe((p) => {
       if (p.label) progress(p);
@@ -399,7 +405,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     select(0);
     filterBy('Tất cả');
     chooseMark(0);
-    change(defaults);
+    // Sau khi thêm ảnh is about the next add, so it outlives the photo set.
+    change({ ...defaults, profile: { ...defaults.profile, after: params.profile.after } });
     done('');
   }
   async function add(files: FileList | null, fromFolder = false) {
@@ -430,12 +437,14 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       filterBy('Tất cả');
       space.open('photo');
       change(
-        params === defaults && readiness([...photos, ...group]).gps
+        // An untouched reference follows the photos; other settings, such as Sau khi thêm ảnh, do not count.
+        params.ref === defaults.ref && readiness([...photos, ...group]).gps
           ? { ...params, ref: { ...params.ref, mode: 'gps' } }
           : params,
       );
       done(skipped ? 'Đã bỏ qua ' + skipped + ' tệp khác định dạng.' : '');
       note('Đã thêm ' + group.length + ' ảnh.');
+      setAdded((n) => n + 1);
     } catch (e) {
       done(friendlyError(e));
     }
@@ -660,12 +669,32 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   });
   const steps: Action[] = [
     { ...stepAction(1, 'add', 'Thêm ảnh…', 'addPoint', () => input.current?.click()), key: 'Ctrl+O', state: undefined },
-    stepAction(2, 'align', 'Căn ảnh…', 'processing', () => setDialog('align')),
+    // SPEC 117 FR-1176: the settings open before the first add, so Sau khi thêm ảnh can apply to it.
+    { ...stepAction(2, 'align', 'Căn ảnh…', 'processing', () => setDialog('align')), off: busy ? 'Đang xử lý' : '' },
     ...(native ? [] : [stepAction(3, 'dense', 'Dựng điểm dày…', 'draw', () => setDialog('dense'))]),
     stepAction(stepOf('Tạo DEM'), 'dem', 'Tạo DEM…', 'area', () => setDialog('dem')),
     stepAction(stepOf('Tạo Ortho'), 'ortho', 'Tạo Ortho…', 'grid', () => setDialog('ortho')),
     stepAction(last, 'export', 'Xuất…', 'exportLayer', () => space.open('export')),
   ];
+  // SPEC 117 FR-1175: run at once with the current settings, no dialog.
+  const quick = (launch: 'align' | 'auto', title: string, glyph: Action['glyph']): Action => ({
+    id: launch + '.run',
+    title,
+    glyph,
+    off: quickOff(launch, { busy, photos: photos.length, missing: check.missing, needGPS, stage: params.profile.stage }),
+    run: () => void process(launch),
+  });
+  const alignRun = quick('align', 'Căn ảnh', 'processing'),
+    autoRun = quick('auto', 'Chạy tự động', 'refresh');
+  // SPEC 117 FR-1176: once per successful add, after the added photos and settings have rendered.
+  const [added, setAdded] = useState(0);
+  useEffect(() => {
+    const after = params.profile.after;
+    if (!added || !after) return;
+    const why = (after === 'auto' ? autoRun : alignRun).off;
+    if (why) say('Không tự ' + (after === 'auto' ? 'chạy tự động' : 'căn ảnh') + ': ' + why + '.');
+    else void process(after);
+  }, [added]);
   const file = {
     open: { id: 'open', title: 'Mở dự án…', glyph: 'open', key: 'Ctrl+Shift+O', off: busy ? 'Đang xử lý' : '', run: () => folder.current?.click() },
     folder: { id: 'folder', title: 'Thêm thư mục ảnh…', glyph: 'layer', off: busy ? 'Đang xử lý' : '', run: () => directory.current?.click() },
@@ -740,8 +769,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     off: processing ? '' : 'Không có tác vụ đang chạy',
     run: () => (native ? native.cancel() : stop.current?.abort()),
   };
+  // Kept, dimmed, while it runs: a button that left the toolbar would drop the keyboard focus.
   const resume: Action[] =
-    pending && !busy && !native ? [{ id: 'resume', title: 'Chạy tiếp', glyph: 'next', run: () => void web(pending) }] : [];
+    pending && !native ? [{ id: 'resume', title: 'Chạy tiếp', glyph: 'next', off: busy ? 'Đang xử lý' : '', run: () => void web(pending) }] : [];
   const menus: Record<string, Action[]> = {
     Tệp: [
       steps[0],
@@ -780,7 +810,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       ...panes,
       { id: 'layout.reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: space.reset },
     ],
-    'Quy trình': [...steps, ...resume, stopAction],
+    'Quy trình': [steps[0], autoRun, alignRun, ...steps.slice(1), ...resume, stopAction],
     'Công cụ': [tools.audit, ...(onMap ? [tools.map] : []), file.geojson],
     'Trợ giúp': [
       ...(workbench ? [{ id: 'palette', title: 'Tìm lệnh', glyph: 'identify', key: 'Ctrl+K', run: workbench.openPalette } as Action] : []),
@@ -815,7 +845,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       open: () => space.open('reference'),
       menu: [{ id: 'open.reference', title: 'Mở Tham chiếu', glyph: 'table', run: () => space.open('reference') }, menus['Chỉnh sửa'][1]],
     },
-    node('align', 'Căn ảnh', 'processing', 2, () => (run ? space.open('model') : !why(2) && setDialog('align')), [docs[0], steps[1]], run && run.report.registered + '/' + run.report.total + ' ảnh'),
+    node('align', 'Căn ảnh', 'processing', 2, () => (run ? space.open('model') : !steps[1].off && setDialog('align')), [docs[0], steps[1], alignRun, autoRun], run && run.report.registered + '/' + run.report.total + ' ảnh'),
     ...(native
       ? []
       : [
@@ -1090,7 +1120,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
             label="Thanh công cụ Flycam"
             groups={[
               ['Tệp', [steps[0], file.folder, file.open, file.save, file.result, file.close]],
-              ['Quy trình', steps.slice(1)],
+              ['Quy trình', [autoRun, alignRun, ...steps.slice(2, -1), ...resume, stopAction, steps[steps.length - 1]]],
               ['Công cụ', [tools.audit, file.geojson, ...(onMap ? [tools.map] : [])]],
               ['Chế độ xem', docs],
             ]}
@@ -1198,7 +1228,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
             {hint}
           </p>
           <fieldset disabled={busy} className="fly-pane">
-            <Settings qualityChange={qualityChange} gps={check.gps} params={params} change={change} />
+            <Settings qualityChange={qualityChange} afterChange={afterChange} gps={check.gps} params={params} change={change} />
           </fieldset>
         </Dialog>
       )}
