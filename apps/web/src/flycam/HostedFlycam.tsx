@@ -9,6 +9,7 @@ import {
   choose,
   dropped,
   grant,
+  isStandIn,
   linked,
   match,
   Missing,
@@ -63,6 +64,8 @@ function Preview({
   tools: ReactNode;
 }) {
   const { file, position } = photo;
+  // SPEC 117 FR-1173: a finished autosave opened without its originals shows the saved thumbnail.
+  const away = isStandIn(file);
   const [url, setUrl] = useState('');
   const [failed, setFailed] = useState(false);
   const [pixels, setPixels] = useState('');
@@ -73,10 +76,12 @@ function Preview({
       setUrl(photo.link.url);
       return;
     }
-    const src = URL.createObjectURL(file);
+    const blob = away ? photo.thumb : file;
+    if (!blob) return;
+    const src = URL.createObjectURL(blob);
     setUrl(src);
     return () => URL.revokeObjectURL(src);
-  }, [file, photo.link]);
+  }, [file, photo.link, away, photo.thumb]);
   return (
     <figure className="fly-view">
       <div className="fly-viewbar" role="toolbar" aria-label="Công cụ xem ảnh">
@@ -90,7 +95,9 @@ function Preview({
       </div>
       <div className="ov-fly-image" data-zoom={zoom > 1} data-place={!!place}>
         <div className="fly-frame" style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}>
-          {failed
+          {away
+            ? url && <img alt={photoName(photo)} src={url} />
+            : failed
             ? 'Không xem được ảnh này.'
             : url && (
                 <img
@@ -111,7 +118,7 @@ function Preview({
                   }}
                 />
               )}
-          {!failed && (
+          {!failed && !away && (
             <svg aria-hidden="true" viewBox={'0 0 ' + dims.join(' ')}>
               {marks.map((m) => {
                 const v = m.observations.find(([i]) => i === index);
@@ -133,12 +140,13 @@ function Preview({
       <figcaption>
         <strong>{photoName(photo)}</strong>
         {photo.duplicateOf != null && <small>Trùng ảnh số {photo.duplicateOf + 1} · bỏ qua khi xử lý</small>}
+        {away && <small>Ảnh gốc chưa đọc được · Cho phép đọc ảnh gốc hoặc Chọn lại thư mục ảnh để xem đủ và đặt mốc</small>}
         <span>
           {[
             photo.camera,
             photo.captured,
             pixels,
-            ((photo.link?.size ?? file.size) / 1024 ** 2).toLocaleString('vi-VN', {
+            ((photo.link?.size ?? (away ? photo.ref?.size ?? 0 : file.size)) / 1024 ** 2).toLocaleString('vi-VN', {
               maximumFractionDigits: 2,
             }) + ' MiB',
           ]
@@ -232,7 +240,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   const [copy, setCopy] = useState(false),
     [bundle, setBundle] = useState(false);
   // SPEC 117 FR-1173: what a saved run or project needs before it can read its photos.
-  const [need, setNeed] = useState<{ e: Missing; job?: Job; files?: File[] }>();
+  // What failed for want of its photos: the project to open, Lưu dự án, or the run with its job and quality.
+  const [need, setNeed] = useState<{ e: Missing; files?: File[]; save?: true; launch?: Phase; job?: Job; choice?: Quality }>();
   const [pending, setPending] = useState<Phase>();
   const input = useRef<HTMLInputElement>(null),
     directory = useRef<HTMLInputElement>(null),
@@ -542,7 +551,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     // A finished autosave opened without its originals: the result shows, the photos are asked for.
     let later: Missing | undefined;
     const execute = async () => {
-      let input = { photos: restore ? photos : await originals(photos), params, snapshot };
+      let input = { photos: restore ? photos : await originals(photos, chosen), params, snapshot };
       if (input.photos !== photos) setPhotos(input.photos);
       const q = params.profile.quality ?? original;
       if (choice && (choice.dense !== q.dense || choice.dem !== q.dem || choice.ortho !== q.ortho)) {
@@ -628,7 +637,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
               (later ? ' ' + later.message : '')
           : '',
       );
-      if (later && restore) setNeed({ e: later, job: restore });
+      if (later && restore) setNeed({ e: later, launch, job: restore });
     };
     try {
       if (cache) await exclusive(id, execute);
@@ -637,11 +646,12 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       if (cache && checkpoint.current && !restore?.complete) setPending(launch);
       if (!abort.signal.aborted) setFault(reached);
       done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
-      const job = restore ?? checkpoint.current;
-      if (e instanceof Missing && job) setNeed({ e, job });
+      // A saved run that reached its checkpoint goes on from there in this tab, with or without Tự lưu.
+      if (e instanceof Missing)
+        setNeed({ e, launch, choice, job: restore && checkpoint.current?.id !== restore.id ? restore : undefined });
     }
   }
-  async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho') {
+  async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho', chosen?: Found[]) {
     if (busy || (launch && blocked)) return;
     const target = launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2;
     try {
@@ -652,7 +662,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         snapshot ||
         (await saveProject(
           params,
-          native ? photos : await originals(photos),
+          native ? photos : await originals(photos, chosen),
           (i) =>
             progress({
               label: (native ? 'Liên kết ảnh ' : 'Lưu ảnh ') + (i + 1),
@@ -687,7 +697,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     } catch (e) {
       if (launch) setFault(target);
       done(friendlyError(e));
-      if (e instanceof Missing && checkpoint.current) setNeed({ e, job: checkpoint.current });
+      if (e instanceof Missing) setNeed({ e, save: true });
     }
   }
   // SPEC 117 FR-1171: the browser's pickers keep a reference to each photo; other browsers use the inputs.
@@ -696,9 +706,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     if (native || !canChoose(folder)) return (folder ? directory : input).current?.click();
     void choose(folder).then((p) => p && add(p.files, false, p.refs), (e) => say(friendlyError(e)));
   }
-  // SPEC 117 FR-1173: run the saved job, or open the project, again once its photos can be read.
+  // SPEC 117 FR-1173: do again what failed once its photos can be read.
   const retry = (chosen?: Found[]) =>
-    need?.job ? web(need.job.phase, need.job, undefined, chosen) : need?.files && load(need.files, false, chosen);
+    need?.files
+      ? load(need.files, false, chosen)
+      : need?.save
+        ? process(undefined, chosen)
+        : need?.launch && web(need.launch, need.job, need.choice, chosen);
   async function repick(picked?: Picked) {
     if (!need) return;
     if (!picked) {
@@ -724,7 +738,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     new File([JSON.stringify(photoPoints(photos))], 'flycam.geojson', { type: 'application/geo+json' });
   const m = params.marks[mark];
   const gcp = params.ref.mode === 'gcp';
-  const canPlace = gcp && !!m && !busy;
+  const away = !!current && isStandIn(current.file);
+  const canPlace = gcp && !!m && !busy && !away;
   const aligned = useMemo(() => {
     if (!run) return undefined;
     const ok = new Set(run.report.cameras.map((c) => c.index));
@@ -876,7 +891,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         id: 'mark.place',
         title: placing ? 'Thôi đặt mốc trên ảnh' : 'Đặt mốc trên ảnh',
         glyph: 'locate',
-        off: canPlace ? '' : !gcp ? 'Chọn GCP ở Tham chiếu' : 'Thêm mốc trước',
+        off: canPlace ? '' : !gcp ? 'Chọn GCP ở Tham chiếu' : away ? 'Ảnh gốc chưa đọc được' : 'Thêm mốc trước',
         run: () => {
           setPlacing(!placing);
           space.open('photo');

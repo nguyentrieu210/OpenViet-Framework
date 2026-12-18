@@ -587,8 +587,10 @@ test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with p
     Object.defineProperty(new File([f], f.name), 'webkitRelativePath', { value: 'bay/' + path }),
   );
   assert.deepEqual((await match(rows, { files: inputs, refs: new Map() }, sum)).map((c) => [c.file, c.ref]), inputs.map((f) => [f, undefined]));
-  // Rows with their bytes need no match.
-  assert.equal((await match(old, { files: [], refs: new Map() }, sum)).length, 0);
+  // Rows with their bytes need no match: they go on as they are.
+  sums = 0;
+  assert.deepEqual((await match(old, { files: [], refs: new Map() }, sum)).map((c) => c.file), [list[0].file]);
+  assert.equal(sums, 0);
   // A photo changed on disk during a run fails to read: it is named.
   class Changed extends File {
     slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('', 'NotReadableError')) });
@@ -599,7 +601,11 @@ test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with p
   // Only the changed photo is looked up again: b.jpg, still readable or copied, is not in the folder.
   sums = 0;
   const again = await match(during.rows, await handles.collect([folder({ 'a.jpg': list[0].file })]), sum);
-  assert.ok(!again[0] && again[1].ref.path === 'a.jpg' && sums === 1);
+  assert.ok(again[0].file === list[1].file && again[1].ref.path === 'a.jpg' && sums === 1);
+  // File-input photos, Tự lưu on, copy off: the autosave rows have no bytes and no root. Picked again,
+  // only the changed photo is found; the rows still readable in the tab pass through, so it runs on.
+  const loose = [list[1], list[0]].map((p) => ({ ...bare(p), ref: { ...p.ref, root: undefined } }));
+  assert.deepEqual(await sha(await linked(loose, again, sum)), loose.map((r) => r.sha256));
   assert.equal(await changedDuring(list), undefined);
 });
 

@@ -178,7 +178,11 @@ export async function match(rows: Saved[], picked: Picked, sum?: (file: File) =>
     lost: string[] = [];
   try {
     for (const [i, row] of rows.entries()) {
-      if (row.file) continue;
+      // Bytes copied or still readable in this tab go on as they are.
+      if (row.file) {
+        out[i] = { file: row.file, ref: row.ref };
+        continue;
+      }
       for (const f of new Set([byPath.get(row.ref?.path ?? ''), ...(byName.get(photoName(row)) ?? [])]))
         if (f && (await digest(f)) === row.sha256) {
           out[i] = { file: f, ref: picked.refs.get(f) };
@@ -210,15 +214,18 @@ export async function changedDuring(photos: Photo[]) {
 // SPEC 117 FR-1173: a finished autosave opens from its saved parts without its originals. These
 // empty files stand in for them; originals() reads them again before anything uses the bytes.
 const standIns = new WeakSet<File>();
+export const isStandIn = (file: File) => standIns.has(file);
 export function standIn(row: Saved): Found {
   const file = new File([], photoName(row));
   standIns.add(file);
   return { file, ref: row.ref };
 }
-export async function originals(photos: Photo[]) {
-  if (!photos.some((p) => standIns.has(p.file))) return photos;
-  const found = await linked(photos.map((p) => (standIns.has(p.file) ? bare(p) : p)));
-  return photos.map((p, i) => ({ ...p, ...found[i] }));
+// `chosen` are the photos picked again for this call, by index.
+export async function originals(photos: Photo[], chosen: Found[] = []) {
+  const list = chosen.length ? photos.map((p, i) => (chosen[i] ? { ...p, ...chosen[i] } : p)) : photos;
+  if (!list.some((p) => standIns.has(p.file))) return list;
+  const found = await linked(list.map((p) => (standIns.has(p.file) ? bare(p) : p)));
+  return list.map((p, i) => ({ ...p, ...found[i] }));
 }
 
 // SPEC 117 FR-1174: the references of a .ovfly version 3 by project id, in this browser profile only.

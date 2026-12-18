@@ -312,12 +312,22 @@ export async function checkResume(origin, root, src, reference) {
     await expect(status()).toContainText('Không đọc được ảnh: ' + names[5] + '. Chọn lại thư mục ảnh gốc.');
     await expect(button('Chọn lại thư mục ảnh')).toBeVisible();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+    // A photo not read yet shows its saved thumbnail, not a broken original.
+    await page.locator('.ov-fly-list button').first().click();
+    await expect(page.locator('.fly-view figcaption')).toContainText('Ảnh gốc chưa đọc được');
+    await expect(page.locator('.fly-frame img')).toHaveAttribute('src', /^blob:/);
+    await expect(page.locator('.fly-frame')).not.toContainText('Không xem được ảnh này.');
     // A run reads the originals: it asks for the missing photo again instead of running without it.
     await alignSettings();
     await inDialog('Căn ảnh').click();
     await expect(status()).not.toContainText('Đã mở kết quả');
     await expect(status()).toContainText('Không đọc được ảnh: ' + names[5] + '. Chọn lại thư mục ảnh gốc.');
     await expect(button('Chọn lại thư mục ảnh')).toBeVisible();
+    // Picked again, the run that failed goes on; the finished result is not opened again.
+    if (await page.getByRole('dialog').isVisible()) await inDialog('Đóng').click();
+    await writeOpfs(page, 'good', [shots[5]]);
+    await button('Chọn lại thư mục ảnh').click();
+    await expect(status()).toHaveText(/^Đã tự lưu trên máy\./, { timeout: 120000 });
     await page.evaluate(() => localStorage.removeItem('pick'));
     await page.reload();
     page.once('dialog', (d) => d.accept());
