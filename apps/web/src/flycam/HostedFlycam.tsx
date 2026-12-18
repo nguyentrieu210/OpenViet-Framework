@@ -77,7 +77,8 @@ function Preview({
       return;
     }
     const blob = away ? photo.thumb : file;
-    if (!blob) return;
+    // No thumbnail: drop the previous photo's URL, which its cleanup has revoked.
+    if (!blob) return setUrl('');
     const src = URL.createObjectURL(blob);
     setUrl(src);
     return () => URL.revokeObjectURL(src);
@@ -594,6 +595,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           percent: 1,
         });
         job = restore?.complete ? restore : await begin(owner, launch, input, id, old, copy);
+        // A folder picked again for a run that goes on from its autosave stays in that autosave.
+        if (chosen && old && !restore) await relink(job, input.photos);
         checkpoint.current = job;
       }
       if (choice && input.params !== params) {

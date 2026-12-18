@@ -532,6 +532,15 @@ test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with p
   tree['a.jpg'] = jpg(fixture(), 'a.jpg', 11);
   assert.equal((await linked(rows, [], sum)).length, 2);
   assert.equal(sums, 1);
+  // A read error while hashing is a changed photo, not a crash.
+  await assert.rejects(linked(rows, [], () => Promise.reject(new DOMException('', 'NotReadableError'))), {
+    message: 'Ảnh đã thay đổi: a.jpg. Chọn lại thư mục ảnh gốc.',
+  });
+  // A handle on a removed drive rejects queryPermission: its photos are named, still a Missing.
+  const gone = { kind: 'directory', queryPermission: async () => { throw new DOMException('', 'NotFoundError'); } };
+  const away = await linked(rows.map((r) => ({ ...r, ref: { ...r.ref, root: gone } })), [], sum).catch((e) => e);
+  assert.ok(away instanceof Missing && !away.ask.length, String(away));
+  assert.equal(away.message, 'Không đọc được ảnh: a.jpg, b.jpg. Chọn lại thư mục ảnh gốc.');
   // Same size, other bytes; then another size, which needs no hash; then a missing photo.
   tree['a.jpg'] = jpg(shot(7), 'a.jpg', 12);
   assert.equal(tree['a.jpg'].size, list[0].file.size);

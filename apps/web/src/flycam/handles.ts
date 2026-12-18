@@ -136,7 +136,8 @@ export async function linked(rows: Saved[], chosen: Found[] = [], sum?: (file: F
       if (chosen[i] || row.file) out.push(chosen[i] ?? { file: row.file!, ref: row.ref });
       else if (!root) lost.push(photoName(row));
       else {
-        if (!states.has(root)) states.set(root, root.queryPermission({ mode: 'read' }));
+        // A handle on a removed drive or share can reject; its photos are then read and named as lost.
+        if (!states.has(root)) states.set(root, root.queryPermission({ mode: 'read' }).catch(() => 'denied' as PermissionState));
         if ((await states.get(root)) === 'prompt') {
           ask.add(root);
           continue;
@@ -144,7 +145,7 @@ export async function linked(rows: Saved[], chosen: Found[] = [], sum?: (file: F
         // Denied, deleted, renamed or on a drive that is gone.
         const file = await read(root, row.ref!.path).catch(() => undefined);
         if (!file) lost.push(photoName(row));
-        else if (file.size !== row.ref!.size || (file.lastModified !== row.ref!.modified && (await hash(file)) !== row.sha256))
+        else if (file.size !== row.ref!.size || (file.lastModified !== row.ref!.modified && (await hash(file).catch(() => '')) !== row.sha256))
           changed.push(photoName(row));
         else out.push({ file, ref: row.ref });
       }
