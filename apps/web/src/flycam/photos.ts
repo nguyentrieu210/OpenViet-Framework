@@ -17,7 +17,14 @@ export type Photo = {
   focal35?: number;
   // SPEC 116 FR-1169: 128 px JPEG from the import decode, shown by the Photos pane.
   thumb?: Blob;
+  // SPEC 117 FR-1171: where the photo lives, when the browser gave a handle (handles.ts).
+  ref?: Ref;
 };
+// `root` is the folder or file picked through the browser. Without it the photo has no reference:
+// after a reload it is picked again or its bytes were copied.
+export type Ref = { root?: FileSystemHandle; path: string; size: number; modified: number };
+// SPEC 117 FR-1172: a photo in an autosave or a .ovfly version 3, without its bytes unless copied.
+export type Saved = Omit<Photo, 'file'> & { file?: File };
 
 // Offsets in JPEG APP1 are relative to the embedded TIFF header, never the whole file.
 function metadata(view: DataView): Partial<Photo> {
@@ -164,7 +171,7 @@ export function photoPoints(photos: Photo[]) {
   };
 }
 
-export const photoName = (p: Photo) => p.name || p.file.name;
+export const photoName = (p: Saved) => p.name || p.file!.name;
 export const photoStatus = (p: Photo) =>
   p.duplicateOf != null ? 'Bản trùng' : p.error || p.unreadable ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
 
@@ -416,10 +423,8 @@ export function friendlyError(e: unknown) {
 
 // Directory enumeration order varies across file systems. Keep manual batches, existing
 // photo indices and marker observations intact when another flight is appended.
-export function orderedFlight(files: File[], folder: boolean) {
+export function orderedFlight(files: File[], folder: boolean, path = (f: File) => f.webkitRelativePath) {
   if (!folder) return files;
   const collator = new Intl.Collator('vi', { numeric: true });
-  return [...files].sort((left, right) =>
-    collator.compare(left.webkitRelativePath, right.webkitRelativePath),
-  );
+  return [...files].sort((left, right) => collator.compare(path(left), path(right)));
 }

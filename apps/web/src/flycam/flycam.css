@@ -158,7 +158,8 @@
   margin-left: auto;
   padding: 0 var(--ov-space-s);
 }
-.fly-autosave + .fly-status {
+.fly-autosave + .fly-status,
+.fly-autosave + .fly-autosave {
   margin-left: 0;
 }
 .fly-status span {

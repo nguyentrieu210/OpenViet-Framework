@@ -1,5 +1,6 @@
 import { original, changedParts, type Quality } from './quality';
-import type { Photo } from './photos';
+import type { Photo, Saved } from './photos';
+import { bare } from './handles';
 import type { Params, Snapshot } from './project';
 export type Phase = 'align' | 'dense' | 'auto' | 'dem' | 'ortho';
 export type Source = { photos: Photo[]; params: Params; snapshot?: Snapshot };
@@ -17,6 +18,8 @@ export type Job = {
   durable: boolean;
   sizes: Record<string, number>;
   revision: string;
+  // SPEC 117 FR-1172: no photo bytes in the autosave. Absent in autosaves from before.
+  linked?: boolean;
 };
 export type Key = Pick<Job, 'id' | 'owner' | 'revision'>;
 const name = 'openviet-flycam-resume-v1';
@@ -120,11 +123,14 @@ export function erase(job: Job) {
     update(job, (parts) => parts.delete(IDBKeyRange.bound([job.id], [job.id, []])), undefined, true),
   );
 }
-export async function begin(owner: string, phase: Phase, source: Source, id: string, old?: Job) {
+export async function begin(owner: string, phase: Phase, source: Source, id: string, old?: Job, copy = false) {
+  // SPEC 117 FR-1172: photo bytes are copied only for photos without a reference, and only when asked.
+  const photos = source.photos.map((p) => (copy && !p.ref?.root ? p : bare(p)));
+  const input = { ...source, photos, linked: photos.every((p) => !p.file) };
   let durable = false;
   if (!old) {
     const quota = await navigator.storage?.estimate?.().catch(() => undefined);
-    if (quota?.quota && quota.quota - (quota.usage ?? 0) < bytes(source))
+    if (quota?.quota && quota.quota - (quota.usage ?? 0) < bytes(input))
       throw storageError(new DOMException('', 'QuotaExceededError'));
     durable = (await navigator.storage?.persist?.().catch(() => false)) ?? false;
   }
@@ -140,14 +146,15 @@ export async function begin(owner: string, phase: Phase, source: Source, id: str
     sizes: {},
     name: source.params.name,
     count: source.photos.length,
+    linked: input.linked,
   };
   if (owner !== base.owner) throw Error(conflict);
   return update(
     base,
     (parts, job) => {
       if (!old) {
-        parts.add(source, [id, 'input']);
-        job.sizes.input = bytes(source);
+        parts.add(input, [id, 'input']);
+        job.sizes.input = bytes(input);
       }
       const quality = source.params.profile.quality ?? original;
       const stale = old ? changedParts(job.quality ?? original, quality) : [];
@@ -191,8 +198,9 @@ export async function reopen(job: Job, owner: string) {
   if (job.owner !== owner) throw Error(conflict);
   const live = (await listJobs(owner)).find((x) => x.id === job.id);
   if (!live || live.revision !== job.revision) throw Error(conflict);
-  const data = await readPart<Source>(job, 'input');
-  if (!data || data.photos.length !== job.count || data.photos.some((p) => !(p.file instanceof File)))
+  const data = await readPart<Omit<Source, 'photos'> & { photos: Saved[] }>(job, 'input');
+  // SPEC 117 FR-1173: linked photos are read again by handles.ts linked().
+  if (!data || data.photos.length !== job.count || data.photos.some((p) => !(p.file instanceof File) && !p.ref))
     throw Error('Bản tự lưu thiếu ảnh. Chọn lại bộ ảnh gốc.');
   if (live.quality) {
     data.params.profile.quality = live.quality;

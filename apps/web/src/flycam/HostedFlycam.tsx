@@ -3,6 +3,7 @@ import { Button } from '@arco-design/web-react';
 import { IconLocation } from '@arco-design/web-react/icon';
 import { Recovery, volume } from './SavedFlights';
 import { begin, exclusive, reopen, type Phase, type Job } from './recovery';
+import { canChoose, changedDuring, choose, dropped, grant, linked, match, Missing, type Found, type Picked } from './handles';
 import { useIdentity, downloadBlob, WorkbenchContext } from '@openviet-framework/workbench';
 import '@openviet-framework/workbench/gis/desktop.css';
 import {
@@ -213,10 +214,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   const workbench = useContext(WorkbenchContext);
   const checkpoint = useRef<Job | undefined>(undefined);
   const [autoSave, setAutoSave] = useState(!native);
+  // SPEC 117 FR-1172, FR-1174: photo bytes are copied only when asked.
+  const [copy, setCopy] = useState(false),
+    [bundle, setBundle] = useState(false);
+  // SPEC 117 FR-1173: what a saved run or project needs before it can read its photos.
+  const [need, setNeed] = useState<{ e: Missing; job?: Job; files?: File[] }>();
   const [pending, setPending] = useState<Phase>();
   const input = useRef<HTMLInputElement>(null),
     directory = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null),
+    again = useRef<HTMLInputElement>(null),
     output = useRef<HTMLInputElement>(null),
     title = useRef<HTMLInputElement>(null);
   const batch = useRef(0);
@@ -331,6 +338,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
 
   function done(msg: string) {
     stop.current = undefined;
+    setNeed(undefined);
     setWorking(0);
     executing(false);
     progress(undefined);
@@ -402,7 +410,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     change(defaults);
     done('');
   }
-  async function add(files: FileList | null, fromFolder = false) {
+  async function add(files: FileList | File[] | null, fromFolder = false, refs?: Picked['refs']) {
     if (!files?.length || busy) return;
     const additions = orderedFlight(Array.from(files), fromFolder).filter(
       (f) => /\.jpe?g$/i.test(f.name) || f.type === 'image/jpeg',
@@ -424,7 +432,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       });
     try {
       tick(0);
-      const group = await inspectPhotos(additions, seen, photos.length, photoWorker, tick, () => token === batch.current);
+      const group = (
+        await inspectPhotos(additions, seen, photos.length, photoWorker, tick, () => token === batch.current)
+      )?.map((p) => ({ ...p, ref: refs?.get(p.file) }));
       if (!group) return;
       setPhotos([...photos, ...group]);
       filterBy('Tất cả');
@@ -440,7 +450,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       done(friendlyError(e));
     }
   }
-  async function load(files: File[], isResult = false) {
+  async function load(files: File[], isResult = false, chosen?: Found[]) {
     if (!files.length || busy) return;
     try {
       if (isResult) {
@@ -480,7 +490,12 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         setFault(0);
         reveal(next);
       } else {
-        const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }), photoWorker);
+        const opened = await openProject(
+          files,
+          (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }),
+          photoWorker,
+          (rows) => linked(rows, chosen),
+        );
         reset();
         setPhotos(opened.photos);
         save(opened.snapshot);
@@ -489,9 +504,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       done('');
     } catch (e) {
       done(friendlyError(e));
+      if (e instanceof Missing) setNeed({ e, files });
     }
   }
-  async function web(launch: Phase, restore?: Job, choice?: Quality) {
+  async function web(launch: Phase, restore?: Job, choice?: Quality, chosen?: Found[]) {
     if (busy) return;
     start();
     const target = launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2;
@@ -515,7 +531,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         progress({ label: 'Đang mở bản tự lưu', percent: 0 });
         const saved = await reopen(restore, owner);
         abort.signal.throwIfAborted();
-        input = { photos: saved.photos, params: saved.params, snapshot: saved.snapshot };
+        // SPEC 117 FR-1173: linked photos are read again where they are.
+        const found = await linked(saved.photos, chosen);
+        abort.signal.throwIfAborted();
+        input = { photos: saved.photos.map((p, i) => ({ ...p, ...found[i] })), params: saved.params, snapshot: saved.snapshot };
         setPhotos(input.photos);
         setParams(input.params);
         save(input.snapshot);
@@ -534,7 +553,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
               : 'Đang lưu ảnh trên máy · giữ tab mở',
           percent: 1,
         });
-        job = restore?.complete ? restore : await begin(owner, launch, input, id, old);
+        job = restore?.complete ? restore : await begin(owner, launch, input, id, old, copy);
         checkpoint.current = job;
       }
       if (choice && input.params !== params) {
@@ -562,7 +581,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
         previous && !restore ? run : undefined,
-      );
+      ).catch(async (e) => {
+        // SPEC 117 FR-1173: a photo changed during the run stops it with its name; the progress stays.
+        throw (!abort.signal.aborted && (await changedDuring(input.photos))) || e;
+      });
       abort.signal.throwIfAborted();
       browserModel.current = built.model;
       result(built.run);
@@ -582,6 +604,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       if (cache && checkpoint.current && !restore?.complete) setPending(launch);
       if (!abort.signal.aborted) setFault(reached);
       done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
+      const job = restore ?? checkpoint.current;
+      if (e instanceof Missing && job) setNeed({ e, job });
     }
   }
   async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho') {
@@ -593,11 +617,15 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       if (launch === 'dense') throw Error('Chọn Chạy tự động để dựng điểm dày.');
       const saved =
         snapshot ||
-        (await saveProject(params, photos, (i) =>
-          progress({
-            label: (native ? 'Liên kết ảnh ' : 'Lưu ảnh ') + (i + 1),
-            percent: (100 * i) / photos.length,
-          }),
+        (await saveProject(
+          params,
+          photos,
+          (i) =>
+            progress({
+              label: (native ? 'Liên kết ảnh ' : 'Lưu ảnh ') + (i + 1),
+              percent: (100 * i) / photos.length,
+            }),
+          bundle,
         ));
       if (!saved) {
         done('Đã hủy lưu.');
@@ -626,6 +654,32 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     } catch (e) {
       if (launch) setFault(target);
       done(friendlyError(e));
+    }
+  }
+  // SPEC 117 FR-1171: the browser's pickers keep a reference to each photo; other browsers use the inputs.
+  function pick(folder: boolean) {
+    if (!canChoose(folder)) return (folder ? directory : input).current?.click();
+    void choose(folder).then((p) => p && add(p.files, false, p.refs), (e) => say(friendlyError(e)));
+  }
+  // SPEC 117 FR-1173: run the saved job, or open the project, again once its photos can be read.
+  const retry = (chosen?: Found[]) =>
+    need?.job ? web(need.job.phase, need.job, undefined, chosen) : need?.files && load(need.files, false, chosen);
+  async function repick(picked?: Picked) {
+    if (!need) return;
+    if (!picked) {
+      if (!canChoose(true)) return again.current?.click();
+      picked = await choose(true).catch((e) => void say(friendlyError(e)));
+      if (!picked) return;
+    }
+    progress({ label: 'Kiểm tra ảnh đã chọn', percent: 0 });
+    try {
+      const chosen = await match(need.e.rows, picked);
+      progress(undefined);
+      void retry(chosen);
+    } catch (e) {
+      // The choice stays open for another folder.
+      progress(undefined);
+      say(friendlyError(e));
     }
   }
 
@@ -659,7 +713,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     run,
   });
   const steps: Action[] = [
-    { ...stepAction(1, 'add', 'Thêm ảnh…', 'addPoint', () => input.current?.click()), key: 'Ctrl+O', state: undefined },
+    { ...stepAction(1, 'add', 'Thêm ảnh…', 'addPoint', () => pick(false)), key: 'Ctrl+O', state: undefined },
     stepAction(2, 'align', 'Căn ảnh…', 'processing', () => setDialog('align')),
     ...(native ? [] : [stepAction(3, 'dense', 'Dựng điểm dày…', 'draw', () => setDialog('dense'))]),
     stepAction(stepOf('Tạo DEM'), 'dem', 'Tạo DEM…', 'area', () => setDialog('dem')),
@@ -668,7 +722,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   ];
   const file = {
     open: { id: 'open', title: 'Mở dự án…', glyph: 'open', key: 'Ctrl+Shift+O', off: busy ? 'Đang xử lý' : '', run: () => folder.current?.click() },
-    folder: { id: 'folder', title: 'Thêm thư mục ảnh…', glyph: 'layer', off: busy ? 'Đang xử lý' : '', run: () => directory.current?.click() },
+    folder: { id: 'folder', title: 'Thêm thư mục ảnh…', glyph: 'layer', off: busy ? 'Đang xử lý' : '', run: () => pick(true) },
     save: {
       id: 'save',
       title: 'Lưu dự án',
@@ -837,6 +891,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   ) : (
     <strong>Chưa có ảnh</strong>
   );
+  const unlinked = photos.filter((p) => !p.ref?.root),
+    copied = copy ? unlinked : [];
   const hint = check.missing
     ? 'Cần thêm ' + check.missing + ' ảnh JPEG khác nhau chụp cùng khu vực.'
     : needGPS
@@ -846,7 +902,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           ? 'Đã lưu dự án. Có thể chạy lại.'
           : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
         : autoSave
-          ? 'Khi chạy, lưu ' + volume(photos.reduce((n, p) => n + p.file.size, 0)) + ' ảnh và tiến độ trong trình duyệt này.'
+          ? copied.length
+            ? 'Tự lưu tiến độ và chép ' + copied.length + ' ảnh (' + volume(copied.reduce((n, p) => n + p.file.size, 0)) + ') vào trình duyệt.'
+            : 'Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ.' + (unlinked.length ? ' Mở lại trang thì cần chọn lại thư mục ảnh.' : '')
           : 'Tự lưu đang tắt. Đóng trang sẽ mất tiến độ.';
 
   const startPage = (
@@ -855,10 +913,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         <h2>Bắt đầu chuyến bay</h2>
         <p>Kéo thả ảnh JPEG có vùng chồng phủ vào cửa sổ này, hoặc chọn ảnh từ máy.</p>
         <div className="fly-actions">
-          <Button type="primary" disabled={busy} onClick={() => input.current?.click()}>
+          <Button type="primary" disabled={busy} onClick={() => pick(false)}>
             Chọn ảnh
           </Button>
-          <Button disabled={busy} onClick={() => directory.current?.click()}>
+          <Button disabled={busy} onClick={() => pick(true)}>
             Chọn thư mục
           </Button>
           <Button disabled={busy} onClick={() => folder.current?.click()}>
@@ -1029,7 +1087,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       onDrop={(e) => {
         e.preventDefault();
         drag(false);
-        void add(e.dataTransfer.files);
+        // SPEC 117 FR-1171: handles can only be asked for during the drop event itself.
+        const plain = Array.from(e.dataTransfer.files),
+          items = [...e.dataTransfer.items].filter((i) => i.kind === 'file') as (DataTransferItem & {
+            getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
+          })[];
+        if (!items.length || !items.every((i) => i.getAsFileSystemHandle)) return void add(plain);
+        void dropped(items.map((i) => i.getAsFileSystemHandle!())).then(
+          (p) => (p ? add(p.files, false, p.refs) : add(plain)),
+          (err) => say(friendlyError(err)),
+        );
       }}
     >
       <input
@@ -1053,6 +1120,18 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         ref={directory}
         onChange={(e) => {
           void add(e.currentTarget.files, true);
+          e.currentTarget.value = '';
+        }}
+      />
+      <input
+        hidden
+        type="file"
+        multiple
+        {...{ webkitdirectory: '' }}
+        aria-label="Thư mục ảnh gốc"
+        ref={again}
+        onChange={(e) => {
+          void repick({ files: Array.from(e.currentTarget.files || []), refs: new Map() });
           e.currentTarget.value = '';
         }}
       />
@@ -1098,7 +1177,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           {!native && current && (
             <label
               className="fly-autosave"
-              title="Khi chạy, lưu ảnh và tiến độ trong hồ sơ trình duyệt này. Đóng bộ ảnh để quản lý các bản lưu."
+              title="Khi chạy, lưu tiến độ trong hồ sơ trình duyệt này, ảnh gốc giữ nguyên chỗ cũ. Đóng bộ ảnh để quản lý các bản lưu."
             >
               <input
                 disabled={busy}
@@ -1110,6 +1189,26 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
                 }}
               />
               Tự lưu trên máy
+            </label>
+          )}
+          {!native && current && autoSave && !!unlinked.length && (
+            <label className="fly-autosave" title="Cho ảnh nạp qua ô chọn tệp: Chạy tiếp sau khi đóng trang không cần chọn lại ảnh.">
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={copy}
+                onChange={(e) => {
+                  setCopy(e.target.checked);
+                  detach();
+                }}
+              />
+              Chép ảnh vào trình duyệt
+            </label>
+          )}
+          {!native && current && !unlinked.length && (
+            <label className="fly-autosave" title="Lưu dự án kèm bản sao ảnh gốc, để mở ở máy khác không cần thư mục ảnh.">
+              <input disabled={busy} type="checkbox" checked={bundle} onChange={(e) => setBundle(e.target.checked)} />
+              Chép ảnh vào dự án
             </label>
           )}
           <div role="status" className="fly-status" data-busy={busy} title={state?.label ?? notice}>
@@ -1142,6 +1241,15 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           {pending && !busy && !native && current && (
             <Button type="primary" size="small" onClick={() => web(pending)}>
               Chạy tiếp
+            </Button>
+          )}
+          {need && !busy && (
+            <Button
+              type="primary"
+              size="small"
+              onClick={() => void (need.e.ask.length ? grant(need.e.ask).then(() => retry()) : repick())}
+            >
+              {need.e.ask.length ? 'Cho phép đọc ảnh gốc' : 'Chọn lại thư mục ảnh'}
             </Button>
           )}
         </div>

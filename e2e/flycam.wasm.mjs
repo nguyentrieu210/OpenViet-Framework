@@ -250,6 +250,8 @@ try {
   await page
     .getByLabel('Chọn ảnh JPEG')
     .setInputFiles(Array.from({ length: 8 }, (_, i) => join(src, 'gps' + i + '.jpg')));
+  // SPEC 117 FR-1172: photos from the file input are copied only on request; the reload below needs them.
+  await page.getByLabel('Chép ảnh vào trình duyệt').check();
   await button('Căn ảnh…').click();
   await expect(page.getByLabel('Sản phẩm khi chạy tự động')).toHaveValue('gps');
   await button('Tiết kiệm').click();
