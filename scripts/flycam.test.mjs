@@ -11,14 +11,17 @@ registerHooks({
     return next(parent && /^\.\/[\w-]+$/.test(s) ? s + '.ts' + (parent[1] ?? '') : s, c);
   },
 });
-// desktop.ts reads the Windows bridge at import: a stand-in that records saved images and returns `links`.
-const bridge = { images: [], links: undefined };
+// desktop.ts reads the Windows bridge at import: a stand-in that records saved images and project.json and returns `links`.
+const bridge = { images: [], links: undefined, json: '' };
 globalThis.window = {
   flycamNative: {
     activate: async (manifest) => (JSON.parse(await manifest.text()).version === 2 ? bridge.links : undefined),
     begin: async () => true,
     image: async (...args) => void bridge.images.push(args),
-    finish: async () => '',
+    finish: async (json) => {
+      bridge.json = json;
+      return '';
+    },
   },
 };
 
@@ -591,8 +594,12 @@ test('SPEC 117 FR-1172, FR-1173: saved photos keep references, read again with p
     slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('', 'NotReadableError')) });
   }
   const during = await changedDuring([list[1], { ...list[0], file: new Changed(['x'], 'a.jpg') }]);
-  assert.ok(during instanceof Missing && during.rows.every((r) => !('file' in r)));
+  assert.ok(during instanceof Missing && during.rows[0].file === list[1].file && !('file' in during.rows[1]));
   assert.equal(during.message, 'Ảnh đã thay đổi trong lúc chạy: a.jpg. Chọn lại thư mục ảnh để chạy tiếp.');
+  // Only the changed photo is looked up again: b.jpg, still readable or copied, is not in the folder.
+  sums = 0;
+  const again = await match(during.rows, await handles.collect([folder({ 'a.jpg': list[0].file })]), sum);
+  assert.ok(!again[0] && again[1].ref.path === 'a.jpg' && sums === 1);
   assert.equal(await changedDuring(list), undefined);
 });
 
@@ -678,4 +685,25 @@ test('SPEC 117 FR-1174: the web saves version 3 without images, opens it through
     message: 'Dự án lưu trên web: mở bằng Chrome hoặc Edge, hoặc lưu lại trên web kèm Chép ảnh vào dự án.',
   });
   await assert.rejects(webProject.openProject([v3(2)], () => {}), { message: 'Mở dự án liên kết bằng bản Windows để đọc ảnh gốc.' });
+});
+
+test('SPEC 117 FR-1176: Sau khi thêm ảnh is off by default, kept in project.json, and old projects still open', async () => {
+  const { openProject, saveProject, defaults } = await project;
+  assert.equal(defaults.profile.after, undefined);
+  bridge.links = [{ url: 'file:///a.jpg', size: 9 }];
+  const manifest = (json) => picked('project.json', json);
+  const photos = [{ sha256: 'a'.repeat(64), name: 'a.jpg' }];
+  const open = (profile) =>
+    openProject([manifest(JSON.stringify({ ...defaults, profile, id: crypto.randomUUID(), version: 2, photos }))], () => {});
+  // A project saved before SPEC 117 has no `after` field.
+  assert.equal((await open(defaults.profile)).params.profile.after, undefined);
+  for (const after of ['align', 'auto']) {
+    const opened = await open({ ...defaults.profile, after });
+    assert.equal(opened.params.profile.after, after);
+    await saveProject(opened.params, opened.photos, () => {});
+    assert.equal(JSON.parse(bridge.json).profile.after, after);
+    assert.equal((await openProject([manifest(bridge.json)], () => {})).params.profile.after, after);
+  }
+  for (const after of ['dense', '', null, 1])
+    await assert.rejects(open({ ...defaults.profile, after }), { message: 'Dự án không hợp lệ hoặc sai phiên bản.' });
 });

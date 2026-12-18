@@ -195,10 +195,30 @@ export async function match(rows: Saved[], picked: Picked, sum?: (file: File) =>
 
 // SPEC 117 FR-1173: a photo changed on disk after it was read no longer reads; name it.
 export async function changedDuring(photos: Photo[]) {
-  const lost: string[] = [];
-  for (const p of photos) if (await p.file.slice(0, 1).arrayBuffer().then(() => false, () => true)) lost.push(photoName(p));
+  const lost: string[] = [],
+    rows: Saved[] = [];
+  for (const p of photos) {
+    const gone = await p.file.slice(0, 1).arrayBuffer().then(() => false, () => true);
+    if (gone) lost.push(photoName(p));
+    // Photos still readable keep their bytes, so match() looks up only the ones that changed.
+    rows.push(gone ? bare(p) : p);
+  }
   if (lost.length)
-    return new Missing('Ảnh đã thay đổi trong lúc chạy: ' + listed(lost) + '. Chọn lại thư mục ảnh để chạy tiếp.', photos.map(bare));
+    return new Missing('Ảnh đã thay đổi trong lúc chạy: ' + listed(lost) + '. Chọn lại thư mục ảnh để chạy tiếp.', rows);
+}
+
+// SPEC 117 FR-1173: a finished autosave opens from its saved parts without its originals. These
+// empty files stand in for them; originals() reads them again before anything uses the bytes.
+const standIns = new WeakSet<File>();
+export function standIn(row: Saved): Found {
+  const file = new File([], photoName(row));
+  standIns.add(file);
+  return { file, ref: row.ref };
+}
+export async function originals(photos: Photo[]) {
+  if (!photos.some((p) => standIns.has(p.file))) return photos;
+  const found = await linked(photos.map((p) => (standIns.has(p.file) ? bare(p) : p)));
+  return photos.map((p, i) => ({ ...p, ...found[i] }));
 }
 
 // SPEC 117 FR-1174: the references of a .ovfly version 3 by project id, in this browser profile only.

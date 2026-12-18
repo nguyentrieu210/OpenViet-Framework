@@ -15,6 +15,8 @@ export type Profile = {
   pairs: 'sequence' | 'all';
   stage: 'align' | 'full';
   outputs: string[];
+  /** SPEC 117 FR-1176: run once after photos are added. Absent: do nothing. */
+  after?: 'align' | 'auto';
 };
 export const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
 // SPEC 116 FR-1165: presets size the browser pool to the machine, about 0.8 GB per SIFT
@@ -135,6 +137,7 @@ export async function openProject(
     (p.profile.accelerator !== undefined &&
       !['auto', 'cpu', 'cuda', 'opencl', 'hybrid'].includes(p.profile.accelerator)) ||
     (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
+    (p.profile.after !== undefined && !['align', 'auto'].includes(p.profile.after)) ||
     !Array.isArray(p.profile.outputs) ||
     !validReference(p.ref) ||
     !Array.isArray(p.marks)

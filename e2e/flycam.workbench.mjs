@@ -31,7 +31,18 @@ try {
   const toolbar = page.getByRole('toolbar', { name: 'Thanh công cụ Flycam' });
   await expect(toolbar.getByRole('group')).toHaveCount(4);
   await expect(toolbar.getByRole('separator')).toHaveCount(3);
-  await expect(toolbar.getByRole('group', { name: 'Quy trình' }).getByRole('button')).toHaveCount(5);
+  // SPEC 117 FR-1175: run-now Chạy tự động and Căn ảnh, the step dialogs, Dừng xử lý and Xuất… in that order.
+  const quick = toolbar.getByRole('group', { name: 'Quy trình' });
+  const tools = () => quick.getByRole('button').evaluateAll((list) => list.map((b) => b.getAttribute('aria-label')));
+  const steps = ['Dựng điểm dày…', 'Tạo DEM…', 'Tạo Ortho…'];
+  assert.deepEqual(await tools(), ['Chạy tự động', 'Căn ảnh', ...steps, 'Dừng xử lý', 'Xuất…']);
+  const tool = (name) => quick.getByRole('button', { name, exact: true });
+  // A button that cannot run is dimmed and its tooltip gives the reason.
+  const why = async (name, reason) => {
+    await expect(tool(name)).toHaveAttribute('aria-disabled', 'true');
+    await expect(tool(name)).toHaveAttribute('title', name + ' · ' + reason);
+  };
+  for (const name of ['Căn ảnh', 'Chạy tự động']) await why(name, 'Chưa có ảnh');
   for (const name of ['Không gian làm việc', 'Tham chiếu', 'Ảnh', 'Báo cáo / Nhật ký', 'Bắt đầu'])
     await expect(tab(name)).toHaveCount(1);
   const box = async (name) => tab(name).boundingBox();
@@ -68,9 +79,23 @@ try {
   }
   await trigger('Quy trình').click();
   const flow = menu('Quy trình').getByRole('menuitem');
-  await expect(flow).toHaveText([/^Thêm ảnh…/, /^Căn ảnh…/, /^Dựng điểm dày…/, /^Tạo DEM…/, /^Tạo Ortho…/, /^Xuất…/, /^Dừng xử lý/]);
-  await expect(flow.nth(1)).toHaveAttribute('aria-disabled', 'true');
-  await expect(flow.nth(1)).toContainText('Chưa có ảnh');
+  await expect(flow).toHaveText([
+    /^Thêm ảnh…/,
+    /^Chạy tự động/,
+    /^Căn ảnh(?!…)/,
+    /^Căn ảnh…/,
+    /^Dựng điểm dày…/,
+    /^Tạo DEM…/,
+    /^Tạo Ortho…/,
+    /^Xuất…/,
+    /^Dừng xử lý/,
+  ]);
+  for (const n of [1, 2]) {
+    await expect(flow.nth(n)).toHaveAttribute('aria-disabled', 'true');
+    await expect(flow.nth(n)).toContainText('Chưa có ảnh');
+  }
+  // SPEC 117 FR-1176: Căn ảnh… opens with no photos, so Sau khi thêm ảnh can apply to the first add.
+  await expect(flow.nth(3)).not.toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
 
   // Shortcuts from the shared action list: Ctrl+O asks for photos, PageDown and PageUp move between them.
@@ -94,6 +119,8 @@ try {
   await expect.poll(() => page.evaluate(() => window.picked)).toBe(1);
   await picker.setInputFiles([f, { ...f, name: 'copy.jpg' }, { ...f, name: 'plain.jpg', buffer: img }]);
   await expect(page.locator('.fly-tree')).toContainText('Ảnh (3)');
+  // Two distinct photos: one short of the three alignment needs.
+  for (const name of ['Căn ảnh', 'Chạy tự động']) await why(name, 'Cần thêm 1 ảnh');
   await page.locator('.fly-appbar small').click();
   await page.keyboard.press('PageDown');
   await expect(page.locator('figcaption')).toContainText('copy.jpg');
@@ -176,14 +203,25 @@ try {
   await expect(menu(/^Mốc đo/).getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(marks).toBeFocused();
+  // SPEC 117 FR-1175: the Căn ảnh node also offers the run-now commands.
+  await page.keyboard.press('ArrowDown');
+  const alignNode = tree.getByRole('treeitem', { name: /^Căn ảnh/ });
+  await expect(alignNode).toBeFocused();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu('Căn ảnh').getByRole('menuitem')).toHaveText([/^Mô hình 3D/, /^Căn ảnh…/, /^Căn ảnh(?!…)/, /^Chạy tự động/]);
+  await page.keyboard.press('Escape');
+  await expect(alignNode).toBeFocused();
 
   // Step settings open as a native modal dialog and return focus on Escape.
-  await button('Căn ảnh…').click();
+  // SPEC 117: Căn ảnh… left the toolbar for the run-now button; the tree node still opens it.
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Căn ảnh' })).toBeVisible();
   await expect(page.getByLabel('Chất lượng điểm dày')).toBeVisible();
+  // SPEC 117 FR-1176: nothing runs after adding photos unless chosen.
+  await expect(page.getByLabel('Sau khi thêm ảnh')).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(button('Căn ảnh…')).toBeFocused();
+  await expect(alignNode).toBeFocused();
 
   // Rearrange, close a pane, reload: the layout is kept for this user.
   await button('Đóng Báo cáo / Nhật ký').click();

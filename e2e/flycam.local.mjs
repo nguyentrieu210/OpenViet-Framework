@@ -67,7 +67,8 @@ try {
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
   const flow = page.getByRole('menu', { name: 'Quy trình' });
-  await expect(flow.getByRole('menuitem')).toHaveCount(7);
+  // SPEC 117: the menu also has the run-now Chạy tự động and Căn ảnh.
+  await expect(flow.getByRole('menuitem')).toHaveCount(9);
   await expect(flow.getByRole('menuitem', { name: /^Dựng điểm dày…/ })).toHaveAttribute('aria-disabled', 'true');
   await expect(flow.getByRole('menuitem', { name: /^Dựng điểm dày…/ })).toContainText('Căn ảnh trước');
   await flow.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
@@ -132,7 +133,8 @@ try {
   await expect(list).toHaveCount(4);
   assert.deepEqual(await list.allInnerTexts(), shown);
   await expect(page.getByLabel('Chép ảnh vào trình duyệt')).toHaveCount(0);
-  await button('Căn ảnh…').click();
+  await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
   await expect(page.locator('.fly-readiness')).toContainText('Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ.');
   await button('Đóng').click();
   // A drop without file-system handles (a synthetic one) adds the plain files.

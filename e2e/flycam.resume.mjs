@@ -135,6 +135,12 @@ export async function checkResume(origin, root, src, reference) {
     uploads = [];
   let ctx, page;
   const button = (name, tab = page) => tab.getByRole('button', { name, exact: true });
+  // SPEC 117: Căn ảnh… moved to the Quy trình menu, and the toolbar's run-now buttons share the dialog buttons' names.
+  const alignSettings = async (tab = page) => {
+    await tab.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await tab.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  };
+  const inDialog = (name, tab = page) => tab.getByRole('dialog').getByRole('button', { name, exact: true });
   const boot = async () => {
     ctx = await chromium.launchPersistentContext(profile, {
       args: ['--disable-gpu'],
@@ -154,7 +160,7 @@ export async function checkResume(origin, root, src, reference) {
     // SPEC 117 SC-1172: in a new browser profile a version 3 asks for its photo folder once.
     if (linked) await button('Chọn lại thư mục ảnh').click();
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
-    await button('Căn ảnh…').click();
+    await alignSettings();
   };
   const status = () => page.locator('.fly-status');
   const listen = async () =>
@@ -180,7 +186,7 @@ export async function checkResume(origin, root, src, reference) {
         if (document.querySelector('.fly-status')?.textContent?.includes('Căn ảnh')) location.reload();
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await button('Chạy tự động').click();
+    await inDialog('Chạy tự động').click();
     await expect(page.locator('.fly-recovery article')).toContainText('Ghép điểm', { timeout: 180000 });
     // SPEC 117 SC-1171: references instead of photo bytes; the storage grows by the saved parts only.
     const saved = await autosave(page);
@@ -284,6 +290,8 @@ export async function checkResume(origin, root, src, reference) {
     await page.reload();
     await button('Mở kết quả đã lưu').click();
     await expect(status()).toContainText('Ảnh đã thay đổi: ' + names[2] + '. Chọn lại thư mục ảnh gốc.');
+    // SPEC 117 FR-1173: a finished result opens from the autosave without its originals.
+    await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
     await writeOpfs(page, 'bad', shots.map(([p, b], i) => [p, i === 2 ? changed : b]));
     await page.evaluate(() => (localStorage.pick = 'bad'));
     await button('Chọn lại thư mục ảnh').click();
@@ -291,14 +299,23 @@ export async function checkResume(origin, root, src, reference) {
     await writeOpfs(page, 'good', shots);
     await page.evaluate(() => (localStorage.pick = 'good'));
     await button('Chọn lại thư mục ảnh').click();
+    await expect(status()).toHaveText(/^Đã mở kết quả tự lưu\.( Trình duyệt có thể dọn dữ liệu khi thiếu chỗ\.)?$/, { timeout: 30000 });
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
     // The autosave keeps the folder picked again: after a reload it opens without asking.
     await page.reload();
     await button('Mở kết quả đã lưu').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+    await expect(status()).toHaveText(/^Đã mở kết quả tự lưu\.( Trình duyệt có thể dọn dữ liệu khi thiếu chỗ\.)?$/);
     await page.evaluate(async (name) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('good')).removeEntry(name), shots[5][0]);
     await page.reload();
     await button('Mở kết quả đã lưu').click();
+    await expect(status()).toContainText('Không đọc được ảnh: ' + names[5] + '. Chọn lại thư mục ảnh gốc.');
+    await expect(button('Chọn lại thư mục ảnh')).toBeVisible();
+    await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+    // A run reads the originals: it asks for the missing photo again instead of running without it.
+    await alignSettings();
+    await inDialog('Căn ảnh').click();
+    await expect(status()).not.toContainText('Đã mở kết quả');
     await expect(status()).toContainText('Không đọc được ảnh: ' + names[5] + '. Chọn lại thư mục ảnh gốc.');
     await expect(button('Chọn lại thư mục ảnh')).toBeVisible();
     await page.evaluate(() => localStorage.removeItem('pick'));
@@ -311,11 +328,11 @@ export async function checkResume(origin, root, src, reference) {
     await page.evaluate(() =>
       Object.defineProperty(navigator.storage, 'estimate', { value: async () => ({ usage: 0, quota: 1 }) }),
     );
-    await button('Căn ảnh').click();
+    await inDialog('Căn ảnh').click();
     await expect(status()).toContainText('Không đủ chỗ');
     await page.getByLabel('Tự lưu trên máy').uncheck();
-    await button('Căn ảnh…').click();
-    await button('Căn ảnh').click();
+    await alignSettings();
+    await inDialog('Căn ảnh').click();
     await expect(status()).toContainText('Tìm điểm', { timeout: 60000 });
     await button('Dừng').click();
     await expect(status()).toContainText('Đã dừng');
@@ -357,9 +374,9 @@ export async function checkResume(origin, root, src, reference) {
         await expect(tab.locator('.ov-fly-list button')).toHaveCount(8);
         await expect(tab.getByLabel('Chép ảnh vào trình duyệt')).not.toBeChecked();
         if (hint.includes('chép')) await tab.getByLabel('Chép ảnh vào trình duyệt').check();
-        await button('Căn ảnh…', tab).click();
+        await alignSettings(tab);
         await expect(tab.locator('.fly-readiness')).toContainText(hint);
-        await button('Căn ảnh', tab).click();
+        await inDialog('Căn ảnh', tab).click();
         await halt();
         return autosave(tab);
       };
@@ -438,10 +455,11 @@ async function measure(dist, data, mode = 'pick') {
       await button('Chọn thư mục').click();
     }
     await expect(page.locator('.fly-tree')).toContainText('Ảnh (176)', slow);
-    await button('Căn ảnh…').click();
+    await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
     await button('Tiết kiệm').click();
     const before = await usage(page);
-    await button('Căn ảnh').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Căn ảnh', exact: true }).click();
     await expect(status).toContainText('Tìm điểm', slow);
     await button('Dừng').click();
     await expect(status).toContainText('Đã dừng', slow);

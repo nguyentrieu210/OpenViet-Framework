@@ -44,7 +44,8 @@ export function useCommands(registry: CommandRegistry | undefined, all: Action[]
         .filter((a) => [a.title, a.id].some((t) => terms.every((w) => normalizeSearchText(t).includes(w))))
         .map((a) => ({
           id: 'flycam:' + a.id,
-          title: a.title.replace(/…$/, ''),
+          // Keep the …: it tells a settings dialog (Căn ảnh…) from its run-now command (Căn ảnh).
+          title: a.title,
           subtitle: a.state,
           group: 'Flycam',
           keywords: [a.id],

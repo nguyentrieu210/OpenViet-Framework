@@ -104,11 +104,13 @@ export function QualitySelect({
 export function Settings({
   params,
   qualityChange,
+  afterChange,
   change,
   gps,
 }: {
   gps: boolean;
   qualityChange: (quality: Quality) => void;
+  afterChange: (after: Profile['after']) => void;
   params: Params;
   change: (v: Params) => void;
 }) {
@@ -191,6 +193,17 @@ export function Settings({
               ? 'Định vị sơ bộ theo GPS ảnh. Kiểm tra mốc trước khi dùng để đo đạc.'
               : 'Dùng các mốc đã đánh dấu trên ảnh.'}
       </p>
+      <label>
+        Sau khi thêm ảnh
+        <select
+          value={p.after ?? ''}
+          onChange={(e) => afterChange((e.target.value || undefined) as Profile['after'])}
+        >
+          <option value="">Không làm gì</option>
+          <option value="align">Căn ảnh</option>
+          <option value="auto">Chạy tự động</option>
+        </select>
+      </label>
       <h3>Hiệu năng</h3>
       <label>
         Bộ xử lý
