@@ -371,10 +371,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     setFault(0);
     say('');
   }
-  // SPEC 117 FR-1176: only the next add reads it, so the run, the model and Chạy tiếp stay.
+  // SPEC 117 FR-1176: only the next add reads it, so the run, the model, Chạy tiếp and the saved project stay.
+  // shortcut: a choice made after Lưu dự án reaches project.json only at the next save; mark the project dirty if users ask.
   function afterChange(after: Profile['after']) {
     setParams({ ...params, profile: { ...params.profile, after } });
-    save(undefined);
   }
   useEffect(() => {
     const unsubscribe = native?.subscribe((p) => {
