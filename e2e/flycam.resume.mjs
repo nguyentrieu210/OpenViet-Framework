@@ -139,11 +139,12 @@ const oldTiles = (page, width, height) =>
       }),
     [width, height],
   );
-// SPEC 118 FR-1181: the finished autosave as another browser's zlib leaves it: the ortho.tif SHA-256
-// in its report and report.json no longer matches the ortho.tif this browser rebuilds from ortho.png.
-const otherZlib = (page) =>
+// SPEC 118 FR-1181: the finished autosave as another browser's zlib leaves it ('zlib': the ortho.tif SHA-256
+// in its report and report.json no longer matches the ortho.tif this browser rebuilds from ortho.png), or
+// with a byte after the end of its ortho.png ('png+', taken off by 'png-'): the same pixels, another SHA-256.
+const editResult = (page, change) =>
   page.evaluate(
-    () =>
+    (change) =>
       new Promise((resolve, reject) => {
         const open = indexedDB.open('openviet-flycam-resume-v1');
         open.onsuccess = () => {
@@ -152,9 +153,12 @@ const otherZlib = (page) =>
           tx.objectStore('jobs').getAll().onsuccess = ({ target }) => {
             const key = [target.result.sort((a, b) => b.date - a.date)[0].id, 'result'];
             parts.get(key).onsuccess = ({ target: read }) => {
-              const { report, files } = read.result;
-              report.files['ortho.tif'] = '0'.repeat(64);
-              files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
+              const { report, files } = read.result,
+                png = files.get('ortho.png');
+              if (change === 'zlib') {
+                report.files['ortho.tif'] = '0'.repeat(64);
+                files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
+              } else files.set('ortho.png', new File(change === 'png+' ? [png, new Uint8Array(1)] : [png.slice(0, -1)], 'ortho.png', { type: 'image/png' }));
               parts.put(read.result, key);
             };
           };
@@ -162,6 +166,7 @@ const otherZlib = (page) =>
           tx.onabort = () => reject(tx.error);
         };
       }),
+    change,
   );
 
 export async function checkResume(origin, root, src, reference) {
@@ -322,7 +327,7 @@ export async function checkResume(origin, root, src, reference) {
       ortho.some((t) => t.startsWith('Khôi phục Ortho · ')) && ortho.every((t) => !/(Ortho tính lại|Dựng điểm dày)/.test(t)),
       JSON.stringify(ortho),
     );
-    await otherZlib(page);
+    await editResult(page, 'zlib');
     await ctx.close();
     await boot();
     await button('Mở kết quả đã lưu').click();
@@ -353,6 +358,12 @@ export async function checkResume(origin, root, src, reference) {
       got.files['ortho.tif'] === reference.files['ortho.tif'] && got.warnings.some((w) => w.startsWith('ortho.tif được dựng lại')),
       JSON.stringify(got.warnings),
     );
+    // Only a rebuild from the ortho.png bytes the report names is certified.
+    await editResult(page, 'png+');
+    await page.reload();
+    await button('Mở kết quả đã lưu').click();
+    await expect(status()).toContainText('ortho.png đã lưu khác mã SHA-256', { timeout: 30000 });
+    await editResult(page, 'png-');
     // A photo changed (same size, other bytes) or deleted is named before anything runs; a folder
     // with other bytes is refused; the right folder opens the result again.
     const names = manifest.photos.map((p) => p.name),
@@ -490,7 +501,7 @@ export async function checkResume(origin, root, src, reference) {
     assert.deepEqual(errors, []);
     assert.deepEqual(uploads, []);
     console.log(
-      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (old tiles redone, algo 2 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif, changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
+      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (old tiles redone, algo 2 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif (refused for another ortho.png), changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
     );
   } catch (e) {
     if (!page.isClosed()) console.log((await page.locator('body').innerText()).slice(0, 700), errors);

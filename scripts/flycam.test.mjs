@@ -818,8 +818,8 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   // helenenschacht as measured in research.md section 3: 5472×3648 photos, native cell, DEM grid.
   const native = 0.010990946763240115,
     base = { left: 610798.3088560272, top: 5277785.852577451, gsd: 0.03323062601876885, width: 3967, height: 4646 };
-  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native) => {
-    const b = orthoBudget(memoryMiB, threads, photo, own, own, base);
+  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames) => {
+    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames);
     return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
   };
   const low = ortho(2048, 2);
@@ -842,4 +842,17 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
     assert.ok(b.gsd >= own / b.source, JSON.stringify(b));
   }
   assert.equal(Math.round(12288 * ortho(2048, 2, { width: 12288, height: 8192 }).source), 4096);
+  // Band parts adding up to less than a frame count as one; at Tiết kiệm there is one band, so one frame.
+  assert.deepEqual(ortho(2048, 2, undefined, native, 0.6), low);
+  // At 6 threads there are at most 4 bands, so at most 4 frames: the helenenschacht grid stays native.
+  for (const frames of [2.5, 4]) {
+    const { grid, source } = ortho(8192, 6, undefined, native, frames);
+    assert.deepEqual([source, grid.width, grid.height], [1, 11995, 14047]);
+  }
+  // A footprint seen up to the horizon sends a whole frame to each of the 6 bands of 8 threads: 2 decoders
+  // × (canvas + 2 × 6 frames) of 20 MP pass the quarter of 8192 MiB, so the source shrinks to fit it.
+  const wide = ortho(8192, 8, undefined, native, 6);
+  assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
+  assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
+  assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
 });

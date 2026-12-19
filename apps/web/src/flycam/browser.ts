@@ -431,6 +431,9 @@ export async function processBrowser(
         // Deflate bytes follow this browser's zlib: report.json takes the rebuilt file's SHA-256.
         const sum = retiff.deflate && (await digests(new Map([['ortho.tif', tif]]), undefined, signal))['ortho.tif'];
         if (sum && sum !== run.report.files['ortho.tif']) {
+          // Only a rebuild from the ortho.png bytes the report names is certified (FR-1181: a finished result stays).
+          if ((await digests(new Map([['ortho.png', png]]), undefined, signal))['ortho.png'] !== run.report.files['ortho.png'])
+            throw Error('ortho.png đã lưu khác mã SHA-256 trong báo cáo nên không dựng lại được ortho.tif. Chạy lại Tạo Ortho.');
           run.report.files['ortho.tif'] = sum;
           run.report.warnings.push('ortho.tif được dựng lại trong trình duyệt này, khác từng byte bản đã lưu. report.json ghi SHA-256 mới.');
           run.files.set('report.json', new File([JSON.stringify(run.report)], 'report.json', { type: 'application/json' }));

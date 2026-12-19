@@ -83,8 +83,10 @@ const ORTHO_CELL_BYTES = 14;
 /**
  * SPEC 118 FR-1181: the Ortho cell (metres) within half of memoryMiB. Per decoder the decoded
  * original stays full size; its canvas and two sets of band parts follow the source, the part of
- * the original side that colour is sampled from. Photos take at most half of that half: beyond it
- * the source shrinks instead of the cells, and the cell is no finer than the source's own pixel.
+ * the original side that colour is sampled from. `frames`: the most a photo's band parts add up
+ * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
+ * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
+ * the cell is no finer than the source's own pixel.
  */
 export function orthoBudget(
   memoryMiB: number,
@@ -93,12 +95,14 @@ export function orthoBudget(
   native: number,
   requested: number,
   base: Grid,
+  frames = 1,
 ) {
   const decoders = Math.max(1, Math.floor(threads / 3)),
     half = (memoryMiB * 1048576) / 2,
-    pixels = photo.width * photo.height;
-  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / 3) / pixels));
-  const held = 4 * decoders * pixels * (1 + 3 * source * source);
+    pixels = photo.width * photo.height,
+    copies = 1 + 2 * Math.max(1, frames);
+  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
+  const held = 4 * decoders * pixels * (1 + copies * source * source);
   const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
     edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
