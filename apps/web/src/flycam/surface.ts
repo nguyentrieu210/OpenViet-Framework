@@ -435,9 +435,9 @@ export async function surface(
       ),
       ...channels.map((c, d) => {
         const ports = c.map(({ port2 }) => port2);
-        // SPEC 118 FR-1184: each decoder draws its photos' depth maps; the last takes this thread's surface.
-        const own = d === decoders - 1,
-          relief = own ? projection : projection.slice();
+        // SPEC 118 FR-1184: each decoder draws its photos' depth maps on its own surface copy, the last on this
+        // thread's. Every copy is transferred, so the page keeps none; call() posts at once, so copies are cut first.
+        const relief = d === decoders - 1 ? projection : projection.slice();
         return call(
           worker(lanes + d),
           {
@@ -452,7 +452,7 @@ export async function surface(
             top,
           } satisfies Decode,
           signal,
-          own ? [...ports, relief.buffer] : ports,
+          [...ports, relief.buffer],
         );
       }),
     ]);

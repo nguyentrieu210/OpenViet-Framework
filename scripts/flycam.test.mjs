@@ -1168,3 +1168,44 @@ test('SPEC 118 T037: a result that lets its Ortho go keeps a report.json listing
   // The report the run started from is left whole: a DEM reuse reads it.
   assert.ok(report.orthoGrid && report.files['ortho.tif'] && report.config.orthoPixels);
 });
+
+test('SPEC 118 FR-1184, T037: Tạo Ortho transfers every decoder its projection surface copy, so the page keeps none', async () => {
+  const { surface } = await import('../apps/web/src/flycam/surface.ts');
+  // Stand-in workers: a transferred buffer is detached, as postMessage does; each answer carries what surface() reads.
+  const decoded = [];
+  globalThis.Worker = class {
+    postMessage(m, transfer) {
+      for (const b of transfer) if (b instanceof ArrayBuffer) structuredClone(b, { transfer: [b] });
+      if (m.kind === 'decode') decoded.push(m.z.byteLength);
+      const data = {
+        raster: () => ({ png: new File([], 'x.png'), tif: new File([], 'x.tif'), low: -1, high: 1, valid: 1 }),
+        surface: () => ({ z: new Float32Array(m.width * m.height), labels: new Uint16Array(1) }),
+        band: () => ({ band: new Uint8ClampedArray(4 * m.width * (m.rows[1] - m.rows[0])) }),
+        decode: () => ({}),
+      }[m.kind]();
+      setTimeout(() => this.onmessage({ data }));
+    }
+    terminate() {}
+  };
+  // 20 m × 20 m of flat ground under one nadir photo from 10 m; 6 threads give 2 decoders.
+  const grid = { left: 0, top: 20, gsd: 0.5, width: 40, height: 40 },
+    z = new Float32Array(1600);
+  const model = {
+    dense: { grid, z, ground: z },
+    geo: { views: [{ index: 0, center: [10, 10, 10], r: { to1DArray: () => [1, 0, 0, 0, -1, 0, 0, 0, -1] } }] },
+    camera: { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    originalSide: 400,
+    points: [[10, 10, 0]],
+    summary: { config: { threads: 6 } },
+  };
+  const report = { fit: { epsg: 32648 }, warnings: [], config: { memoryMiB: 8192 } },
+    files = new Map();
+  try {
+    await surface(model, [{ file: new File([], 'a.jpg') }], true, new AbortController().signal, () => {}, report, files, undefined, { dense: 0, dem: 1, ortho: 4 }, () => {});
+  } finally {
+    delete globalThis.Worker;
+  }
+  // On bff5687 the first decoder's copy went as a clone and stayed on the page: [6400, 0].
+  assert.deepEqual(decoded, [0, 0]);
+  assert.ok(files.has('ortho.tif'));
+});
