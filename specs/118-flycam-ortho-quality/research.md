@@ -1070,3 +1070,21 @@ Rà PR #93 sau 68940d4 nêu hai lỗi quan trọng. Điểm thứ ba (cửa sổ
   - **SC-1184 Tiết kiệm (4,29):** vẫn chờ chủ dự án, như mục T037.
   - **Cửa sổ có MAD > 0,5 m** bị bỏ rồi lấp lại (lệch FR-1183 đã nhận). Mép mái và tán cây có thể lệch chỗ. Các cửa sổ chỉ nhánh không đo được còn MAX_0085 ("scale off") và MAX_0164 (ECC 0,44). Để cho spec sau.
   - **Tệp đo T034** ở `~/ov/wt/flycam-118-ghep-t034` trên i7, không commit.
+
+### Sửa theo rà PR #93 lượt năm (T044)
+Rà PR #93 sau 21dfb57 nêu một lỗi, đúng khi đối chiếu mã. Số T044 vì T040–T043 đã thuộc cụm do.
+
+- **Lỗi:** `dropShown` (surface() gọi ngay trước khi dựng Ortho mới; T032, T037, T038, T039) gọi `result()` với Run mới và báo cáo mới, cùng `report.id`. FlySpace dùng `renderer: 'always'` và các khung tài liệu có key `report.id`, nên khung không gắn lại, nhưng effect của PointView (`[run, r, flat]`) và RasterView (`[run, name, …]`) chạy lại. Mô hình 3D tạo cloud.worker mới, đọc lại cloud.ply (tới `pointBudget` điểm) và dựng bộ đệm GPU mới. Bề mặt mở lại tiles.worker và các luồng phụ giải mã GeoTIFF. Tốn thêm bộ nhớ và CPU đúng lúc việc thả cần nhả bộ nhớ.
+- **Sửa:** các khung chạy lại theo thứ chúng đọc, không theo Run.
+  - PointView: `r.points`, `r.cameras`, tệp cloud.ply (`run.files.get('cloud.ply')` khi báo cáo có cloud.ply) và chế độ Canvas 2D. Khung Canvas 2D (`Flat`): `r.points`, `r.cameras`.
+  - RasterView: tệp `<lớp>.png`, `<lớp>.tif`, tên lớp, `gsd` và `width` của lưới.
+  - `dropOrtho` giữ nguyên Map tệp (chỉ xoá `ortho.*`) và mảng điểm mẫu, tâm chụp của báo cáo, nên Mô hình 3D và Bề mặt giữ những gì đã nạp. dropOrtho và dropShown không đổi: báo cáo cũ vẫn để nguyên cho lượt mới dùng lại DEM (`last`, T037).
+- **Vẫn như trước:**
+  - Bình đồ đóng khi thả: khung chỉ có khi còn ortho.png.
+  - Kết quả mới (processBrowser, Mở kết quả, bản tự lưu, desktop) có mã báo cáo mới và tệp mới, nên khung gắn lại và nạp lại.
+  - Các khung khác không có effect theo Run: Báo cáo, Xuất sản phẩm, Publish, Tham chiếu. `aligned` (useMemo theo run) chỉ dựng lại một Set nhỏ.
+- **e2e wasm:** trang đếm luồng nền cloud.worker và tiles.worker (`page.on('worker')`).
+  - Bước T038 (Tự lưu tắt bật, Tạo Ortho, Dừng ngay khi Bình đồ đóng): trước khi bấm, khung Mô hình 3D và Bề mặt đang gắn. Tới hết phần kiểm SHA-256 sau Dừng, không có luồng nền mới.
+  - Tạo Ortho Cao ngay sau: Bình đồ bật lại và số luồng nền tăng, tức kết quả mới vẫn nạp lại các khung.
+  - Trên 21dfb57 e2e mới hỏng ở "the model or DEM pane loaded again when Bình đồ closed" với 5 luồng nền mới (69 thay cho 64): khớp một cloud.worker và một tiles.worker cùng 3 luồng phụ giải mã GeoTIFF trên máy 8 luồng. Trên bản sửa đạt cả e2e.
+- **Còn lại sau T044:** T034 và SC-1184 Tiết kiệm (4,29) vẫn chờ chủ dự án, như mục T039.

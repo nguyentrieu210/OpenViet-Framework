@@ -57,9 +57,12 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') console.log(m.text().slice(0, 160));
   });
-  let photoWorkers = 0;
+  let photoWorkers = 0,
+    viewWorkers = 0;
   page.on('worker', (w) => {
     if (/photos\.worker/.test(w.url())) photoWorkers++;
+    // SPEC 118 T044: the model pane reads cloud.ply in cloud.worker, DEM and Ortho panes open tiles in tiles.worker.
+    if (/(cloud|tiles)\.worker/.test(w.url())) viewWorkers++;
   });
   page.context().on('request', (r) => {
     const u = new URL(r.url());
@@ -389,6 +392,10 @@ try {
   // SHA-256 (Mở kết quả).
   await autosaveAgain();
   await page.evaluate(() => (globalThis.stopOnLetGo = true));
+  // T044: the model and DEM panes stay mounted while Bình đồ closes, and keep what they loaded.
+  await expect(page.locator('[data-pane="model"] .fly-view')).toHaveCount(1);
+  await expect(page.locator('[data-pane="dem"] .fly-raster')).toHaveCount(1);
+  const loaded = viewWorkers;
   answers.push(true);
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
@@ -407,11 +414,15 @@ try {
     await download(f);
     assert.equal(createHash('sha256').update(await readFile(join(root, f))).digest('hex'), sum, f);
   }
+  assert.equal(viewWorkers, loaded, 'the model or DEM pane loaded again when Bình đồ closed');
   await button('Tạo Ortho…').click();
   await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('1');
   await button('Tạo Ortho').click();
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
+  // A new result loads its panes again, Bình đồ included.
+  await expect(button('Bình đồ')).toBeEnabled();
+  await expect.poll(() => viewWorkers, { message: 'a new result did not load its panes' }).toBeGreaterThan(loaded);
   const fine = await readReport();
   assert.ok(fine.demResumed && fine.denseResumed && fine.resumed);
   assert.equal(fine.files['dsm.tif'], half.files['dsm.tif']);

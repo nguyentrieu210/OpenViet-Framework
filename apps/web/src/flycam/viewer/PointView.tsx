@@ -20,7 +20,9 @@ const cameraColour = (el: Element) => getComputedStyle(el).getPropertyValue('--f
 
 /** 3D model pane: report sample at once, then the whole binary cloud.ply from a worker, in WebGL2. */
 export function PointView({ run }: { run: Run }) {
-  const r = run.report;
+  const r = run.report,
+    // SPEC 118 T044: the view follows what it reads, not the Run, so letting the Ortho go does not reload cloud.ply.
+    file = r.files['cloud.ply'] ? run.files.get('cloud.ply') : undefined;
   const root = useRef<HTMLDivElement>(null),
     glCanvas = useRef<HTMLCanvasElement>(null),
     labelLayer = useRef<SVGSVGElement>(null);
@@ -178,7 +180,6 @@ export function PointView({ run }: { run: Run }) {
     if (host) theme.observe(host, { attributeFilter: ['data-theme'] });
     request();
 
-    const file = r.files['cloud.ply'] && run.files.get('cloud.ply');
     let worker: Worker | undefined;
     if (file) {
       loading = true;
@@ -221,7 +222,7 @@ export function PointView({ run }: { run: Run }) {
       for (const [t, type, f] of listeners) t.removeEventListener(type, f as EventListener);
       renderer.dispose();
     };
-  }, [run, r, flat]);
+  }, [r.points, r.cameras, file, flat]);
   return (
     <div className="fly-view" ref={root}>
       {flat ? (
@@ -322,6 +323,6 @@ function Flat({ r }: { r: Result }) {
       obs.disconnect();
       theme.disconnect();
     };
-  }, [r]);
+  }, [r.points, r.cameras]);
   return <canvas aria-label="Mô hình điểm và camera" tabIndex={0} ref={canvas} />;
 }
