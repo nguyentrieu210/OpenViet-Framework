@@ -12,8 +12,9 @@ section 2 records them.
 
 --like reuses the photos, windows (map centre, side in metres, flat flag) and crops of an earlier
 JSON, so main, a branch and Agisoft are measured on the same ground. The base must share the CRS and
-thresholds. The summary then lists the base windows this run could not measure (missing) and sums
-the base again on the windows both runs measured (base). Needs numpy, opencv, pillow, rasterio.
+thresholds. The summary then lists the base windows this run could not measure, and the flat ones it
+measured on a patch's worth fewer data cells (missing), and sums the base again on the windows both
+runs measured (base). Needs numpy, opencv, pillow, rasterio.
 """
 
 import argparse
@@ -42,10 +43,11 @@ TAU = 0.08  # wrong colour: chromaticity difference after the window white balan
 MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
 SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
+METHOD = 2  # raise when a change moves the numbers, so a base measured the old way is refused
 
 
 def limits():
-    return {k: globals()[k] for k in ("WINDOW", "LEVELS", "NADIR", "MIN_CC", "MAX_SHIFT", "MIN_VALID", "EDGES", "TAU", "REACH", "MIN_PATCH", "SIGMA")}
+    return {k: globals()[k] for k in ("WINDOW", "LEVELS", "NADIR", "MIN_CC", "MAX_SHIFT", "MIN_VALID", "EDGES", "TAU", "REACH", "MIN_PATCH", "SIGMA", "METHOD")}
 
 
 def dms(v):
@@ -66,21 +68,27 @@ def meta(path):
     drone = {k: float(v) for k, v in re.findall(r'(\w+)(?:="|>)([-+]?\d+(?:\.\d+)?)', xmp)}
     if 2 not in gps or 4 not in gps:
         return {"reason": "no GPS"}
-    # mm per FocalPlaneResolutionUnit; EXIF reads a missing unit as inches, 1 has no length.
-    unit = {2: 25.4, 3: 10, 4: 1, 5: 0.001}.get(ex.get(0xA210, 2))
-    if 0x920A in ex and 0xA20E in ex and unit:
-        focal = float(ex[0x920A]) * float(ex[0xA20E]) / unit
-    elif ex.get(0xA405):
-        focal = float(ex[0xA405]) / 36 * max(w, h)
-    else:
-        return {"reason": "no focal length"}
+    try:
+        lat = dms(gps[2]) * (-1 if gps.get(1) == "S" else 1)
+        lon = dms(gps[4]) * (-1 if gps.get(3) == "W" else 1)
+        # mm per FocalPlaneResolutionUnit; EXIF reads a missing unit as inches, 1 has no length.
+        unit = {2: 25.4, 3: 10, 4: 1, 5: 0.001}.get(ex.get(0xA210, 2))
+        if 0x920A in ex and 0xA20E in ex and unit:
+            # The resolution is the sensor's: a photo shrunk with its EXIF kept still names the sensor width.
+            focal = float(ex[0x920A]) * float(ex[0xA20E]) / unit * (w / float(ex[0xA002]) if ex.get(0xA002) else 1)
+        elif ex.get(0xA405):
+            focal = float(ex[0xA405]) / 36 * max(w, h)
+        else:
+            return {"reason": "no focal length"}
+    except (ArithmeticError, LookupError, TypeError, ValueError):
+        return {"reason": "bad EXIF"}
     if "RelativeAltitude" not in drone:
         return {"reason": "no relative altitude"}
     if not (focal > 0 and drone["RelativeAltitude"] > 0):
         return {"reason": "height %g m, focal %g px" % (drone["RelativeAltitude"], focal)}
     return {
-        "lat": dms(gps[2]) * (-1 if gps.get(1) == "S" else 1),
-        "lon": dms(gps[4]) * (-1 if gps.get(3) == "W" else 1),
+        "lat": lat,
+        "lon": lon,
         "focal": focal,
         "height": drone["RelativeAltitude"],
         "pitch": drone.get("GimbalPitchDegree", -90.0),
@@ -194,25 +202,26 @@ def disk(r):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
-def energy(rgb, mask, sigma=0.0):
-    """Laplacian variance of brightness-normalised grey inside the mask, away from its border. With sigma
-    (pixels): of a Laplacian of Gaussian sampled from its formula and scaled by sigma^2, so that one sigma
-    in metres reads the same on any grid."""
+def energy(rgb, mask, sigma):
+    """Variance of a Laplacian of Gaussian (sampled from its formula and scaled by sigma^2, sigma in pixels,
+    so that one sigma in metres reads the same on any grid) inside the mask, away from its border, over
+    the variance there of the grey smoothed to 4 sigma."""
     g = gray(rgb)
-    if sigma:
-        x = np.arange(-np.ceil(4 * sigma), np.ceil(4 * sigma) + 1)
-        g1 = np.exp(-(x**2) / (2 * sigma**2))
-        g1 /= g1.sum()
-        g2 = (x**2 / sigma**2 - 1) * g1  # sigma^2 times the second derivative
-        g2 -= g1 * g2.sum()
-        lap, r = cv2.sepFilter2D(g, cv2.CV_32F, g2, g1) + cv2.sepFilter2D(g, cv2.CV_32F, g1, g2), len(x) // 2 + 1
-    else:
-        lap, r = cv2.Laplacian(g, cv2.CV_32F), 2
+    x = np.arange(-np.ceil(4 * sigma), np.ceil(4 * sigma) + 1)
+    g1 = np.exp(-(x**2) / (2 * sigma**2))
+    g1 /= g1.sum()
+    g2 = (x**2 / sigma**2 - 1) * g1  # sigma^2 times the second derivative
+    g2 -= g1 * g2.sum()
+    lap, r = cv2.sepFilter2D(g, cv2.CV_32F, g2, g1) + cv2.sepFilter2D(g, cv2.CV_32F, g1, g2), len(x) // 2 + 1
     inner = cv2.erode(mask.astype(np.uint8), disk(r)) > 0
     inner[:r], inner[-r:], inner[:, :r], inner[:, -r:] = False, False, False, False
-    # None without data left inside the border, or on black.
-    mean = g[inner].mean() if inner.any() else 0
-    return float(lap[inner].var() / mean**2) if mean > 0 else None
+    # Gain and offset of the grey cancel, and blur at the LoG scale barely moves the smoothed grey (the mean
+    # squared did not drop an offset: +20 grey read 0.73x). Smoothed over data cells only.
+    m = mask.astype(np.float32)
+    low = cv2.GaussianBlur(g * m, (0, 0), 4 * sigma) / np.maximum(cv2.GaussianBlur(m, (0, 0), 4 * sigma), 1e-6)
+    spread = low[inner].var() if inner.any() else 0
+    # None without data left inside the border, or without texture (black, saturated; float noise ~1e-10).
+    return float(lap[inner].var() / spread) if spread > 1e-6 else None
 
 
 def flat(p, valid):
@@ -225,10 +234,19 @@ def patches(o, p, valid, gsd):
     # Chromaticity r, g, b = RGB / (R + G + B): exposure and shading drop out, grass on grey stays.
     co, cp = (img / np.maximum(img.sum(2), 1)[..., None] for img in (cv2.GaussianBlur(a, (0, 0), max(1.0, 0.03 / gsd)) for a in (o, p)))
     cp = cp * np.median(co[valid], 0) / np.maximum(np.median(cp[valid], 0), 1e-3)
-    # Wrong where the ortho colour lies outside every photo colour within REACH, by more than TAU.
-    k = disk(max(1, round(REACH / gsd)))
-    off = np.maximum(co - cv2.dilate(cp, k), cv2.erode(cp, k) - co).max(2)
-    wrong = ((off > TAU) & valid).astype(np.uint8)
+    # Wrong where the ortho colour is more than TAU (in its farthest channel) from every photo cell within
+    # REACH. Not a per-channel min-max box: grass between a grey road and a yellow line lies inside it.
+    r = max(1, round(REACH / gsd))
+    far = np.pad(np.where(valid[..., None], cp, 9), ((r, r), (r, r), (0, 0)), constant_values=9).astype(np.float32)
+    ys, xs = np.nonzero(valid)
+    c = co[ys, xs].astype(np.float32)
+    # Nearest offsets first, dropping each cell once a photo cell matches: most match at once.
+    at = np.argwhere(disk(r))
+    for dy, dx in at[np.argsort(((at - r) ** 2).sum(1), kind="stable")]:
+        far_off = np.abs(c - far[ys + dy, xs + dx]).max(1) > TAU
+        ys, xs, c = ys[far_off], xs[far_off], c[far_off]
+    wrong = np.zeros(valid.shape, np.uint8)
+    wrong[ys, xs] = 1
     wrong = cv2.morphologyEx(wrong, cv2.MORPH_OPEN, disk(max(1, round(0.05 / gsd))))
     n, _, stats, _ = cv2.connectedComponentsWithStats(wrong, connectivity=8)
     areas = stats[1:, cv2.CC_STAT_AREA] * gsd * gsd
@@ -347,6 +365,13 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         seen = [(b, now.get((b["photo"], b["x"], b["y"]), {})) for b in base["windows"] if "sharpness" in b]
         out["summary"]["base"] = summarize([b for b, w in seen if "sharpness" in w])
         out["summary"]["missing"] = [{"photo": b["photo"], "x": b["x"], "y": b["y"], "skipped": w.get("skipped", "photo not measured")} for b, w in seen if "sharpness" not in w]
+        # A flat window that lost a patch's worth of data cells could hide one there.
+        # shortcut: compares coverage shares, not cells; an ortho that moves its holes reads clean.
+        out["summary"]["missing"] += [
+            {"photo": b["photo"], "x": b["x"], "y": b["y"], "skipped": "coverage %.2f, base %.2f" % (w["coverage"], b["coverage"])}
+            for b, w in seen
+            if "sharpness" in w and b["flat"] and (b["coverage"] - w["coverage"]) * b["side_m"] ** 2 >= MIN_PATCH
+        ]
     return out
 
 
@@ -367,14 +392,14 @@ def summarize(windows):
 
 
 def shift(tpl, img, mask, f, t):
-    """ECC translation of tpl inside img from t (cells), on both shrunk by f; t when it fails."""
+    """ECC translation of tpl inside img from t (cells), on both shrunk by f; None when it fails."""
     if f < 1:
         tpl, img = (cv2.resize(a, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) for a in (tpl, img))
     mask = cv2.resize(mask.astype(np.uint8), img.shape[1::-1], interpolation=cv2.INTER_NEAREST)
     try:
         _, W = cv2.findTransformECC(tpl, img, np.float32([[1, 0, t[0] * f], [0, 1, t[1] * f]]), cv2.MOTION_TRANSLATION, ECC, mask, 5)
     except cv2.error:
-        return t
+        return None
     return W[:, 2].astype(float) / f
 
 
@@ -394,6 +419,10 @@ def window(src, lab, img, small, H, w, gsd, lam):
     if x0 - margin < 0 or y0 - margin < 0 or x0 + side + margin > src.width or y0 + side + margin > src.height:
         return {**res, "skipped": "ortho edge"}
     o, om = read(src, x0 - margin, y0 - margin, side + 2 * margin, side + 2 * margin)
+    inner = (slice(margin, margin + side),) * 2
+    # Before the local shift, whose ECC fails on a mostly empty window.
+    if om[inner].mean() < MIN_VALID:
+        return {**res, "skipped": "coverage %.2f" % om[inner].mean()}
 
     def place(dx=0.0, dy=0.0):
         return np.array([[1, 0, margin - x0 + dx], [0, 1, margin - y0 + dy], [0, 0, 1.0]]) @ Hk
@@ -405,14 +434,18 @@ def window(src, lab, img, small, H, w, gsd, lam):
         return pw, pm
 
     pw, pm = warp(place())
-    inner = (slice(margin, margin + side),) * 2
     # A tilted photo over uneven ground sits metres off its homography locally: ECC shift coarse to
-    # fine, the margin as context on the coarse levels, the window alone at the ortho cell.
+    # fine, the margin as context on the coarse levels, the window alone at the ortho cell. A coarse level
+    # that fails keeps the previous start; the last one must converge, or the window would sit unchecked
+    # on the homography. No ncc floor: grass and trees placed right read 0.01-0.26 on main (research.md).
     go, gw, d = gray(o), gray(pw), np.zeros(2)
     for lv in LEVELS:
-        if lv > gsd:
-            d = shift(gw, go, om, gsd / lv, d)
-    dx, dy = shift(gw[inner], go, om, 1.0, d + margin) - margin
+        if lv > gsd and (e := shift(gw, go, om, gsd / lv, d)) is not None:
+            d = e
+    e = shift(gw[inner], go, om, 1.0, d + margin)
+    if e is None:
+        return {**res, "skipped": "local shift did not converge"}
+    dx, dy = e - margin
     if np.hypot(dx, dy) * gsd > MAX_SHIFT:
         return {**res, "skipped": "local shift %.2f m" % (np.hypot(dx, dy) * gsd)}
     T = place(dx, dy)
@@ -433,12 +466,11 @@ def window(src, lab, img, small, H, w, gsd, lam):
     # it unless the ratio is a whole number, which made the ratio jump 3x at lam = 1.
     s = SIGMA * max(1.0, lam)
     eo, ep = energy(o, valid, s), energy(img[b:d, a:c], seen, s / lam)
-    # A photo without texture (black, saturated) reads float noise, far below 1e-12.
-    if eo is None or ep is None or ep < 1e-12:
+    if eo is None or not ep:
         return {**res, "skipped": "sharpness support"}
     go, gp = gray(o)[valid], gray(p)[valid]
     ncc = float(np.corrcoef(go, gp)[0, 1]) if go.std() > 0 and gp.std() > 0 else 0.0
-    res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3))
+    res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3), coverage=round(float(valid.mean()), 4))
     res["edges"] = flat(p, valid)
     res.setdefault("flat", res["edges"] < EDGES)
     res["sharpness"] = eo / ep

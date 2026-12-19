@@ -64,11 +64,11 @@ def shoot(ground, folder, name, cx, cy, angle):
 class Inputs(unittest.TestCase):
     """What the tool reads from a photo's EXIF and XMP, and where an ortho has data."""
 
-    def meta(self, ex, alt="+10.00"):
+    def meta(self, ex, alt="+10.00", gps=None):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "P.JPG"
             exif = Image.Exif()
-            exif[0x8825] = {1: "N", 2: dms(47.6), 3: "E", 4: dms(13.5)}
+            exif[0x8825] = gps or {1: "N", 2: dms(47.6), 3: "E", 4: dms(13.5)}
             exif[0x8769] = ex
             xmp = '<x:xmpmeta><rdf:RDF><rdf:Description drone-dji:RelativeAltitude="%s"/></rdf:RDF></x:xmpmeta>' % alt
             Image.new("RGB", (64, 48)).save(path, exif=exif, xmp=xmp.encode())
@@ -92,6 +92,19 @@ class Inputs(unittest.TestCase):
         for alt in ("0", "-5.0"):
             self.assertIn("reason", self.meta(ex, alt), alt)
         self.assertIn("reason", self.meta({**ex, 0x920A: r(0, 1)}))
+
+    def test_bad_exif_is_a_reason_not_a_crash(self):
+        r = TiffImagePlugin.IFDRational
+        ex = {0x920A: r(24, 10), 0xA20E: r(10583333, 1000), 0xA210: 2}
+        self.assertEqual(self.meta(ex, gps={1: "N", 2: (r(47), r(36)), 3: "E", 4: dms(13.5)}), {"reason": "bad EXIF"})
+        self.assertEqual(self.meta({**ex, 0x920A: (r(24, 10), r(1))}), {"reason": "bad EXIF"})
+
+    def test_focal_length_of_a_photo_shrunk_with_its_exif(self):
+        # 1000 px on the 128 px sensor width the EXIF names; the photo kept is 64 px wide.
+        r = TiffImagePlugin.IFDRational
+        ex = {0x920A: r(24, 10), 0xA20E: r(1000 / 2.4 * 25.4), 0xA210: 2}
+        self.assertAlmostEqual(self.meta({**ex, 0xA002: 128})["focal"], 500, delta=0.01)
+        self.assertAlmostEqual(self.meta({**ex, 0xA002: 64})["focal"], 1000, delta=0.01)
 
     def test_ortho_data_is_the_dataset_mask(self):
         # RGB with nodata 0 (Agisoft, GDAL): red 0 is data, only 0 in every band is not.
@@ -126,6 +139,19 @@ class Windows(unittest.TestCase):
         self.assertAlmostEqual(area, 1.25, delta=0.15)
         self.assertEqual(oq.patches(self.p * 1.1, self.p, self.valid, 0.02), (0.0, 0))
 
+    def test_grass_between_two_paint_lines_is_a_patch(self):
+        # Grey road, teal and orange paint: each channel of grass lies between them, but no photo colour
+        # nor blend of neighbours comes within TAU of it (0.108 at the closest).
+        p = self.p.copy()
+        p[98:104, 60:200] = (45, 150, 105)
+        p[126:132, 60:200] = (165, 105, 30)
+        o = p.copy()
+        o[104:126, 100:160] = (80, 110, 50)  # 0.53 m^2, every cell within REACH of both lines
+        area, count = oq.patches(o, p, self.valid, 0.02)
+        self.assertEqual(count, 1)
+        self.assertAlmostEqual(area, 0.5, delta=0.12)
+        self.assertEqual(oq.patches(p, p, self.valid, 0.02), (0.0, 0))
+
     def test_seam_step_is_the_ortho_step_minus_the_photo_step(self):
         labels = np.ones((256, 256), np.int32)
         labels[:, 128:] = 2
@@ -141,11 +167,17 @@ class Windows(unittest.TestCase):
     def test_blur_lowers_sharpness(self):
         rng = np.random.default_rng(2)
         p = cv2.GaussianBlur(rng.uniform(40, 220, (256, 256, 3)).astype(np.float32), (0, 0), 0.7)
-        s = [oq.energy(cv2.GaussianBlur(p, (0, 0), b) if b else p, self.valid) / oq.energy(p, self.valid) for b in (0, 1, 2)]
+        s = [oq.energy(cv2.GaussianBlur(p, (0, 0), b) if b else p, self.valid, oq.SIGMA) / oq.energy(p, self.valid, oq.SIGMA) for b in (0, 1, 2)]
         self.assertAlmostEqual(s[0], 1, delta=1e-6)
         self.assertGreater(s[0], s[1])
         self.assertGreater(s[1], s[2])
         self.assertLess(s[2], 0.2)
+
+    def test_sharpness_ignores_brightness_gain_and_offset(self):
+        rng = np.random.default_rng(2)
+        p = cv2.GaussianBlur(rng.uniform(40, 200, (256, 256, 3)).astype(np.float32), (0, 0), 3)
+        for gain, offset in ((1, 20), (0.8, -10), (1.3, 15)):
+            self.assertAlmostEqual(oq.energy(p * gain + offset, self.valid, oq.SIGMA) / oq.energy(p, self.valid, oq.SIGMA), 1, delta=1e-3)
 
 
 @patch.object(oq, "WINDOW", 128)
@@ -219,6 +251,24 @@ class Pipeline(unittest.TestCase):
         # The base summed again on the windows both runs measured.
         self.assertEqual(lost["base"]["windows"], lost["windows"])
         self.assertEqual(lost["base"]["flat_windows"], lost["flat_windows"])
+        # Only the patch left empty, 1.44 m^2 of the flat window: still measured, but listed.
+        self.assertTrue(w["flat"], w)
+        alpha = np.full(self.ortho.shape[:2], 255, np.uint8)
+        alpha[765:825, 660:720] = 0
+        hidden = self.run_on(grass, "hidden", alpha, like=self.root / "kept.json")["summary"]
+        self.assertEqual(hidden["windows"], base["summary"]["windows"])
+        self.assertEqual([(m["photo"], m["x"], m["y"]) for m in hidden["missing"]], [(w["photo"], w["x"], w["y"])])
+        self.assertIn(", base", hidden["missing"][0]["skipped"])
+
+    def test_a_window_whose_local_shift_does_not_converge_is_skipped(self):
+        # ECC throws on a flat template; the last level failing used to leave the window on its homography.
+        img = np.random.default_rng(0).uniform(0, 255, (64, 64)).astype(np.float32)
+        self.assertIsNone(oq.shift(np.full((32, 32), 5, np.float32), img, np.ones((64, 64), bool), 1.0, np.array([16.0, 16.0])))
+        real = oq.shift
+        with patch.object(oq, "shift", side_effect=lambda tpl, img, mask, f, t: None if f == 1 else real(tpl, img, mask, f, t)):
+            got = self.run_on(self.ortho, "noshift")
+        self.assertGreater(len(got["windows"]), 0)
+        self.assertEqual({w.get("skipped") for w in got["windows"]} - {"ortho edge", "photo edge"}, {"local shift did not converge"})
 
     def test_the_base_must_share_crs_and_thresholds(self):
         deg = self.root / "deg.tif"

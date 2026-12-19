@@ -117,6 +117,8 @@ const pick = (r) => ({
 const result = { profile, settings, photos: count, load: loadavg()[0], runs: [] };
 try {
   await page.goto(origin + '/flycam.html');
+  // Math.max() over no renderer is -Infinity, which JSON writes as null.
+  assert.ok(renderers().length > 0, 'no renderer process of this browser in /proc');
   await page.getByLabel('Thư mục ảnh', { exact: true }).setInputFiles(photos);
   await expect(page.locator('.fly-tree')).toContainText('Ảnh (' + count + ')', { timeout: 600000 });
   await expect(status).toHaveAttribute('data-busy', 'false', { timeout: 600000 });
@@ -172,6 +174,8 @@ try {
   assert.deepEqual(errors, []);
   if (baseRun) assert.deepEqual([result.full.grid, result.full.coverage], [baseRun.full.grid, baseRun.full.coverage], 'the DEM differs from the base run');
   assert.equal(result.runs.length, +runs);
+  const mibs = [result.full.rssPeakMiB, ...result.runs.flatMap((r) => [r.rssBeforeMiB, r.rssPeakMiB])];
+  assert.ok(mibs.every((v) => Number.isFinite(v) && v > 0), 'page RSS not read: ' + JSON.stringify(mibs));
   assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
 } catch (e) {
