@@ -1,9 +1,9 @@
-import { heightAt, projectionSurface, sampleColor, tiff } from './quality';
+import { DEPTH_STEP, depthMap, heightAt, hidden, orthoLabels, projectionSurface, sampleColor, tiff, viewScore } from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 // SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once and hand
-// it to the row bands that need it; each band projects in camera order, so every cell keeps
-// the same winner and colour.
+// it to the row bands that need it; each band projects in camera order, so every cell gets
+// the same colour whichever tiles were restored.
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
@@ -21,12 +21,17 @@ export type Band = {
   zRow: number;
   cam: Camera;
   views: { order: number; r: number[]; center: number[]; file: File; box: number[] }[];
+  // SPEC 118 FR-1185: the photo of each block of `block` × `block` cells (orthoLabels), by rows of `columns`.
+  labels: Uint16Array;
+  block: number;
+  columns: number;
   // 256-cell tiles across the grid: restored ones and the last camera reaching each.
   across: number;
   done: Uint8Array;
   last: Int32Array;
   checkpoint: boolean;
-  // One port per decoder; each listed view arrives once as the resized RGBA part `crop` the band needs.
+  // One port per decoder; each listed view arrives once as the resized RGBA part `crop` the band needs,
+  // with its depth map (FR-1184).
   ports: MessagePort[];
 };
 export type Decode = {
@@ -35,7 +40,13 @@ export type Decode = {
   // One port per band; each view lists the bands that project it and, per band, the photo part
   // [x, y, width, height] in `cam` pixels that its footprint reaches.
   ports: MessagePort[];
-  views: { order: number; file: File; bands: number[]; crops: number[][] }[];
+  views: { order: number; file: File; bands: number[]; crops: number[][]; r: number[]; center: number[]; dem: number[] }[];
+  // SPEC 118 FR-1184: the projection surface the depth maps are drawn from; `dem`: a view's cells of it.
+  z: Float32Array;
+  demWidth: number;
+  demGsd: number;
+  left: number;
+  top: number;
 };
 export type Raster = {
   kind: 'raster';
@@ -46,7 +57,21 @@ export type Raster = {
 };
 export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; deflate: boolean };
 // SPEC 118 FR-1183: the projection surface from the DSM heights, on the DEM grid; boxes in DEM cells.
-export type Surface = { kind: 'surface'; z: Float32Array; width: number; height: number; gsd: number; boxes: number[][] };
+// FR-1185: then the block labels of the Ortho grid on it.
+export type Surface = {
+  kind: 'surface';
+  z: Float32Array;
+  width: number;
+  height: number;
+  gsd: number;
+  boxes: number[][];
+  left: number;
+  top: number;
+  ortho: { width: number; height: number; gsd: number };
+  block: number;
+  views: { r: number[]; center: number[]; box: number[]; dem: number[] }[];
+  cam: Camera;
+};
 const T = 256;
 const post =self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
 
@@ -68,7 +93,7 @@ async function shrink({ file, side }: { file: Blob; side: number }) {
 
 // Resize a photo to `cam` with the high-quality filter, then hand each band its part. At most one
 // photo per decoder waits in each band worker, which acknowledges each one after use.
-async function decode({ cam, ports, views }: Decode) {
+async function decode({ cam, ports, views, z, demWidth, demGsd, left, top }: Decode) {
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
   source.imageSmoothingQuality = 'high';
@@ -88,10 +113,12 @@ async function decode({ cam, ports, views }: Decode) {
     }
     // SPEC 118 FR-1181: every band gets its own part, moved, so photo memory does not grow with bands.
     const parts = v.crops.map(([x, y, w, h]) => source.getImageData(x, y, w, h).data);
+    // SPEC 118 FR-1184: a copy of the photo's depth map goes with each part.
+    const depth = depthMap(z, demWidth, demGsd, left, top, v.dem, v.r, v.center, cam);
     while (waiting) await new Promise<void>((r) => (wake = r));
     waiting = v.bands.length;
     v.bands.forEach((b, i) =>
-      ports[b].postMessage({ order: v.order, colors: parts[i], crop: v.crops[i] }, [parts[i].buffer]),
+      ports[b].postMessage({ order: v.order, colors: parts[i], crop: v.crops[i], depth }, [parts[i].buffer]),
     );
   }
   return { decoded: views.length };
@@ -99,18 +126,23 @@ async function decode({ cam, ports, views }: Decode) {
 
 async function band(m: Band) {
   const [r0, r1] = m.rows,
-    { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth } = m;
+    { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth, labels, block, columns } = m;
   // SPEC 116 T029: plain locals in the loop over every cell of every photo.
   const [baseWidth, baseHeight] = m.base,
     { focal, cx: u0, cy: v0, width: camWidth, height: camHeight } = cam,
-    demRows = z.length / demWidth;
+    demRows = z.length / demWidth,
+    blockRows = labels.length / columns,
+    mapWidth = Math.ceil(camWidth / DEPTH_STEP);
+  // SPEC 118 FR-1185: weights > 0 sum the label photos blended into a cell so far; < 0 is minus the score of
+  // the best other photo, whose colour stands where no label photo sees the cell (FR-1184).
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
-    weights = new Float32Array(width * (r1 - r0));
-  const ready = new Map<number, { colors: Uint8ClampedArray; crop: number[]; port: MessagePort }>();
+    weights = new Float32Array(width * (r1 - r0)),
+    color = new Uint8ClampedArray(4);
+  const ready = new Map<number, { colors: Uint8ClampedArray; crop: number[]; depth: Float32Array; port: MessagePort }>();
   let wake = () => {};
   for (const port of m.ports)
     port.onmessage = ({ data }) => {
-      ready.set(data.order, { colors: data.colors, crop: data.crop, port });
+      ready.set(data.order, { colors: data.colors, crop: data.crop, depth: data.depth, port });
       wake();
     };
   const rowsOfTiles = [Math.floor(r0 / T), Math.ceil(r1 / T)];
@@ -118,25 +150,54 @@ async function band(m: Band) {
     const [x0, x1, y0, y1] = v.box,
       ya = Math.max(y0, r0),
       yb = Math.min(y1, r1);
-    const columns = [Math.floor(x0 / T), Math.floor((x1 - 1) / T)];
+    const tiles = [Math.floor(x0 / T), Math.floor((x1 - 1) / T)];
     while (!ready.has(v.order)) await new Promise<void>((r) => (wake = r));
     const {
       colors,
       crop: [sx, sy, sw, sh],
+      depth: map,
       port,
     } = ready.get(v.order)!;
     ready.delete(v.order);
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
-      [cx, cy, cz] = v.center;
+      [cx, cy, cz] = v.center,
+      mine = v.order + 1;
+    // SPEC 118 FR-1185 (plan.md): the photo's weight per block is the share of its label in the block's 3 × 3,
+    // bilinear between block centres to the cells, so two photos blend across a seam.
+    const bx0 = Math.max(0, Math.floor(x0 / block) - 1),
+      by0 = Math.max(0, Math.floor(ya / block) - 1),
+      bw = Math.max(0, Math.min(columns, Math.ceil(x1 / block) + 1) - bx0),
+      share = new Float32Array(bw * Math.max(0, Math.min(blockRows, Math.ceil(yb / block) + 1) - by0));
+    for (let i = 0; i < share.length; i++) {
+      const sx = bx0 + (i % bw),
+        sy = by0 + Math.floor(i / bw);
+      let n = 0;
+      for (let b = Math.max(0, sy - 1); b <= Math.min(blockRows - 1, sy + 1); b++)
+        for (let a = Math.max(0, sx - 1); a <= Math.min(columns - 1, sx + 1); a++) if (labels[b * columns + a] === mine) n++;
+      share[i] = n / 9;
+    }
     for (let row = ya; row < yb; row++) {
       const ty = Math.floor(row / T),
         by = (row + 0.5) * scale,
         dy = top - (row + 0.5) * gsd - cy,
         zy = by / factor - zRow;
-      for (let tx = columns[0]; tx <= columns[1]; tx++) {
+      const gy = Math.min(blockRows - 1, Math.max(0, (row + 0.5) / block - 0.5)),
+        fy = gy - Math.floor(gy),
+        above = (Math.floor(gy) - by0) * bw - bx0,
+        below = (Math.min(blockRows - 1, Math.floor(gy) + 1) - by0) * bw - bx0;
+      for (let tx = tiles[0]; tx <= tiles[1]; tx++) {
         if (done[ty * across + tx]) continue;
         for (let col = Math.max(x0, tx * T); col < Math.min(x1, tx * T + T); col++) {
           const j = (row - r0) * width + col;
+          const gx = Math.min(columns - 1, Math.max(0, (col + 0.5) / block - 0.5)),
+            fx = gx - Math.floor(gx),
+            a = Math.floor(gx),
+            b = Math.min(columns - 1, a + 1);
+          const f =
+            (share[above + a] * (1 - fx) + share[above + b] * fx) * (1 - fy) +
+            (share[below + a] * (1 - fx) + share[below + b] * fx) * fy;
+          // A label photo has coloured the cell and this one is not a label photo here.
+          if (!f && weights[j] > 0) continue;
           const bx = (col + 0.5) * scale;
           if (bx >= baseWidth || by >= baseHeight) continue;
           // SPEC 118 FR-1183: bilinear height of the projection surface at the cell centre.
@@ -148,11 +209,23 @@ async function band(m: Band) {
           if (depth <= 0) continue;
           const u = u0 + ((dx * r00 + dy * r01 + dz * r02) * focal) / depth;
           const y = v0 + ((dx * r10 + dy * r11 + dz * r12) * focal) / depth;
-          const w = Math.min(u, camWidth - u, y, camHeight - y) / depth;
-          if (w <= weights[j]) continue;
-          weights[j] = w;
-          // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
-          sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
+          if (!(u >= 0 && u < camWidth && y >= 0 && y < camHeight)) continue;
+          // SPEC 118 FR-1184: a nearer part of the surface hides the cell from this photo.
+          if (hidden(depth, map[Math.floor(y / DEPTH_STEP) * mapWidth + Math.floor(u / DEPTH_STEP)])) continue;
+          if (f) {
+            // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
+            sampleColor(colors, sw, sh, u - sx, y - sy, color, 0);
+            // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
+            const before = weights[j] > 0 ? weights[j] : 0;
+            for (let c = 0; c < 3; c++)
+              out[4 * j + c] = before ? out[4 * j + c] + ((color[c] - out[4 * j + c]) * f) / (before + f) : color[c];
+            weights[j] = before + f;
+          } else {
+            const score = viewScore(dx, dy, dz, u, y, camWidth, camHeight);
+            if (score <= -weights[j]) continue;
+            weights[j] = -score;
+            sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
+          }
           out[4 * j + 3] = 255;
         }
       }
@@ -235,7 +308,8 @@ self.onmessage = async ({
   try {
     if (data.kind === 'surface') {
       const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes);
-      post({ z }, [z.buffer]);
+      const labels = orthoLabels(z, data.width, data.gsd, data.left, data.top, data.ortho, data.block, data.views, data.cam);
+      post({ z, labels }, [z.buffer, labels.buffer]);
     } else if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'retiff') post(await retiff(data));
     else if (data.kind === 'raster') post(await raster(data));

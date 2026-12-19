@@ -226,8 +226,127 @@ Bộ ảnh helenenschacht (OpenDroneMap):
   - Theo vế ≥ 0,8: Tiết kiệm 0,647 chưa đạt; 8 luồng 0,825 trên 32 cửa sổ, đạt. main (1,352) và 85178bb (1,225) cũng qua 0,8, nên vế này không phân biệt được các bản.
   - Theo vế "≥ 2 lần main" ở Tiết kiệm: cần ≥ 2,47 (2 × 1,233 của 6c5a747) hoặc ≥ 2,49 (2 × 1,244 của 85178bb). Chưa đạt, và như PR #91 đã ghi, không bình đồ nào đạt được vế này. Chờ chủ dự án quyết định. SC không đổi.
 
-### Còn lại
+### Còn lại sau T030
 - **Cho T031:** đường nối độ sáng trên mặt đường (ô hình thoi), vệt kéo dài ở rừng đã lấp, độ nét ở Tiết kiệm.
 - **8 luồng:** Tạo Ortho lại lỗi ở lần đầu. Chưa có trung vị 3 lần và RSS đỉnh khi Tạo Ortho của nhánh.
 - **Thời gian:** bước Ortho chậm gấp đôi main vì tô màu thêm vùng đã lấp. Vẫn trong SC-1185.
 - **Chờ chủ dự án:** lệch FR-1183 (bỏ cả cửa sổ MAD > 0,5 m) và cách đọc vế Tiết kiệm của SC-1182.
+
+### Đã đổi (T031)
+- **Che khuất (FR-1184):** `depthMap` trong quality.ts.
+  - Mỗi ảnh có một bản đồ chiều sâu cỡ 1/8 ảnh (`DEPTH_STEP = 8`), dựng từ bề mặt chiếu ở lưới DEM, trong hộp của ảnh.
+  - Mỗi tứ giác bốn tâm ô DEM kề nhau tô các điểm ảnh mà bốn góc của nó trùm, bằng chiều sâu gần nhất của bốn góc. Sau đó mỗi điểm ảnh lấy chiều sâu xa nhất trong 3 × 3 quanh nó (lý do ở dưới).
+  - Một điểm bị che khi chiều sâu của nó > bản đồ × 1,02 + 0,1 m (`hidden`), như plan.md.
+  - Bộ giải mã vẽ bản đồ của từng ảnh ngay sau khi giải mã, gửi một bản sao cho mỗi dải cùng phần ảnh. Mỗi bộ giải mã giữ một bản sao bề mặt chiếu; bộ cuối nhận luôn bản của luồng trang.
+- **Nhãn theo khối (FR-1185):** `orthoLabels` trong quality.ts, chạy ở luồng Ortho số 0 ngay sau khi dựng bề mặt, trước mọi ô.
+  - Khối B × B ô Ortho, B = round(0,3 m / ô), tức 15 ô ở Tiết kiệm (1,94 cm) và 26 ô ở 8 luồng (1,135 cm).
+  - Điểm của ảnh tại tâm khối, trên bề mặt chiếu = cos góc tia so với phương đứng × (1 − khoảng cách tới tâm ảnh / nửa đường chéo) (`viewScore`). Bằng 0 nếu bị che hoặc ra ngoài ảnh. Ảnh điểm cao nhất thắng; bằng điểm thì ảnh đứng trước theo thứ tự máy ảnh thắng.
+  - Bốn lượt làm mượt, mỗi lượt tính từ kết quả lượt trước: khối nhận nhãn phổ biến nhất trong 3 × 3 (bằng số thì nhãn nhỏ hơn) nếu điểm của nhãn đó ≥ 0,9 × điểm cao nhất của khối.
+  - Nhãn chỉ phụ thuộc bề mặt và máy ảnh, nên ô khôi phục từ phần đã lưu không đổi được màu của ô khác.
+- **Màu (FR-1185):**
+  - Trọng số của ảnh ở mỗi khối là tỉ lệ khối mang nhãn của nó trong 3 × 3 (làm mờ 3 × 3 như plan.md), nội suy song tuyến từ tâm khối về ô. Dải chuyển rộng khoảng 3 khối (khoảng 90 cm) quanh đường nối.
+  - Các ảnh có trọng số > 0 và thấy ô được trộn theo trung bình chạy theo thứ tự máy ảnh, nên tổng trọng số bằng 1. Ảnh có trọng số 0 thì bỏ qua ô ngay, không chiếu.
+  - Ô mà không ảnh có nhãn nào thấy lấy màu của ảnh có điểm cao nhất trong các ảnh thấy nó. Không ảnh nào thấy thì để trống. Mảng `weights` sẵn có giữ cả hai trường hợp (> 0: tổng trọng số; < 0: trừ điểm), không thêm byte mỗi ô.
+- **Không thêm bù sáng theo ảnh.** Ước lượng ngoại tuyến cho thấy nó không đưa được bậc sáng ở 8 luồng về ≤ 3 (mục dưới).
+- **`algo: 4`.** Ô Ortho lưu mới ghi `algo: 4`; phần `algo: 3` (T030) bị bỏ và Ortho tính lại. e2e resume nay tiêm một phần `algo: 3`.
+- **Nhãn cho bộ đo (SC-1184):** sau mỗi lần Ortho, trang để `globalThis.flycamOrthoLabels = { labels, columns, block, width, height }`. Không có trong giao diện, không ghi vào kết quả xuất. Bản e2e `flycam.ortho.mjs` chép từ cụm do (không commit) được sửa thêm để lưu mảng này, đổi thành GeoTIFF nhãn trên lưới Ortho và đưa vào `ortho_quality.py --labels`.
+- **Unit** (scripts/flycam.test.mjs):
+  - Hai ảnh nhìn thẳng cùng màu xám 100: mọi ô ra 100 dù trọng số thế nào (tổng 1).
+  - Đường nối 100 | 160: ô 33–44 ra 100, 100, 107, 113, 120, 127, 133, 140, 147, 153, 160, 160; bước lớn nhất giữa hai ô kề là 7, tức 1/9 bậc 60 của đường nối cứng.
+  - Hộp cao 4 m: ảnh A nghiêng 20° không tô phía sau hộp; ảnh B nhìn thẳng tô vào; không có B thì để trống. Phía tây, phía nam, nóc hộp và góc xa vẫn lấy A.
+  - Vách cao 20 m trong 1 m quay về phía máy ảnh: không ô nào bị coi là che (bản đồ chỉ lấy chiều sâu gần nhất thì 880 ô bị che).
+  - Sáu ảnh trên bề mặt gồ ghề: nhãn giống nhau qua hai lần chạy, mọi khối có nhãn, khối dưới mỗi ảnh mang nhãn của nó, mỗi nhãn là một vùng liền (4 hướng).
+
+### Vì sao lấy chiều sâu xa nhất trong 3 × 3
+- **Bản đầu của T031** dùng chiều sâu gần nhất của mỗi điểm ảnh bản đồ. Ở Tiết kiệm, rừng có nhiều lỗ trống và khối không nhãn.
+- **Chẩn đoán ngoại tuyến** trên bề mặt chiếu và máy ảnh thật của một lượt Tiết kiệm (lấy ra từ trang bằng một bản dựng tạm, không commit), trong node:
+  - 240.090 khối; 221.495 khối nằm trong khung ít nhất một ảnh, trung bình 28,3 ảnh mỗi khối.
+
+| Bản đồ chiều sâu | Khối không ảnh nào thấy | Thời gian nhãn (node, một luồng) |
+|---|---|---|
+| Gần nhất của điểm ảnh (bản đầu) | 20.744 (9,37%) | 36 s |
+| Gần nhất, rồi xa nhất trong 3 × 3 (đã chọn) | 13.404 (6,05%) | 31–37 s |
+| Tam giác, chiều sâu nội suy tại tâm điểm ảnh | 15.452 (6,98%) | 68 s |
+| Tam giác, xa nhất trong 2 × 2 tâm quanh điểm | 12.369 (5,58%) | 64 s |
+
+- **Lý do:** một điểm ảnh bản đồ ở Tiết kiệm phủ khoảng 15 cm mặt đất. Mặt dốc hơn thế (mép tán cây sau làm mượt σ 0,3 m) đổi chiều sâu vài mét trong một điểm ảnh, nên tự che mình. Lấy xa nhất trong 3 × 3 sửa việc này với giá gần như bằng 0. Bản tam giác tốt hơn chút ít nhưng chậm gấp đôi.
+- **Phần còn lại là che thật trên bề mặt chiếu.** Với 13.404 khối còn lại, ảnh "gần thấy" nhất vẫn sâu hơn bản đồ 3,4% (p10), 9,1% (trung vị), 31% (p90), tức vài mét. Đó là các hố hẹp của bề mặt chiếu trong rừng: DSM ở đó có lỗ hoặc bị bỏ (T030), lấp từ xung quanh. Không ảnh nào nhìn thấy đáy hố, nên theo FR-1184 để trống. Đổi ngưỡng 1,02 + 0,1 m không đổi được kết luận này.
+
+### Bù sáng theo ảnh: ước lượng ngoại tuyến, không thêm
+- SC-1184 đạt ở Tiết kiệm nhưng chưa đạt ở 8 luồng (dưới), nên theo FR-1185 có thể thêm bù sáng. Trước khi thêm, ước lượng nó giúp được bao nhiêu, trên bề mặt chiếu, máy ảnh và nhãn khối thật của lượt Tiết kiệm, với ảnh gốc giảm 1/4:
+  - 22.406 cạnh khối nằm trên đường nối. 43.053 mẫu có cả hai ảnh của đường nối thấy cùng tâm khối.
+  - Chênh độ sáng giữa hai ảnh tại cùng khối: trung vị 15,2 mức. Trung bình có dấu theo từng cặp ảnh (1290 cặp, như bộ đo lấy trung bình trên một đường nối): trung vị 9,35 mức.
+  - Một hệ số RGB mỗi ảnh khớp tốt nhất (bình phương nhỏ nhất trên log, lặp Gauss–Seidel): hệ số từ 0,81 đến 1,33 (p5–p95). Chênh theo cặp ảnh còn 7,25 mức, tức giảm 22%.
+- Phần còn lại là chênh theo vị trí trong khung và theo hướng nhìn (tán cây, cỏ), mà một hệ số mỗi ảnh không bù được.
+- Kể cả nếu bậc 4,47 ở 8 luồng giảm đúng 22% thì vẫn còn khoảng 3,5 > 3. Vì vậy chưa thêm: tốn thêm một lượt giải mã mọi ảnh trước khi tô mà không đạt được SC-1184.
+
+### 8 luồng: Tạo Ortho với hồ sơ Chromium lưu
+- Bản đầu ở 8 luồng lỗi NotReadableError ở lần Tạo Ortho đầu như T030 (ngữ cảnh mặc định của Playwright, không lưu).
+- Một bản chép tạm của e2e (không commit) mở Chromium bằng hồ sơ lưu trong /tmp (`launchPersistentContext`). Với hồ sơ này cả 3 lần Tạo Ortho của nhánh chạy được. Hồ sơ lên 154 MB trong lần đầu.
+- Khớp giả thuyết giới hạn blob ở mục T030: ngữ cảnh không lưu không được đẩy blob ra đĩa, nên vượt 2 GiB là lỗi. Chưa chứng minh. Người dùng thật chạy hồ sơ lưu; trên máy còn dưới 4 GiB đĩa trống thì Chrome cũng không đẩy blob ra đĩa.
+- Tiết kiệm vẫn đo bằng e2e thường, như main.
+
+### Đo trên helenenschacht (19/12, 17:24–19:44)
+Điều kiện như các mục trên. Khác ở:
+- e2e `flycam.ortho.mjs` và `ortho_quality.py` lấy từ dc44aa0 (T015, METHOD 3 của cụm do), chép vào checkout và không commit. Mọi số dưới đây dùng cùng bộ đo này, nên không so được với bảng T030 (15a3239).
+  - Nhánh do sau đó lên 149b27b (T016, T017). Hai thay đổi đó không đổi số đo trên ortho UTM: T016 chỉ đặt lại RSS đỉnh trước Chạy tự động, T017 chỉ từ chối hệ tọa độ kiểu Web Mercator.
+- Tệp gốc 85178bb là `low-1.tif` và `high-1.tif` của cụm do đo lại bằng dc44aa0.
+- main = 6c5a747 (bản đang chạy). "Nhánh, bản đầu" = T031 với bản đồ chiều sâu gần nhất và dải chuyển một khối (không làm mờ 3 × 3). "Nhánh" = bản commit này.
+
+| Cấu hình | Bản | Tạo Ortho, giây (3 lần) | Tải 1 phút | RSS trước / đỉnh khi Tạo Ortho | Ortho trong Chạy tự động |
+|---|---|---|---|---|---|
+| Tiết kiệm | main 6c5a747 | **49,9** (49,90 / 49,92 / 49,77) | 0,82 / 2,36 / 1,17 | 474–482 / 1584, 1592, 1453 MiB | 53,5 s |
+| Tiết kiệm | nhánh, bản đầu | **130,7** (130,70 / 130,44 / 131,65) | 0,79 / 0,72 / 0,64 | 479–490 / 1886, 1845, 1772 MiB | 134,8 s |
+| Tiết kiệm | nhánh | **132,4** (132,45 / 132,25 / 133,37) | 1,12 / 1,26 / 1,23 | 475–484 / 1835, 1841, 1773 MiB | 134,9 s |
+| 8 luồng | main 6c5a747 | **79,9** (80,20 / 79,90 / 79,93) | 1,77 / 1,07 / 1,30 | 462–484 / 3351, 3249, 3239 MiB | 84,7 s |
+| 8 luồng | nhánh, bản đầu | lỗi ở lần 1 (NotReadableError, như T030) | | | 181,4 s |
+| 8 luồng | nhánh (hồ sơ Chromium lưu, xem dưới) | **181,5** (181,67 / 181,26 / 181,48) | 1,27 / 2,00 / 1,08 | 452–512 / 4289, 4233, 4298 MiB | 183,8 s |
+
+- Lưới Ortho như main: Tiết kiệm 6783 × 7944, 1,94 cm/px; 8 luồng 11386 × 13622, 1,135 cm/px.
+- **Vì sao chậm hơn T030 khoảng 34 s ở Tiết kiệm** (98,6 s ở bảng T030): chủ yếu là lượt nhãn, chạy một luồng trước mọi ô. Trong node nó mất 18 s cho 176 bản đồ chiều sâu và 240.090 khối ở kích thước tổng hợp, 31–37 s trên bề mặt thật khi máy có tải.
+- **Vùng có màu** (kênh alpha ortho.tif Tiết kiệm): main 56,2%, T030 92,4%, nhánh bản đầu 85,4%, nhánh 87,3% (8 luồng 87,6%). Phần T030 có màu mà nhánh để trống là các hố của bề mặt chiếu trong rừng.
+- **Nhãn Tiết kiệm:** 2505 vùng liền (bản đầu 4679), trong đó 1512 vùng chỉ một khối (bản đầu 3161), phần lớn quanh các hố ở rừng. Ở đất trống mỗi ảnh giữ một vùng lớn.
+
+### ortho_quality (bộ đo dc44aa0, METHOD 3)
+
+| Cấu hình | Bản | Cửa sổ | Độ nét trung vị | Gốc cùng cửa sổ | Cửa sổ phẳng | Mảng sai màu | Gốc cùng cửa sổ | Bậc sáng ở đường nối, trung vị |
+|---|---|---|---|---|---|---|---|---|
+| Tiết kiệm | main 6c5a747 | 29 | 0,760 | 0,954 | 5 | 9,805 m², 31 mảng | 18,85 m² | (không có nhãn) |
+| Tiết kiệm | nhánh, bản đầu | 30 | 0,702 | 0,954 | 4 | 0 m² | 11,13 m² | 3,51 (124 đường nối), chưa đạt |
+| Tiết kiệm | nhánh | 32 | **0,706** | 0,954 | 4 | **0 m², 0 mảng** | 11,13 m² | **2,79** (108 đường nối) |
+| 8 luồng | main 6c5a747 | 28 | 0,789 | 0,831 | 2 | 0,731 m² | 0,839 m² | (không có nhãn) |
+| 8 luồng | nhánh | 30 | **0,795** | 0,837 | 2 | **0 m², 0 mảng** | 0,839 m² | **4,47** (73 đường nối), chưa đạt |
+
+- **Trên 26 cửa sổ Tiết kiệm cả gốc, main và nhánh cùng đo được:** độ nét 0,954 / 0,762 / 0,708; 4 cửa sổ phẳng 11,13 / 2,646 / 0 m²; bậc sáng của nhánh trên 26 cửa sổ này 3,54 (89 đường nối).
+- **Cửa sổ nhánh không đo được ở Tiết kiệm:** MAX_0045 (một cửa sổ không phẳng, dịch cục bộ 2,77 m), MAX_0005 (3,44 m), MAX_0102 ×3 (ECC 0,41), MAX_0150 (2,64 m), MAX_0043 ("scale off", cả ảnh). MAX_0043 là cửa sổ phẳng có mảng sai màu lớn của gốc (7,72 m²) và main (7,16 m²), nằm cạnh đoạn đường có xe. Bản đầu và T030 cũng mất cửa sổ này.
+- **Trên 22 cửa sổ 8 luồng cả ba cùng đo:** độ nét 0,858 / 0,789 / 0,792; 2 cửa sổ phẳng 0,839 / 0,731 / 0 m²; bậc sáng của nhánh 4,19 (58 đường nối). Nhánh không đo được MAX_0167 ×4 (ECC 0,43), MAX_0102 ×4 (ECC 0,48), MAX_0114 ×3 (ECC 0,35); main mất 13 cửa sổ, phần lớn ở MAX_0167 và MAX_0124.
+- 3 lần Tạo Ortho của nhánh ở mỗi cấu hình ra cùng nhãn khối (SHA-256 của mảng nhãn giống nhau) và cùng tóm tắt ortho_quality. ortho.tif lần 2 và 3 đã bị xoá trước khi so byte; kết quả xác định từng byte được kiểm bằng e2e resume (dưới).
+
+### Kết luận theo SC (T031)
+- **SC-1182, độ nét:**
+  - Vế ≥ 0,8 ở 8 luồng: nhánh 0,795 trên 30 cửa sổ, chưa đạt, sát ngưỡng. main 6c5a747 0,789 trên 28 cửa sổ; 85178bb 0,837 trên đúng 30 cửa sổ của nhánh.
+  - Vế "≥ 2 lần main" ở Tiết kiệm: cần ≥ 1,52 (2 × 0,760 của 6c5a747) hoặc ≥ 1,91 (2 × 0,954 của 85178bb trên cùng cửa sổ). Nhánh 0,706, chưa đạt. Vế này vẫn chờ chủ dự án quyết định (mục T030). SC không đổi.
+  - Nhánh thấp hơn main ở hầu hết cửa sổ rừng (MAX_0005, MAX_0049, MAX_0098: 0,57–0,89 so với 0,64–1,09) và cao hơn ở cửa sổ đường (MAX_0045: 0,52–0,76 so với 0,23–0,52, nơi số của main cao vì mảng cỏ).
+- **SC-1183, mảng sai màu:**
+  - Cửa sổ phẳng Tiết kiệm: 0 m² trên 4 cửa sổ, so với 2,646 m² của main và 11,13 m² của 85178bb trên cùng 4 cửa sổ (−100%). Trên cả 5 cửa sổ phẳng của main là 9,805 m²; cửa sổ thứ năm (MAX_0043) nhánh không đo được.
+  - Cửa sổ phẳng 8 luồng: 0 m² trên 2 cửa sổ, so với 0,731 m² (main) và 0,839 m² (85178bb), −100%, nhưng mẫu nhỏ.
+  - Đoạn đường có xe (ảnh cắt `road-car`, tâm 610848; 5277714, cạnh 16 m), Tiết kiệm: main 6c5a747 có mảng cỏ phủ khoảng một nửa mặt đường và xe vỡ mảnh. Nhánh: mặt đường sạch, xe liền và rõ, người đi bộ cạnh xe rõ, không còn ô sáng tối hình thoi của T030. 8 luồng cũng vậy. Đạt.
+- **SC-1184, đường nối:** Tiết kiệm 2,79 ≤ 3 trên 108 đường nối của 32 cửa sổ, đạt theo số của bộ đo. 8 luồng 4,47 trên 73 đường nối của 30 cửa sổ, chưa đạt (4,19 trên 22 cửa sổ chung). Cửa sổ 8 luồng phần lớn là tán cây (MAX_0122, MAX_0098, MAX_0063, MAX_0150, MAX_0132), nơi hai ảnh thấy cùng tán lá từ hai phía, sáng tối khác nhau theo hướng nhìn. Bản đầu (dải chuyển một khối) ra 3,51, nên làm mờ 3 × 3 của plan.md là cần. Trên 26 cửa sổ chung với main thì ra 3,54, tức số này còn sát ngưỡng và phụ thuộc cửa sổ nào đo được.
+- **SC-1185, thời gian:** Tiết kiệm 132,4 s = 2,2 phút ≤ 15 phút, đạt. 8 luồng 181,5 s = 3,0 phút ≤ 6 phút, đạt (trung vị 3 lần Tạo Ortho với hồ sơ Chromium lưu; Ortho trong Chạy tự động 183,8 s).
+- **SC-1186:** dừng rồi Chạy tiếp ra ortho.tif giống từng byte (e2e wasm, phần resume: 4 mã SHA-256 giống nhau; ô `algo: 3` bị tính lại, ô `algo: 4` được khôi phục). Kết quả cũ vẫn mở được (e2e wasm, viewer, quick). DSM và DTM không đổi so với T030: T031 không sửa phần dựng và ghi DSM, DTM.
+- **RSS và orthoBudget:**
+  - Tiết kiệm: đỉnh 1835 / 1841 / 1773 MiB, trước khi Tạo Ortho 475–484 MiB, trong 2,5 GiB của SC-1181. T030 ra 1783 / 1847 / 1775 MiB, bản đầu 1886 / 1845 / 1772 MiB, nên T031 không thêm bộ nhớ đáng kể ở cấu hình này: chỉ có một bộ giải mã và nó nhận luôn bề mặt của luồng trang.
+  - 8 luồng: đỉnh 4289 / 4233 / 4298 MiB, trước 452–512 MiB, tức Ortho thêm khoảng 3,8 GiB, trong nửa 8192 MiB mà orthoBudget dành cho nó. main 3239–3351 MiB.
+  - Bộ đệm mới của T031: mỗi bộ giải mã từ bộ thứ hai giữ một bản bề mặt chiếu (4 byte mỗi ô DEM, khoảng 64 MB ở 8 luồng, nơi có 2 bộ giải mã); một bản đồ chiều sâu 0,4 MB (Tiết kiệm) đến 1,25 MB (8 luồng), mỗi dải giữ một hai bản mỗi bộ giải mã; nhãn 2 byte mỗi khối. Không thêm byte mỗi ô Ortho.
+  - **orthoBudget không đổi.** Ở Tiết kiệm, nơi ngân sách quyết định cỡ ô, phần thêm bằng 0. Ở 8 luồng, cỡ ô theo điểm ảnh gốc chứ không theo ngân sách, và phần thêm khoảng 0,1 GiB.
+  - Ghi chú: ở Tiết kiệm, Ortho thêm khoảng 1,36 GiB, hơn nửa 1 GiB mà mô hình giả định (main 6c5a747 khoảng 1,1 GiB). Phần vượt đến từ bề mặt chiếu của T030, không từ T031. SC-1181 vẫn đạt.
+
+### Còn lại sau T031
+- **Rừng:** bề mặt chiếu ở rừng có hố và vách dốc (T030). Ảnh chiếu lên đó thành vệt xoáy quanh các lỗ trống; lỗ là đáy hố không ảnh nào thấy. Che khuất không sửa được bề mặt. Cần một bề mặt tốt hơn ở rừng, hoặc chủ dự án chấp nhận tô ô không ảnh nào thấy từ ảnh có điểm cao nhất (trái chữ FR-1184).
+- **Độ nét Tiết kiệm:** 0,706, thấp hơn main 0,760 trên cùng bộ đo. Vế "≥ 2 lần main" chờ chủ dự án.
+- **SC-1184 ở Tiết kiệm sát ngưỡng:** 2,79 trên cửa sổ của bộ đo, 3,54 trên 26 cửa sổ chung với main. Nếu đọc theo tập cửa sổ chung thì cần bù sáng theo ảnh; theo ước lượng, nó có thể đưa 3,54 về khoảng 2,8.
+- **SC-1184 ở 8 luồng:** 4,47 > 3. Bù sáng một hệ số RGB mỗi ảnh, theo ước lượng ngoại tuyến ở trên, giảm tối đa khoảng 22%, tức còn khoảng 3,5. Cần chủ dự án quyết định: nhận số này, hoặc cho phép cách khác ngoài FR-1185 (bù theo vị trí trong khung ảnh, dải trộn rộng hơn plan).
+- **SC-1182 ở 8 luồng:** 0,795, thiếu 0,005 so với 0,8. main 0,789 cũng chưa đạt với bộ đo này.
+- **8 luồng, ngữ cảnh không lưu:** Tạo Ortho lại sau Chạy tự động vẫn lỗi NotReadableError. Số 8 luồng ở trên đo bằng hồ sơ Chromium lưu.
+- **MAX_0043** (cửa sổ phẳng cạnh đoạn đường có xe) không đo được trên nhánh ("scale off"), từ T030.
+- **Chờ chủ dự án** (từ T030): lệch FR-1183 và cách đọc vế Tiết kiệm của SC-1182.
