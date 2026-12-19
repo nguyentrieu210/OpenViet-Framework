@@ -353,6 +353,19 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(crops[name].get("skipped"), "outside the ortho", crops[name])
             self.assertNotIn("png", crops[name])
 
+    def test_a_crop_that_cannot_be_written_says_so(self):
+        path, folder = self.root / "crop.tif", self.root / "unwritable"
+        geotiff(path, self.ortho)
+        # A folder where the PNG goes: OpenCV returns False, as for a full disk or a read-only folder, even as root.
+        (folder / "road.png").mkdir(parents=True)
+        with rasterio.open(path) as src:
+            bad, good = (oq.crop(src, name, LEFT + 13.8, TOP - 15.9, 4.0, 0.02, folder) for name in ("road", "road2"))
+        self.assertEqual(bad, {"name": "road", "x": LEFT + 13.8, "y": TOP - 15.9, "side_m": 4.0, "skipped": "write failed"})
+        self.assertTrue(Path(good["png"]).is_file())
+        # A crops folder that cannot be made stops the run before it measures a photo.
+        with patch.object(oq, "register", side_effect=AssertionError("measured before the crops folder")), self.assertRaises(FileExistsError):
+            oq.measure(path, self.photos, crops=path)
+
     def test_a_window_without_sharpness_support_is_skipped(self):
         # One empty cell in every 8 x 8: 98% data, none left once the LoG border is eroded.
         alpha = np.full(self.ortho.shape[:2], 255, np.uint8)

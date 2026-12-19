@@ -302,6 +302,9 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if (src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1
             or max(abs(k - 1) for k in ground_metres(src)) > 0.01):
         raise SystemExit("%s: the ortho needs a projected CRS in ground metres such as UTM, not %s" % (ortho, src.crs))
+    if crops:
+        # Before measuring: a folder that cannot be made would otherwise lose the whole run at the end.
+        Path(crops).mkdir(parents=True, exist_ok=True)
     gsd = abs(src.res[0])
     lab = rasterio.open(labels) if labels else None
     if lab and (lab.transform != src.transform or lab.shape != src.shape):
@@ -378,8 +381,6 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
             extra = [*extra, ("window-" + Path(p["name"]).stem, wins[0]["x"], wins[0]["y"], wins[0]["side_m"])]
     if base:
         extra = [*((c["name"], c["x"], c["y"], c["side_m"]) for c in base.get("crops", [])), *extra]
-    if crops:
-        Path(crops).mkdir(parents=True, exist_ok=True)
     for name, x, y, side in dict((e[0], e) for e in extra).values():
         out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else {"name": name, "x": x, "y": y, "side_m": side})
     out["summary"] = {"photos": sum(p["used"] for p in out["photos"]), **summarize(out["windows"])}
@@ -521,7 +522,9 @@ def crop(src, name, x, y, side, gsd, folder):
         f = 1024 / max(img.shape[:2])
         img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
     path = folder / (name + ".png")
-    cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+    # OpenCV returns False instead of raising: a full disk, a folder it cannot write, a non-ASCII path on Windows.
+    if not cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR)):
+        return {"name": name, "x": x, "y": y, "side_m": side, "skipped": "write failed"}
     return {"name": name, "x": x, "y": y, "side_m": side, "png": str(path), "px": list(img.shape[1::-1])}
 
 

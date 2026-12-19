@@ -168,7 +168,10 @@ try {
     // A failed measurement must not lose the timed runs: it is kept and fails the check at the end.
     try {
       execFileSync('python', ['tools/flycam/ortho_quality.py', tifs[n], photos, '--out', q, '--crops', join(out, profile + '-' + (n + 1) + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
-      run.quality = JSON.parse(await readFile(q, 'utf8')).summary;
+      const measured = JSON.parse(await readFile(q, 'utf8'));
+      run.quality = measured.summary;
+      // SC-1183 evidence: a crop PNG ortho_quality.py could not write fails the check at the end.
+      run.unwritten = measured.crops.filter((c) => c.skipped === 'write failed').map((c) => c.name);
     } catch (e) {
       run.quality = { error: String(e.message).slice(0, 300) };
     }
@@ -180,7 +183,10 @@ try {
   assert.equal(result.runs.length, +runs);
   const mibs = [result.full.rssPeakMiB, ...result.runs.flatMap((r) => [r.rssBeforeMiB, r.rssPeakMiB])];
   assert.ok(mibs.every((v) => Number.isFinite(v) && v > 0), 'page RSS not read: ' + JSON.stringify(mibs));
+  // JSON drops an undefined time: a report without the ortho stage would lose SC-1181's number unseen.
+  assert.ok(result.runs.every((r) => r.orthoSeconds > 0), 'report.json has no ortho stage time: ' + JSON.stringify(result.runs.map((r) => r.stages)));
   assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
+  assert.ok(result.runs.every((r) => !r.unwritten.length), 'crop PNGs not written: ' + JSON.stringify(result.runs.map((r) => r.unwritten)));
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
 } catch (e) {
   console.log(await status.innerText().catch(() => ''), errors);

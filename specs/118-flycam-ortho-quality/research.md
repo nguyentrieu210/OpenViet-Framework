@@ -74,6 +74,8 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
    - **Không đặt sàn cho hệ số ECC cục bộ** (người duyệt đề xuất MIN_CC). Trên main, cửa sổ cỏ và cây đặt đúng chỗ chỉ ra ncc 0,01–0,26 (trung vị 0,20 ở Tiết kiệm, 0,17 ở 8 luồng), cửa sổ phẳng 0,37–0,86. Cửa sổ phẳng có ncc thấp nhất lại là cửa sổ nhiều mảng sai nhất (0,462 với 7,72 m² ở Tiết kiệm, 0,374 với 0,84 m² ở 8 luồng), vì mảng cỏ trên đường làm bình đồ khác ảnh. Sàn 0,5 sẽ bỏ phần lớn cửa sổ và giấu đúng chỗ tệ nhất. Còn hở: ECC hội tụ vào chỗ sai 0,5–2 m thì không bị bắt.
    - Cũng bỏ, với lý do `sharpness support`, khi không còn chỗ đo độ nét: sau khi trừ viền LoG không còn ô có dữ liệu, bình đồ đen, hoặc không có vân (ở một bên, phương sai LoG hay phương sai dải đo độ tương phản ≤ 1e-6). JSON không chứa NaN.
    - Ảnh cắt (`--crop`, một cửa sổ mỗi ảnh) nằm hẳn ngoài bình đồ được ghi `skipped: outside the ortho`, không có png.
+   - **Ảnh cắt không ghi được (T018)** được ghi `skipped: write failed`, không có png và px. `cv2.imwrite` trả False chứ không báo lỗi khi đĩa đầy, thư mục không ghi được, hay đường dẫn có dấu trên Windows. Trước T018, JSON vẫn ghi đường dẫn png không có thật, và bằng chứng ảnh cắt của SC-1183 mất mà không ai hay.
+   - Thư mục `--crops` được tạo trước khi đo. Tạo không được thì bộ đo dừng ngay, không phải sau vài phút đo rồi mới mất cả lượt như trước T018.
 4. **Độ nét tương đối.** Phương sai của Laplace của Gauss (LoG) của bình đồ, chia cho a² lần phương sai LoG của ảnh.
    - a là độ tương phản của bình đồ so với ảnh: tỉ số độ lệch chuẩn độ xám của hai bên trong dải giữa làm mượt Gauss 2σ và 3σ. Đo trên lưới bình đồ, ở các ô cả hai bên có dữ liệu (tích chập chuẩn hóa theo mặt nạ).
    - Hệ số nhân và độ lệch sáng triệt tiêu qua a. Dải nằm trên σ của LoG nên làm mờ cỡ σ đổi nó ít. Dải nằm dưới 4σ nên tương phản tần thấp (san bậc đường nối, cân màu) gần như không đổi nó.
@@ -172,7 +174,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Không dùng pyproj, vì nó không có trong `requirements.txt`. Phép chiếu đi qua PROJ của rasterio.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 24 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 25 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -203,12 +205,18 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **Bỏ nửa tần thấp.** Trường độ xám có vân ở mọi cỡ (1, 3, 9, 27 ô), bỏ nửa độ lệch của phần làm mượt 4σ: độ nét 1,19, trong 0,25 của bản gốc. Bộ đo T014 ra 3,31.
   - **Khối Exif không phải TIFF** ("Exif\0\0" rồi rác, hoặc đầu TIFF cụt), trong JPEG có mật độ JFIF 72 dpi: ghi `bad EXIF`. Bộ đo cũ dừng với SyntaxError hay struct.error.
   - Ca làm mờ và ca độ sáng của cửa sổ nay dùng đúng công thức của window() (a tính từ hai bên). Làm mờ 1 và 2 ô ra 0,49 và 0,14 (T014: 0,40 và 0,07).
+- **Ca của T018, hỏng trên bộ đo của T017:**
+  - **Ảnh cắt không ghi được.** Một thư mục nằm đúng chỗ tệp png, nên OpenCV trả False kể cả khi chạy bằng root. Ảnh cắt đó ghi `write failed`, không có png và px. Ảnh cắt kế bên vẫn ghi ra tệp.
+  - **Thư mục ảnh cắt là một tệp.** Bộ đo dừng với FileExistsError trước khi khớp ảnh nào. Bộ đo cũ đo xong hết rồi mới dừng.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
 - **Số lần** phải là số nguyên ≥ 1, nếu không e2e dừng ngay, trước khi mở trình duyệt. Trước T012, `like.json` đặt nhầm vào chỗ số lần làm vòng lặp không chạy mà e2e vẫn in PASS.
 - Một tiến trình con Chromium thoát giữa lúc đọc `/proc` được bỏ qua khi đo RSS, không làm hỏng lượt chạy dài.
 - e2e dừng nếu không thấy tiến trình renderer nào của trình duyệt trong `/proc` sau khi mở trang, hoặc nếu một RSS ghi ra không phải số dương. Trước T014, không có renderer thì `Math.max()` ra −Infinity, JSON ghi null mà e2e vẫn in PASS.
+- **Từ T018, e2e còn báo lỗi ở cuối lượt** (sau khi đã ghi `<profile>.json`) trong hai trường hợp:
+  - Một ảnh cắt của ortho_quality.py ghi `write failed`.
+  - report.json của một lần Tạo Ortho không có thời gian bước ortho. JSON bỏ trường `undefined`, nên trước đây số giờ của SC-1181 mất mà e2e vẫn in PASS.
 - **Nạp ảnh** qua ô "Thư mục ảnh" của trang (`setInputFiles` thư mục). Trang đọc ảnh tại chỗ, không chép vào OPFS: chép 2,4 GB vào OPFS sẽ nhân đôi RAM của `/dev/shm` trên i7. Ảnh phải là tệp thật, Playwright bỏ qua liên kết mềm.
 - **Tắt "Tự lưu trên máy"**, để Căn ảnh, điểm dày và DEM ở lại trong trang. Chạy tự động một lần, chất lượng mặc định.
 - **Chuỗi đầy đủ** được đo từ lúc bấm Chạy tự động đến khi trang hết bận. Thời gian là `wall`. RSS đỉnh là VmHWM, đặt lại qua `clear_refs` ngay trước khi bấm. Lượt chờ nút Bình đồ và lượt tải report.json nằm ngoài phép đo.
