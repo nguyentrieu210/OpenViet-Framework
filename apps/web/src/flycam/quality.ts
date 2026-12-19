@@ -68,6 +68,25 @@ export function sampleColor(
   }
 }
 
+// SPEC 118 FR-1183: bilinear height at (x, y) in cells, edges as in sampleColor; NoData beside NoData.
+export function heightAt(z: Float32Array, width: number, height: number, x: number, y: number) {
+  const fx = Math.min(width - 1, Math.max(0, x - 0.5)),
+    fy = Math.min(height - 1, Math.max(0, y - 0.5));
+  const left = Math.floor(fx),
+    top = Math.floor(fy),
+    dx = fx - left,
+    dy = fy - top;
+  const a = top * width + left,
+    b = left + 1 < width ? a + 1 : a,
+    row = top + 1 < height ? width : 0;
+  const z00 = z[a],
+    z01 = z[b],
+    z10 = z[a + row],
+    z11 = z[b + row];
+  if (z00 === -9999 || z01 === -9999 || z10 === -9999 || z11 === -9999) return -9999;
+  return (z00 * (1 - dx) + z01 * dx) * (1 - dy) + (z10 * (1 - dx) + z11 * dx) * dy;
+}
+
 type Grid = NonNullable<Result['grid']>;
 export function scaledGrid(grid: Grid, factor: number): Grid {
   return {
@@ -385,4 +404,80 @@ export function fillHoles(z: Float32Array, width: number, height: number, reach 
     filled += n;
   }
   return filled;
+}
+
+/**
+ * SPEC 118 FR-1183: the surface Ortho projects onto, from DSM heights on a grid of `gsd` metres.
+ * 1. A cell off the median of its ~1 m window by more than max(0.3 m, 3 × 1.4826 × MAD) is dropped, and
+ *    every cell of a window with a MAD over 0.5 m.
+ * 2. Holes inside `boxes` ([x0, x1, y0, y1] cells seen by a photo) are filled by push-pull; others stay NoData.
+ * 3. A Gaussian of σ 0.3 m in symmetric pairs: a pair with a NoData side counts the centre twice, so planes stay.
+ */
+export function projectionSurface(z: Float32Array, width: number, height: number, gsd: number, boxes: number[][]) {
+  const out = z.slice();
+  // shortcut: one median and MAD per ~0.25 m block, from at most 11 × 11 samples of its 1 m window; per cell if block edges show.
+  const step = Math.max(1, Math.round(0.25 / gsd)),
+    reach = Math.max(1, Math.round(0.5 / gsd)),
+    stride = Math.max(1, Math.round(reach / 5));
+  const values = new Float64Array((2 * Math.floor(reach / stride) + 1) ** 2);
+  for (let by = 0; by < height; by += step)
+    for (let bx = 0; bx < width; bx += step) {
+      const cx = Math.min(width - 1, bx + (step >> 1)),
+        cy = Math.min(height - 1, by + (step >> 1));
+      let n = 0;
+      for (let y = cy - reach; y <= cy + reach; y += stride)
+        for (let x = cx - reach; x <= cx + reach; x += stride)
+          if (y >= 0 && y < height && x >= 0 && x < width && z[y * width + x] !== -9999) values[n++] = z[y * width + x];
+      if (n < 5) continue;
+      const sorted = values.subarray(0, n).sort(),
+        median = sorted[n >> 1];
+      for (let k = 0; k < n; k++) sorted[k] = Math.abs(sorted[k] - median);
+      // A window that is mostly noise (helenenschacht road: no cell near the ground, MAD 3-4 m) is dropped whole.
+      const mad = sorted.sort()[n >> 1],
+        limit = mad > 0.5 ? -1 : Math.max(0.3, 3 * 1.4826 * mad);
+      for (let y = by; y < Math.min(height, by + step); y++)
+        for (let x = bx; x < Math.min(width, bx + step); x++)
+          if (Math.abs(z[y * width + x] - median) > limit) out[y * width + x] = -9999;
+    }
+  // Push-pull: 2×2 means up to one cell, then each NoData cell takes the bilinear height of the level above.
+  const levels = [{ pixels: out, width, height }];
+  for (let l = levels[0]; Math.max(l.width, l.height) > 1; levels.push(l))
+    l = half(l.pixels, l.width, l.height) as typeof l;
+  const cover = new Uint8Array(width * height);
+  for (const [x0, x1, y0, y1] of boxes)
+    for (let y = Math.max(0, y0); y < Math.min(height, y1); y++)
+      cover.fill(1, y * width + Math.max(0, x0), y * width + Math.min(width, x1));
+  for (let k = levels.length - 2; k >= 0; k--) {
+    const { pixels, width: w, height: h } = levels[k],
+      up = levels[k + 1];
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (pixels[y * w + x] === -9999 && (k || cover[y * w + x]))
+          pixels[y * w + x] = heightAt(up.pixels, up.width, up.height, (x + 0.5) / 2, (y + 0.5) / 2);
+  }
+  const sigma = 0.3 / gsd,
+    weights = Array.from({ length: Math.ceil(3 * sigma) + 1 }, (_, k) => Math.exp(-(k * k) / (2 * sigma * sigma)));
+  const total = weights.reduce((s, w, k) => s + (k ? 2 * w : w), 0),
+    tmp = new Float32Array(out.length);
+  for (const rows of [true, false]) {
+    const [src, dst, along, extent] = rows ? [out, tmp, 1, width] : [tmp, out, width, height];
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x,
+          c = src[i],
+          at = rows ? x : y;
+        if (c === -9999) {
+          dst[i] = c;
+          continue;
+        }
+        let sum = weights[0] * c;
+        for (let k = 1; k < weights.length; k++) {
+          const a = at >= k ? src[i - k * along] : -9999,
+            b = at + k < extent ? src[i + k * along] : -9999;
+          sum += weights[k] * (a !== -9999 && b !== -9999 ? a + b : 2 * c);
+        }
+        dst[i] = sum / total;
+      }
+  }
+  return out;
 }

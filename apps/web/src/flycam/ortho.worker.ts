@@ -1,4 +1,4 @@
-import { sampleColor, tiff } from './quality';
+import { heightAt, projectionSurface, sampleColor, tiff } from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 // SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once and hand
@@ -16,7 +16,7 @@ export type Band = {
   base: [number, number];
   factor: number;
   demWidth: number;
-  // DEM rows from zRow that the band can reach.
+  // Projection surface rows from zRow that the band can reach, with the neighbours bilinear needs.
   z: Float32Array;
   zRow: number;
   cam: Camera;
@@ -45,6 +45,8 @@ export type Raster = {
   values: Float32Array | Uint8ClampedArray<ArrayBuffer>;
 };
 export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; deflate: boolean };
+// SPEC 118 FR-1183: the projection surface from the DSM heights, on the DEM grid; boxes in DEM cells.
+export type Surface = { kind: 'surface'; z: Float32Array; width: number; height: number; gsd: number; boxes: number[][] };
 const T = 256;
 const post =self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
 
@@ -100,7 +102,8 @@ async function band(m: Band) {
     { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth } = m;
   // SPEC 116 T029: plain locals in the loop over every cell of every photo.
   const [baseWidth, baseHeight] = m.base,
-    { focal, cx: u0, cy: v0, width: camWidth, height: camHeight } = cam;
+    { focal, cx: u0, cy: v0, width: camWidth, height: camHeight } = cam,
+    demRows = z.length / demWidth;
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
     weights = new Float32Array(width * (r1 - r0));
   const ready = new Map<number, { colors: Uint8ClampedArray; crop: number[]; port: MessagePort }>();
@@ -129,14 +132,15 @@ async function band(m: Band) {
       const ty = Math.floor(row / T),
         by = (row + 0.5) * scale,
         dy = top - (row + 0.5) * gsd - cy,
-        zAt = (Math.floor(by / factor) - zRow) * demWidth;
+        zy = by / factor - zRow;
       for (let tx = columns[0]; tx <= columns[1]; tx++) {
         if (done[ty * across + tx]) continue;
         for (let col = Math.max(x0, tx * T); col < Math.min(x1, tx * T + T); col++) {
           const j = (row - r0) * width + col;
           const bx = (col + 0.5) * scale;
           if (bx >= baseWidth || by >= baseHeight) continue;
-          const elevation = z[zAt + Math.floor(bx / factor)];
+          // SPEC 118 FR-1183: bilinear height of the projection surface at the cell centre.
+          const elevation = heightAt(z, demWidth, demRows, bx / factor, zy);
           if (elevation === -9999) continue;
           const dx = left + (col + 0.5) * gsd - cx,
             dz = elevation - cz;
@@ -227,9 +231,12 @@ async function retiff({ png, grid, epsg, deflate }: Retiff) {
 
 self.onmessage = async ({
   data,
-}: MessageEvent<Band | Decode | Raster | Retiff | { kind: 'shrink'; file: Blob; side: number }>) => {
+}: MessageEvent<Band | Decode | Raster | Retiff | Surface | { kind: 'shrink'; file: Blob; side: number }>) => {
   try {
-    if (data.kind === 'shrink') post(await shrink(data));
+    if (data.kind === 'surface') {
+      const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes);
+      post({ z }, [z.buffer]);
+    } else if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'retiff') post(await retiff(data));
     else if (data.kind === 'raster') post(await raster(data));
     else if (data.kind === 'decode') post(await decode(data));

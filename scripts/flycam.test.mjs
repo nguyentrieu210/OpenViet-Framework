@@ -773,6 +773,64 @@ test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo
   assert.equal(out[4 * 3], 150);
 });
 
+test('SPEC 118 FR-1183: the Ortho projection surface keeps an inclined plane and a box, drops a spike and a strip of noise, fills holes inside the footprints only; heights are bilinear', async () => {
+  const { projectionSurface, heightAt } = await import('../apps/web/src/flycam/quality.ts');
+  // 4 m × 3 m at 5 cm, rising 10 cm per metre east and 5 cm per metre south, at cell centres (column, row).
+  const width = 80,
+    height = 60,
+    gsd = 0.05,
+    plane = (x, y) => 50 + 0.1 * x * gsd + 0.05 * y * gsd;
+  const z = Float32Array.from({ length: width * height }, (_, i) => plane(i % width, Math.floor(i / width)));
+  const everywhere = [[0, width, 0, height]];
+  const error = (s, cells) => Math.max(...cells.map((i) => Math.abs(s[i] - z[i])));
+  const all = [...z.keys()];
+  assert.ok(error(projectionSurface(z, width, height, gsd, everywhere), all) < 0.001);
+  // A 2 m spike is dropped and filled from its neighbours, not smeared over them.
+  const spike = z.slice();
+  spike[30 * width + 40] += 2;
+  assert.ok(error(projectionSurface(spike, width, height, gsd, everywhere), all) < 0.001);
+  // Two 0.5 m holes; the footprints reach x < 55 cells only: the west one is filled, the east one stays NoData.
+  const holes = z.slice(),
+    west = [],
+    east = [];
+  for (let y = 20; y < 30; y++)
+    for (let x = 10; x < 20; x++) {
+      holes[y * width + x] = holes[y * width + x + 50] = -9999;
+      west.push(y * width + x);
+      east.push(y * width + x + 50);
+    }
+  const filled = projectionSurface(holes, width, height, gsd, [[0, 55, 0, height]]);
+  assert.ok(error(filled, west) < 0.002, String(error(filled, west)));
+  assert.ok(east.every((i) => filled[i] === -9999));
+  // Cells of the DSM outside the footprints are kept, and the input is left as it was.
+  assert.ok(Math.abs(filled[25 * width + 75] - z[25 * width + 75]) < 0.001 && holes[20 * width + 10] === -9999);
+  // A 1 m strip of noise 4-24 m above the ground, like the helenenschacht road, goes whole (no cell of it is
+  // near the ground, so its median is noise) and takes the ground from its sides.
+  const road = z.slice(),
+    strip = [];
+  let seed = 7;
+  for (let y = 0; y < height; y++)
+    for (let x = 30; x < 50; x++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      road[y * width + x] += 4 + (20 * seed) / 2 ** 32;
+      strip.push(y * width + x);
+    }
+  assert.ok(error(projectionSurface(road, width, height, gsd, everywhere), strip) < 0.05);
+  // A 2 m box 1.5 m high, like the car beside it, keeps its top.
+  const box = z.slice();
+  for (let y = 10; y < 50; y++) for (let x = 20; x < 60; x++) box[y * width + x] += 1.5;
+  assert.ok(Math.abs(projectionSurface(box, width, height, gsd, everywhere)[30 * width + 40] - box[30 * width + 40]) < 0.02);
+  // Bilinear height between cell centres is exact on a plane; beside NoData there is none.
+  for (const [x, y] of [
+    [12.3, 7.8],
+    [0.5, 0.5],
+    [79.5, 59.5],
+    [40, 30.25],
+  ])
+    assert.ok(Math.abs(heightAt(z, width, height, x, y) - plane(x - 0.5, y - 0.5)) < 1e-4, String([x, y]));
+  assert.equal(heightAt(holes, width, height, 10.2, 25.5), -9999);
+});
+
 test('SPEC 118 FR-1181: ortho.tif tiles are Deflate (zlib) of the SPEC 116 tiles; readTiff reads Deflate and raw', async () => {
   const { tiff, readTiff } = await import('../apps/web/src/flycam/quality.ts');
   const { inflateSync } = await import('node:zlib');

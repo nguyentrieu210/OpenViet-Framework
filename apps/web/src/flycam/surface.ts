@@ -5,7 +5,7 @@ import type { Photo } from './photos';
 import type { Result, Run } from './results';
 import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
-import type { Band, Decode, Raster } from './ortho.worker';
+import type { Band, Decode, Raster, Surface } from './ortho.worker';
 
 export type Shrunk = { width: number; height: number; data: Blob };
 type Layer = { png: File; tif: File; low: number; high: number; valid: number };
@@ -281,8 +281,9 @@ export async function surface(
       job,
       'ortho:tiles:',
     );
-    // SPEC 118 FR-1182: tiles of another algorithm are dropped and Ortho starts over on the same DEM.
-    const fresh = saved.every((part) => part.algo === 2);
+    // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface) are dropped and
+    // Ortho starts over on the same DEM.
+    const fresh = saved.every((part) => part.algo === 3);
     if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });
     for (const part of fresh ? saved : []) {
       const ok =
@@ -301,6 +302,26 @@ export async function surface(
     }
     if (restored.length)
       notify({ label: 'Khôi phục Ortho · ' + restored.length + '/' + done.length + ' ô', percent: 86 });
+    // SPEC 118 FR-1183: Ortho projects onto its own surface from the DSM heights, filled where the
+    // footprints reach; the DSM and DTM written above stay as they are.
+    const ratio = scale / quality.dem;
+    const { z: projection } = await call<{ z: Float32Array }>(
+      worker(0),
+      {
+        kind: 'surface',
+        z,
+        width: dem.width,
+        height: dem.height,
+        gsd: dem.gsd,
+        boxes: boxes.map(([x0, x1, y0, y1]) => [
+          Math.floor(x0 * ratio),
+          Math.ceil(x1 * ratio),
+          Math.floor(y0 * ratio),
+          Math.ceil(y1 * ratio),
+        ]),
+      } satisfies Surface,
+      signal,
+    );
     // SPEC 116 FR-1166: projection runs in row bands of whole tiles; each band takes the photos
     // reaching an unfinished tile of its rows, in camera order. Decoders resize each photo once.
     const lanes = rows.length;
@@ -333,9 +354,9 @@ export async function surface(
     const [parts] = await Promise.all([
       Promise.all(
         bands.map(({ r0, r1, list }, k) => {
-          const zRow = Math.floor(((r0 + 0.5) * scale) / quality.dem),
-            zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem) + 1);
-          const slice = z.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
+          const zRow = Math.max(0, Math.floor(((r0 + 0.5) * scale) / quality.dem - 0.5)),
+            zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem - 0.5) + 2);
+          const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
             rows: [r0, r1],
@@ -379,7 +400,7 @@ export async function surface(
                   return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, algo: 2, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    { width, height, algo: 3, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
                     false,

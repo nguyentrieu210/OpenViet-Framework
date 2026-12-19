@@ -141,4 +141,93 @@ Bộ ảnh helenenschacht (OpenDroneMap):
 - **Mở lại kết quả:** mã ortho.tif khác mã đã ghi thì băm ortho.png trước. ortho.png khác mã trong báo cáo thì báo lỗi, không ghi mã mới. e2e thêm một byte sau cuối ortho.png đã lưu (cùng điểm ảnh, khác mã) và chờ lỗi đó.
 
 ## 4. Cụm ghep
-(chưa làm)
+
+### Đã đổi (T030)
+- **Bề mặt chiếu riêng cho Ortho (FR-1183):** `projectionSurface` trong quality.ts. Một luồng Ortho dựng nó trước khi chia dải, trên lưới DEM, từ mảng cao độ DSM đang có trong trang (không đọc lại dsm.tif). Ba bước:
+  - **Bỏ ô nhiễu.** Mỗi khối khoảng 0,25 m lấy một trung vị và một MAD từ tối đa 11 × 11 mẫu của cửa sổ 1 m quanh khối (`shortcut:` trong mã: tính từng ô nếu thấy mép khối). Ô lệch trung vị quá max(0,3 m, 3 × 1,4826 × MAD) bị bỏ. Cửa sổ có MAD > 0,5 m bị bỏ cả, lệch chữ FR (xem dưới).
+  - **Lấp lỗ bằng kéo-đẩy.** Trung bình 2 × 2 tới khi còn một ô, rồi từ mức thô xuống, mỗi ô trống lấy cao độ song tuyến của mức trên. Ở mức gốc chỉ lấp ô nằm trong hộp ảnh của ít nhất một ảnh (hộp đã dùng để chia dải, đổi sang ô DEM). Ngoài mọi hộp thì để trống.
+  - **Làm mượt** Gauss σ = 0,3 m, tách hai chiều, cộng theo cặp đối xứng. Cặp có một bên trống thì tính tâm hai lần, nên mặt phẳng nghiêng giữ đúng cả ở mép lỗ.
+- **Khi chiếu:** dải lấy cao độ bằng `heightAt`, song tuyến tại tâm ô Ortho (mép như `sampleColor`; một trong bốn ô kề trống thì trống), thay cho ô DEM gần nhất. Dải nhận thêm một hàng DEM cho phép nội suy.
+- **DSM và DTM không đổi.** Bề mặt chiếu là bản sao. dsm.tif, dtm.tif, dsm.png và dtm.png ghi từ mảng cũ như trước.
+- **`algo: 3`.** Ô Ortho lưu mới ghi `algo: 3`. Phần `algo: 2` (T021) hoặc không có `algo` (SPEC 117) bị bỏ, Ortho tính lại trên DEM đã lưu. e2e resume nay tiêm một phần `algo: 2`.
+- **Unit** (scripts/flycam.test.mjs): mặt phẳng nghiêng giữ trong 1 mm; gai 2 m bị bỏ; lỗ 10 × 10 ô trong vùng phủ lấp đúng mặt phẳng trong 2 mm, lỗ ngoài vùng phủ để trống; dải nhiễu 1 m (+4 đến +24 m) về mặt phẳng trong 5 cm; hộp cao 1,5 m rộng 2 m giữ độ cao ở tâm trong 2 cm; `heightAt` đúng mặt phẳng tại bốn điểm, kể cả hai góc lưới.
+- Dựng bề mặt mất khoảng 6 s cho DEM 3967 × 4646 (node, một luồng, i7).
+
+### Vì sao bỏ cả cửa sổ có MAD > 0,5 m
+- **Công thức FR-1183 đúng chữ** (bản đo `ghep0`) làm đoạn đường có xe xấu hơn main ở Tiết kiệm. Mảng sai màu trên cửa sổ phẳng 21,93 m² (main 6c5a747: 9,81 m² trên 5 cửa sổ phẳng; `ghep0` chỉ còn 4 cửa sổ phẳng, gốc 85178bb trên 4 cửa sổ đó 18,17 m²). Ảnh cắt: mặt đường kéo dài vệt cỏ, có thêm một bóng xe mờ.
+- **DSM trên mặt đường bê tông chỉ có nhiễu.** Cửa sổ 1 m trên đường có p10–p90 từ 466 đến 483 m, trong khi mặt đất khoảng 462,3 m, MAD 3,3–4,4 m. Trung vị cũng nằm trong nhiễu, nên gần như không ô nào bị coi là lệch, và làm mượt dựng một sống cao khoảng 10 m trên mặt đường. Ảnh chiếu lên sống đó kéo cỏ bên đường vào mặt đường.
+- Cỏ có MAD 0,12–0,35 m, nóc xe 0,14 m. DTM ở đoạn đường ra 451–459 m, nên không dùng DTM thay được.
+- **Cách sửa:** cửa sổ có MAD > 0,5 m bị bỏ cả, và lỗ được lấp từ cỏ hai bên đường.
+- **Chọn ngưỡng** bằng một bản dựng Ortho ngoại tuyến trên cùng DSM. Bản này lấy lại cách chọn ảnh và lấy màu của dải; máy ảnh lấy từ sparse.zip, khớp vào tâm máy ảnh trong báo cáo bằng phép đồng dạng, sai số lớn nhất 5e-9 m. Ngưỡng 0,5 m và 1 m cho cùng hình ở đoạn đường có xe và ở rừng cạnh MAX_0150. Chọn 0,5 m.
+- **Đây là lệch khỏi chữ FR-1183,** vì FR chỉ bỏ ô lệch. Cần chủ dự án nhận hoặc bác. SC không đổi.
+
+### Đo trên helenenschacht (19/12, 14:26–17:10)
+Điều kiện như mục 3:
+- Chromium headless `--disable-gpu`, `nice -n 10`, mỗi lúc một việc nặng (`flock`). Tùy chỉnh, chất lượng mặc định, Tự lưu tắt, sản phẩm GPS.
+- Tiết kiệm = 960 px, 2 luồng, 2048 MiB. 8 luồng = 1800 px, 8 luồng yêu cầu (trang chạy 6), 8192 MiB.
+- e2e `flycam.ortho.mjs` và `ortho_quality.py` của 15a3239 (cụm do, PR #91 chưa gộp) chép vào checkout, không commit.
+- main = 6c5a747 (bản đang chạy), nhánh = bản cuối của T030, cả hai dựng vào `/dev/shm`. Số 85178bb lấy từ mục 2 của cụm do (PR #91, chưa gộp nên mục 2 ở đây còn trống): cùng e2e, cùng máy, sáng 19/12.
+- Thời gian là bước ortho trong report.json của 3 lần Tạo Ortho sau Chạy tự động. Kèm tải 1 phút lúc bắt đầu lần đó và RSS đỉnh trang (VmHWM).
+
+| Cấu hình | Bản | Lưới Ortho | Tạo Ortho, giây (3 lần) | Tải 1 phút | RSS đỉnh khi Tạo Ortho | Ortho trong Chạy tự động | ortho.tif |
+|---|---|---|---|---|---|---|---|
+| Tiết kiệm | 85178bb | 5047 × 5911, 2,61 cm/px | **35,3** (35,26 / 35,29 / 35,16) | 1,08 / 0,78 / 0,74 | 1258 / 1231 / 1234 MiB | 37,7 s | 168.564.752 byte |
+| Tiết kiệm | main 6c5a747 | 6783 × 7944, 1,94 cm/px | **49,9** (49,92 / 49,88 / 50,05) | 1,02 / 0,76 / 1,47 | 1504 / 1593 / 1597 MiB | 54,0 s | 103.957.400 byte |
+| Tiết kiệm | nhánh | 6783 × 7944, 1,94 cm/px | **98,6** (98,35 / 98,58 / 99,13) | 1,16 / 0,61 / 0,56 | 1783 / 1847 / 1775 MiB | 102,5 s | 199.408.469 byte |
+| 8 luồng | 85178bb | 6335 × 7579, 2,04 cm/px | **25,0** (24,97 / 24,99 / 24,93) | 2,46 / 1,67 / 1,07 | 2128 / 1884 / 1868 MiB | 29,4 s | 267.658.208 byte |
+| 8 luồng | main 6c5a747 | 11386 × 13622, 1,135 cm/px | **80,3** (79,97 / 80,31 / 80,55) | 1,55 / 1,17 / 1,75 | 3230 / 3291 / 3339 MiB | 85,2 s | 306.192.079 byte |
+| 8 luồng | nhánh | 11386 × 13622, 1,135 cm/px | lỗi ở lần 1 (xem dưới) | | | 149,5 s | 574.300.267 byte (Chạy tự động) |
+
+- 3 lần Tạo Ortho của mỗi bản ra ortho.tif giống từng byte (Tiết kiệm: main, `ghep0` và nhánh).
+- **Vì sao Ortho chậm gấp đôi:** vùng có màu tăng từ 56,2% lên 92,4% lưới (kênh alpha của ortho.tif Tiết kiệm). Các lỗ DSM trong vùng ảnh phủ nay được lấp và tô màu, chủ yếu là rừng và rìa khu bay. Dựng bề mặt chiếu thêm khoảng 6 s.
+- **SC-1185** (≤ 15 phút Tiết kiệm, ≤ 6 phút 8 luồng): Tiết kiệm 1,6 phút, đạt. 8 luồng chỉ có bước Ortho trong Chạy tự động: 149,5 s và 147,9 s (`ghep0`: 148,0 s), tức 2,5 phút. Theo các số này thì đạt, nhưng chưa có trung vị 3 lần Tạo Ortho.
+- **Chạy tự động:** Tiết kiệm main 397 s, nhánh 438 s. RSS đỉnh cả lượt main 3975 MiB, nhánh 4026 MiB, đều ở Dựng điểm dày như mục 3. 8 luồng main 391 s, nhánh 458 s.
+- **DSM và DTM giống từng byte:**
+  - helenenschacht: dsm.tif, dtm.tif, dsm.png, dtm.png của main, `ghep0` và nhánh giống nhau ở cả hai cấu hình (SHA-256 bắt đầu bằng 20ef3dd495, 991872c019, 816cfd9bdd, 0805c396f0 ở Tiết kiệm; 7dc15ad1d0, beb456e0d5, 5412c67bbc, 14aa1ee479 ở 8 luồng).
+  - e2e wasm (bản chép của `e2e/flycam.wasm.mjs` có thêm dòng in mã SHA-256 các tệp, chạy trên bản dựng main và nhánh): dsm.tif 9ad4823759e8, dsm.png 3ca121e5bc33, dtm.tif 42189c19b0da, dtm.png 9691aa6e6fc2, cloud.ply giống nhau. Bản nhánh chạy hết e2e, gồm cả phần resume ("algo 2 tiles redone, algo 3 tiles restored"). Bản main chạy e2e resume mới thì lỗi như mong đợi: main khôi phục ô `algo: 2` thay vì tính lại.
+
+### 8 luồng: Tạo Ortho lại sau Chạy tự động lỗi
+- **Hiện tượng.** Ở 8 luồng, lần Tạo Ortho đầu tiên ngay sau Chạy tự động lỗi "NotReadableError: The requested file could not be read…". Lỗi ở cả ba lượt của nhánh: `ghep0`, bản cuối và một lượt chẩn đoán lúc 17:01. main 6c5a747 cùng điều kiện chạy đủ 3 lần. Tiết kiệm không lỗi.
+- Chạy tự động vẫn xong, ra ortho.tif 574.300.267 byte (main 306.192.079 byte). Sau lỗi, report.json vẫn là của Chạy tự động.
+- **Lượt chẩn đoán** in df mỗi 5 s. Đĩa / còn 6,6 GB suốt lượt, /tmp không tăng, nên không thấy Chrome ghi blob ra đĩa.
+- **Giả thuyết, chưa kiểm:** giới hạn blob của Chrome.
+  - Trang giữ các tệp kết quả dạng Blob. Theo storage/browser/blob/README.md của Chromium, máy 64 bit giữ tối đa 2 GiB blob trong bộ nhớ. Phần vượt chỉ ghi ra đĩa khi vẫn để lại được ít nhất 4 GiB trống.
+  - Kết quả của nhánh lớn hơn main (ortho.tif gần gấp đôi). Tạo Ortho lại dựng ortho.tif mới trong khi bản cũ vẫn còn giữ. i7 chỉ còn 6,6 GB đĩa.
+- **Hệ quả cho số đo.** Số 8 luồng của nhánh là bước Ortho trong Chạy tự động (149,5 s; `ghep0` 148,0 s), và bộ đo chạy trên ortho.tif của Chạy tự động. Chưa có trung vị 3 lần, chưa có RSS đỉnh khi Tạo Ortho.
+- **Cần tìm nguyên nhân trước khi gộp.** Nếu đúng là giới hạn blob, người dùng có máy ít đĩa trống cũng sẽ gặp lỗi này.
+
+### ortho_quality (bộ đo 15a3239, METHOD 2)
+- **Tệp gốc 85178bb dựng lại** bằng bộ đo 15a3239 từ `low-1.tif` và `high-1.tif` của cụm do, theo hai lệnh trong mục 2 của PR #91. Tóm tắt giống PR #91: Tiết kiệm 39 cửa sổ, 1,244, 18,85 m²; 8 luồng 41 cửa sổ, 1,225, 0,839 m².
+- main 6c5a747 và nhánh đo `--like` tệp gốc đó, tức cùng ảnh, cùng cửa sổ trên mặt đất, cùng cờ phẳng. Cột "gốc cùng cửa sổ" là số 85178bb trên đúng các cửa sổ bản đó giữ lại.
+
+| Cấu hình | Bản | Cửa sổ (bỏ thêm) | Độ nét trung vị | Gốc cùng cửa sổ | Cửa sổ phẳng | Mảng sai màu | Gốc cùng cửa sổ |
+|---|---|---|---|---|---|---|---|
+| Tiết kiệm | 85178bb | 39 | 1,244 | | 5 | 18,85 m², 33 mảng | |
+| Tiết kiệm | main 6c5a747 | 29 (10) | 1,233 | 1,564 | 5 | 9,805 m², 31 mảng | 18,85 m² |
+| Tiết kiệm | `ghep0` (FR đúng chữ) | 22 (17) | 0,701 | 1,248 | 4 | 21,93 m², 15 mảng | 18,17 m² |
+| Tiết kiệm | nhánh | 29 (10) | **0,647** | 1,181 | 5 | **0,353 m², 1 mảng** | 18,85 m² |
+| 8 luồng | 85178bb | 41 | 1,225 | | 2 | 0,839 m², 4 mảng | |
+| 8 luồng | main 6c5a747 | 28 (13) | 1,352 | 1,551 | 2 | 0,731 m², 4 mảng | 0,839 m² |
+| 8 luồng | nhánh (ortho.tif của Chạy tự động) | 32 (9) | **0,825** | 1,302 | 2 | **0 m², 0 mảng** | 0,839 m² |
+
+- Cửa sổ phẳng Tiết kiệm, từng cửa sổ (85178bb / main / nhánh, m²): MAX_0045 10,23 / 1,80 / 0; MAX_0045 0,68 / 0,63 / 0,35; MAX_0043 7,72 / 7,16 / 0; MAX_0047 0,22 / 0,22 / 0; MAX_0047 0 / 0 / 0.
+- Cửa sổ nhánh bỏ thêm ở Tiết kiệm: MAX_0081 và MAX_0005 (ECC không khớp, tương quan 0,34 và 0,47), MAX_0102 và MAX_0002 (dịch cục bộ 2,4–4,4 m hoặc không hội tụ). main bỏ các cửa sổ khác: MAX_0045, MAX_0102, MAX_0033, MAX_0002.
+- **SC-1183, cửa sổ phẳng (giảm ≥ 80% so với main cùng cấu hình):**
+  - Tiết kiệm: đạt. 0,353 m² so với 9,805 m² của main 6c5a747 (−96,4%) và 18,85 m² của 85178bb (−98,1%), trên cùng 5 cửa sổ phẳng.
+  - 8 luồng: đạt trên số đo, nhưng mẫu nhỏ. 0 m² so với 0,731 m² của main và 0,839 m² của 85178bb (−100%). Chỉ có 2 cửa sổ phẳng (85178bb / main / nhánh: MAX_0045 0,84 / 0,73 / 0; MAX_0047 0 / 0 / 0), nên số này yếu.
+- **SC-1183, đoạn đường có xe** (ảnh cắt `road-car`, tâm 610848; 5277714, cạnh 16 m, trong thư mục `*-crops` của từng lần đo):
+  - main 6c5a747, cả hai cấu hình: khoảng một phần ba mặt đường phủ mảng cỏ vụn, mép xe có mảnh tối vương ra, cỏ phía trên bên trái có ô lệch màu. Giống 85178bb theo PR #91.
+  - Nhánh Tiết kiệm: mặt đường sạch, không còn mảng cỏ, thấy vết nứt dọc như ảnh gốc MAX_0045. Xe liền, mép thẳng, hai người cạnh xe rõ. Còn các ô sáng tối hình thoi trên mặt đường: đó là đường nối giữa các ảnh có độ sáng khác nhau, phần của T031 (hoà trộn).
+  - Nhánh 8 luồng: như Tiết kiệm. Mặt đường sạch, xe liền, còn các ô sáng tối hình thoi. Cây phía trên bên trái có mảng sáng hình đa giác, cũng là đường nối.
+- **Độ nét và SC-1182:**
+  - Nhánh thấp hơn main: Tiết kiệm 0,647 so với 1,233 (main) và 1,181 (85178bb cùng cửa sổ).
+  - Một phần là nhiễu đã mất. Bình đồ hoàn hảo chỉ ra 0,84–0,99 (PR #91), còn cửa sổ phẳng trên đường của 85178bb ra 1,6–11,0 vì mảng cỏ. Ở nhánh, các cửa sổ đó còn 0,55–0,96.
+  - Một phần là mờ thật, vì 0,647 thấp hơn bình đồ hoàn hảo. Ảnh cắt MAX_0150 (rừng): chỗ main để trống hoặc vỡ ô vuông, nhánh tô màu nhưng thành vệt kéo dài. Ở đó DSM có lỗ hoặc bị bỏ, bề mặt lấp từ xung quanh nằm thấp hơn tán cây nhiều mét, và mỗi ô lấy ảnh có góc nhìn khác nhau. T031 (ưu tiên ảnh nhìn thẳng, chọn ảnh theo khối, che khuất) nhắm đúng chỗ này. Chưa tách được bao nhiêu phần là nhiễu, bao nhiêu là mờ.
+  - Theo vế ≥ 0,8: Tiết kiệm 0,647 chưa đạt; 8 luồng 0,825 trên 32 cửa sổ, đạt. main (1,352) và 85178bb (1,225) cũng qua 0,8, nên vế này không phân biệt được các bản.
+  - Theo vế "≥ 2 lần main" ở Tiết kiệm: cần ≥ 2,47 (2 × 1,233 của 6c5a747) hoặc ≥ 2,49 (2 × 1,244 của 85178bb). Chưa đạt, và như PR #91 đã ghi, không bình đồ nào đạt được vế này. Chờ chủ dự án quyết định. SC không đổi.
+
+### Còn lại
+- **Cho T031:** đường nối độ sáng trên mặt đường (ô hình thoi), vệt kéo dài ở rừng đã lấp, độ nét ở Tiết kiệm.
+- **8 luồng:** Tạo Ortho lại lỗi ở lần đầu. Chưa có trung vị 3 lần và RSS đỉnh khi Tạo Ortho của nhánh.
+- **Thời gian:** bước Ortho chậm gấp đôi main vì tô màu thêm vùng đã lấp. Vẫn trong SC-1185.
+- **Chờ chủ dự án:** lệch FR-1183 (bỏ cả cửa sổ MAD > 0,5 m) và cách đọc vế Tiết kiệm của SC-1182.
