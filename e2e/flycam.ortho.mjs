@@ -169,9 +169,18 @@ try {
     try {
       execFileSync('python', ['tools/flycam/ortho_quality.py', tifs[n], photos, '--out', q, '--crops', join(out, profile + '-' + (n + 1) + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
       const measured = JSON.parse(await readFile(q, 'utf8'));
+      const was = base ? JSON.parse(await readFile(base, 'utf8')) : { photos: [], crops: [] };
       run.quality = measured.summary;
-      // SC-1183 evidence: a crop PNG ortho_quality.py could not write fails the check at the end.
-      run.unwritten = measured.crops.filter((c) => c.skipped === 'write failed').map((c) => c.name);
+      // A photo whose measurement broke (a bug of ours too) is replaced by the next one: on run 1 that
+      // silently changes the base. Fail on it in every run.
+      run.failed = measured.photos.filter((p) => p.reason?.startsWith('measurement failed')).map((p) => p.name + ': ' + p.reason);
+      // A photo unreadable here and readable in the base, or the other way, changes what is compared.
+      const unreadable = (reason) => /^(photo unreadable|bad EXIF|bad GPS)/.test(reason ?? '');
+      const before = new Map(was.photos.map((p) => [p.name, unreadable(p.reason)]));
+      run.changed = measured.photos.filter((p) => before.has(p.name) && before.get(p.name) !== unreadable(p.reason)).map((p) => p.name);
+      // SC-1183 evidence: every crop has its PNG, unless it lies outside this ortho and had none in the base.
+      const had = new Set(was.crops.filter((c) => c.png).map((c) => c.name));
+      run.unwritten = measured.crops.filter((c) => c.skipped && (c.skipped !== 'outside the ortho' || had.has(c.name))).map((c) => c.name + ': ' + c.skipped);
     } catch (e) {
       run.quality = { error: String(e.message).slice(0, 300) };
     }
@@ -186,6 +195,7 @@ try {
   // JSON drops an undefined time: a report without the ortho stage would lose SC-1181's number unseen.
   assert.ok(result.runs.every((r) => r.orthoSeconds > 0), 'report.json has no ortho stage time: ' + JSON.stringify(result.runs.map((r) => r.stages)));
   assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
+  assert.ok(result.runs.every((r) => !r.failed.length && !r.changed.length), 'photos whose measurement failed, or unreadable unlike the base: ' + JSON.stringify(result.runs.map((r) => [r.failed, r.changed])));
   assert.ok(result.runs.every((r) => !r.unwritten.length), 'crop PNGs not written: ' + JSON.stringify(result.runs.map((r) => r.unwritten)));
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
 } catch (e) {

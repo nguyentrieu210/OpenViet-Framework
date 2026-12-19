@@ -2,7 +2,8 @@
 
 Any RGB(A) GeoTIFF in a projected CRS in ground metres works (web Flycam, main, Agisoft): its unit
 must be within 1% of a geodesic metre at the ortho centre, so UTM passes and Web Mercator (cos(lat)
-of a metre on the ground) is refused away from the equator. N near-nadir
+of a metre on the ground) is refused away from the equator. Bands are uint8, uint16 (scaled by
+255/65535) or float 0-1; cells are square and north-up. N near-nadir
 photos spread over the area (EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on
 the ortho from GPS, yaw and scale, registered by OpenCV ECC homography from 40 to 10 cm over the
 photo, then around its windows (AKAZE, ORB and SIFT matching failed on grass, see research.md), and
@@ -46,6 +47,7 @@ MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
 SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
 METHOD = 3  # raise when a change moves the numbers, so a base measured the old way is refused
+DEPTH = {"uint8": 1.0, "uint16": 255 / 65535, "float32": 255.0, "float64": 255.0}  # band values to 0-255
 
 
 def limits():
@@ -85,6 +87,8 @@ def meta(path):
             return {"reason": "no focal length"}
     except (ArithmeticError, LookupError, TypeError, ValueError):
         return {"reason": "bad EXIF"}
+    if not (abs(lat) <= 90 and abs(lon) <= 180):  # NaN too; PROJ raises past 90 degrees
+        return {"reason": "bad GPS"}
     if "RelativeAltitude" not in drone:
         return {"reason": "no relative altitude"}
     if not (focal > 0 and drone["RelativeAltitude"] > 0):
@@ -130,11 +134,18 @@ def pick(src, photos):
     """Near-nadir photos over valid ortho, in farthest-point order from the centroid."""
     pool = [p for p in photos if "reason" not in p["meta"]]
     for p in pool:
-        p["at"] = ground(src, p["meta"])
-        if abs(90 + p["meta"]["pitch"]) > NADIR:
-            p["meta"]["reason"] = "oblique"
+        m = p["meta"]
+        try:  # per photo, as in measure(): PROJ raises on a point it cannot project, or gives inf
+            p["at"] = ground(src, m)
+        except Exception as e:
+            m["reason"] = "bad GPS: " + type(e).__name__
+            continue
+        if not np.isfinite(p["at"]).all():
+            m["reason"] = "bad GPS: not finite"
+        elif abs(90 + m["pitch"]) > NADIR:
+            m["reason"] = "oblique"
         elif not valid_at(src, *p["at"]):
-            p["meta"]["reason"] = "outside the ortho"
+            m["reason"] = "outside the ortho"
     pool = [p for p in pool if "reason" not in p["meta"]]
     if not pool:
         return []
@@ -149,13 +160,15 @@ def pick(src, photos):
 
 
 def read(src, col, row, w, h, out=None):
-    """RGB float32 and validity of an ortho window clipped to the raster, optionally resampled."""
+    """RGB float32 at 0-255 and validity of an ortho window clipped to the raster, optionally resampled."""
     win = Window(col, row, w, h)
     shape = out or (h, w)
     rgb = src.read([1, 2, 3], window=win, out_shape=(3, *shape), resampling=Resampling.average)
     # The alpha band, or data where any band is not nodata: band 1's own mask drops real pixels with red 0.
     mask = src.dataset_mask(window=win, out_shape=shape, resampling=Resampling.nearest) > 0
-    return np.ascontiguousarray(rgb.transpose(1, 2, 0)).astype(np.float32), mask
+    # NaN nodata of a float ortho would spread through every blur.
+    rgb = np.nan_to_num(rgb.transpose(1, 2, 0).astype(np.float32) * np.float32(DEPTH[src.dtypes[0]]), nan=0.0, posinf=0.0, neginf=0.0)
+    return np.ascontiguousarray(rgb), mask
 
 
 def gray(rgb):
@@ -300,6 +313,17 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if (src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1
             or max(abs(k - 1) for k in ground_metres(src)) > 0.01):
         raise SystemExit("%s: the ortho needs a projected CRS in ground metres such as UTM, not %s" % (ortho, src.crs))
+    kinds, t = set(src.dtypes[:3]), src.transform
+    if src.count < 3 or len(kinds) > 1 or not kinds <= DEPTH.keys():
+        raise SystemExit("%s: the ortho needs RGB(A) bands of uint8, uint16 or float 0-1, not %s" % (ortho, ", ".join(src.dtypes)))
+    # Windows are square in cells and the placement guess puts north up.
+    if t.b or t.d or t.a <= 0 or not np.isclose(t.a, -t.e, rtol=1e-6):
+        raise SystemExit("%s: the ortho needs square north-up cells, not the transform %s" % (ortho, tuple(t)[:6]))
+    if kinds <= {"float32", "float64"}:
+        # A sample decides: the whole ortho may not fit in memory, and a float ortho that is not 0-1 is not RGB.
+        top = src.read([1, 2, 3], out_shape=(3, min(src.height, 1024), min(src.width, 1024)), resampling=Resampling.nearest, masked=True).max()
+        if not top <= 1:
+            raise SystemExit("%s: a float ortho must hold 0-1, its largest value is %s" % (ortho, top))
     if crops:
         # Before measuring: a folder that cannot be made would otherwise lose the whole run at the end.
         Path(crops).mkdir(parents=True, exist_ok=True)
@@ -308,7 +332,7 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if lab and (lab.transform != src.transform or lab.shape != src.shape):
         raise SystemExit("label raster must share the ortho grid")
     files = sorted(p for p in Path(photos_dir).iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
-    base = json.loads(Path(like).read_text()) if like else None
+    base = json.loads(Path(like).read_text(encoding="utf8")) if like else None
     if base and CRS.from_user_input(base["crs"]) != src.crs:
         raise SystemExit("%s is in %s, the base in %s: export both in one CRS" % (ortho, src.crs, base["crs"]))
     if base and base.get("thresholds") != json.loads(json.dumps(limits())):
@@ -358,7 +382,10 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         mine = [w for w in base["windows"] if w["photo"] == p["name"]] if base else []
         found, done = None, []
         try:
-            img = cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+            # From bytes: cv2.imread cannot open a non-ASCII path on Windows. IMREAD_COLOR without
+            # IMREAD_ANYDEPTH gives 8 bits per channel whatever the file holds (a 16-bit PNG too).
+            data = np.fromfile(p["path"], np.uint8)
+            img = cv2.imdecode(data, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION) if data.size else None
             if img is None:
                 got = "photo unreadable"
             else:
@@ -393,7 +420,11 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if base:
         extra = [*((c["name"], c["x"], c["y"], c["side_m"]) for c in base.get("crops", [])), *extra]
     for name, x, y, side in dict((e[0], e) for e in extra).values():
-        out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else {"name": name, "x": x, "y": y, "side_m": side})
+        entry = {"name": name, "x": x, "y": y, "side_m": side}
+        try:  # one crop (an ortho block that cannot be read) must not lose the run either
+            out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else entry)
+        except Exception as e:
+            out["crops"].append({**entry, "skipped": "crop failed: " + type(e).__name__})
     failed = sum(p.get("reason", "").startswith(("photo unreadable", "measurement failed")) for p in out["photos"])
     out["summary"] = {"photos": sum(p["used"] for p in out["photos"]), "photos_failed": failed, **summarize(out["windows"])}
     if base:
@@ -534,8 +565,15 @@ def crop(src, name, x, y, side, gsd, folder):
         f = 1024 / max(img.shape[:2])
         img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
     path = folder / (name + ".png")
-    # OpenCV returns False instead of raising: a full disk, a folder it cannot write, a non-ASCII path on Windows.
-    if not cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR)):
+    # Encoded here, written by Python: cv2.imwrite cannot open a non-ASCII path on Windows, and fails by
+    # returning False. A full disk or a folder that cannot be written raises OSError here.
+    ok, png = cv2.imencode(".png", cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+    try:
+        if ok:
+            path.write_bytes(png.tobytes())
+    except OSError:
+        ok = False
+    if not ok:
         return {"name": name, "x": x, "y": y, "side_m": side, "skipped": "write failed"}
     return {"name": name, "x": x, "y": y, "side_m": side, "png": str(path), "px": list(img.shape[1::-1])}
 
@@ -568,15 +606,16 @@ def main(argv=None):
             name, x, y, side = f[0], *map(float, f[1:])
         except ValueError:  # not 4 fields, or one that is not a number
             a.error("--crop must be NAME,X,Y,SIDE_M, not %s" % c)
-        if not re.fullmatch(r"[\w-]+", name):
-            a.error("--crop %s: the name, which names the PNG, must be letters, digits, _ or -" % c)
+        if not re.fullmatch(r"[\w-]+", name) or name.casefold().startswith("window-"):
+            a.error("--crop %s: the name, which names the PNG, must be letters, digits, _ or -, not window-..., the photo windows' crops" % c)
         if not (np.isfinite([x, y, side]).all() and side > 0):
             a.error("--crop %s: X and Y must be finite and SIDE_M above 0" % c)
-        if name in {e[0] for e in extra}:
+        # Without case: Road.png and road.png are one file on Windows and macOS.
+        if name.casefold() in {e[0].casefold() for e in extra}:
             a.error("--crop %s: the name %s is given twice" % (c, name))
         extra.append((name, x, y, side))
     result = measure(args.ortho, args.photos, args.n, args.labels, args.like, args.crops, extra)
-    Path(args.out).write_text(json.dumps(result, indent=1, allow_nan=False))
+    Path(args.out).write_text(json.dumps(result, indent=1, allow_nan=False), encoding="utf8")
     print(json.dumps(result["summary"]))
 
 

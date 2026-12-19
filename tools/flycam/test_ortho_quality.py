@@ -35,11 +35,12 @@ def scene(size=3000):
     return g.clip(0, 255).astype(np.uint8)
 
 
-def geotiff(path, rgb, alpha=None, crs=CRS, gsd=0.02, origin=(LEFT, TOP)):
-    alpha = np.full(rgb.shape[:2], 255, np.uint8) if alpha is None else alpha
+def geotiff(path, rgb, alpha=None, crs=CRS, gsd=0.02, origin=(LEFT, TOP), transform=None):
+    opaque = np.iinfo(rgb.dtype).max if rgb.dtype.kind in "iu" else 1
+    alpha = np.full(rgb.shape[:2], opaque, rgb.dtype) if alpha is None else alpha
     with rasterio.open(
-        path, "w", driver="GTiff", width=rgb.shape[1], height=rgb.shape[0], count=4, dtype="uint8",
-        crs=crs, transform=from_origin(*origin, gsd, gsd), photometric="RGB", alpha="YES",
+        path, "w", driver="GTiff", width=rgb.shape[1], height=rgb.shape[0], count=4, dtype=rgb.dtype.name,
+        crs=crs, transform=transform or from_origin(*origin, gsd, gsd), photometric="RGB", alpha="YES",
     ) as f:
         f.write(np.dstack([rgb, alpha]).transpose(2, 0, 1))
 
@@ -438,8 +439,63 @@ class Pipeline(unittest.TestCase):
             oq.main(ok + ["--n", "2"] + crop("road-car,%r,%r,4" % (LEFT + 13.8, TOP - 15.9)))
         self.assertEqual([c["name"] for c in json.loads(out.read_text())["crops"]], ["road-car"])
 
+    def test_a_16_bit_or_float_ortho_reads_like_the_8_bit_one(self):
+        grass = self.ortho.copy()
+        grass[770:820, 665:715] = (80, 110, 50)  # 1 m^2 on the road
+        road = [("road", LEFT + 13.8, TOP - 15.9, 4.0)]
+        runs = {img.dtype.name: self.run_on(img, "depth-" + img.dtype.name, crops=self.root / ("depth-" + img.dtype.name), extra=road) for img in (grass, grass.astype(np.uint16) * 257, grass.astype(np.float32) / 255)}
+        got = {kind: r["summary"] for kind, r in runs.items()}
+        png = {kind: cv2.imdecode(np.fromfile(next(c["png"] for c in r["crops"] if c["name"] == "road"), np.uint8), cv2.IMREAD_COLOR).astype(int) for kind, r in runs.items()}
+        self.assertGreater(got["uint8"]["patch_m2"], 0.5)
+        for kind in ("uint16", "float32"):
+            for k in ("photos", "windows", "flat_windows", "patches"):
+                self.assertEqual(got[kind][k], got["uint8"][k], (kind, k))
+            for k in ("sharpness_median", "patch_m2"):
+                self.assertAlmostEqual(got[kind][k], got["uint8"][k], delta=0.02, msg=(kind, k))
+            # Not white: the crop shows the same ground, within rounding.
+            self.assertLessEqual(np.abs(png[kind] - png["uint8"]).max(), 1, kind)
+        # Refused, with the reason: other band types, a float ortho of 0-255, cells not north-up or not square.
+        for name, img, transform, why in (
+            ("int32", grass.astype(np.int32), None, "uint8, uint16 or float 0-1"),
+            ("float255", grass.astype(np.float32), None, "must hold 0-1"),
+            ("south", grass, rasterio.Affine(0.02, 0, LEFT, 0, 0.02, TOP - 30), "square north-up"),
+            ("oblong", grass, rasterio.Affine(0.02, 0, LEFT, 0, -0.03, TOP), "square north-up"),
+        ):
+            geotiff(self.root / (name + ".tif"), img, transform=transform)
+            with self.assertRaisesRegex(SystemExit, why):
+                oq.measure(self.root / (name + ".tif"), self.photos)
+
+    def test_photos_and_crops_under_a_non_ascii_folder(self):
+        # cv2.imread and cv2.imwrite fail on such a path on Windows; on Linux this runs the bytes path.
+        root = self.root / "Ảnh"
+        shutil.copytree(self.photos, root / "ảnh gốc")
+        geotiff(root / "bình đồ.tif", self.ortho)
+        got = oq.measure(root / "bình đồ.tif", root / "ảnh gốc", crops=root / "cắt", extra=[("đường", LEFT + 13.8, TOP - 15.9, 4.0)])
+        self.assertEqual(got["summary"]["photos"], 5)
+        self.assertEqual(sum("png" in c for c in got["crops"]), len(got["crops"]))
+        road = next(c for c in got["crops"] if c["name"] == "đường")
+        self.assertEqual(cv2.imdecode(np.fromfile(road["png"], np.uint8), cv2.IMREAD_COLOR).shape, (200, 200, 3))
+
+    def test_a_photo_with_latitude_200_is_a_reason_and_the_others_are_measured(self):
+        folder, path = self.root / "gps", self.root / "gps.tif"
+        shutil.copytree(self.photos, folder)
+        with Image.open(self.photos / "P0.JPG") as im:
+            exif = im.getexif()
+            exif[0x8825] = {**exif.get_ifd(0x8825), 2: dms(200)}
+            exif[0x8769] = dict(exif.get_ifd(0x8769))
+            im.save(folder / "P5.JPG", exif=exif, xmp=im.info["xmp"], quality=97)
+        geotiff(path, self.ortho)
+        got = oq.measure(path, folder)
+        self.assertIn({"name": "P5.JPG", "used": False, "reason": "bad GPS"}, got["photos"])
+        self.assertEqual(got["summary"]["photos"], 5)
+        # Where PROJ still raises or gives inf on placing a photo, that photo is the reason, not the run.
+        for effect, reason in ((ValueError, "bad GPS: ValueError"), (lambda *_: (np.inf, np.inf), "bad GPS: not finite")):
+            with patch.object(oq, "ground", side_effect=effect):
+                got = oq.measure(path, folder)
+            self.assertEqual({p["reason"] for p in got["photos"]}, {"bad GPS", reason})
+
     def test_an_unreadable_photo_or_a_tiny_height_is_skipped(self):
-        with patch.object(cv2, "imread", return_value=None):
+        with patch.object(cv2, "imdecode", return_value=None):
             got = self.run_on(self.ortho, "unreadable")
         self.assertEqual([p["reason"] for p in got["photos"]], ["photo unreadable"] * 5)
         self.assertEqual((got["summary"]["windows"], got["summary"]["photos_failed"]), (0, 5))

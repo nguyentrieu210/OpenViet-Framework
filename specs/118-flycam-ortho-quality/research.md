@@ -179,9 +179,22 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Vì vậy bộ đo còn đo tỉ lệ ở tâm bình đồ. Nó lấy bước 100 m về đông và về bắc, chiếu sang phép chiếu phương vị đều khoảng cách WGS84 đặt tâm tại đó, nên độ dài ra là độ dài trắc địa. Lệch quá 1% thì dừng với cùng thông báo hệ tọa độ.
   - Đo được: `low-1.tif` của main ở UTM 33N là 1,00025. UTM 48N ở rìa múi là 0,9993, VN-2000 TM3 là 1,0001. EPSG:3857 là 0,675 ở 47,6° B, 0,960 ở 15° B, 0,990 theo hướng bắc ở 5° B, nên bị từ chối trên cả Việt Nam.
   - Không dùng pyproj, vì nó không có trong `requirements.txt`. Phép chiếu đi qua PROJ của rasterio.
+- **Kiểu dữ liệu và lưới (T040).** Bình đồ cần ít nhất 3 kênh cùng kiểu: uint8, uint16 hay float 0–1. Bình đồ Agisoft xuất từ ảnh 16 bit, hay xuất float, vì vậy so được (SC-1187).
+  - read() đưa mọi kiểu về 0–255: uint16 nhân 255/65535, float nhân 255. Ô NaN (nodata của bình đồ float) thành 0, để NaN không loang qua các phép làm mượt. Đường uint8 cho JSON và png giống hệt bản T019.
+  - Trước T040, bình đồ uint16 cho ảnh cắt trắng và bậc sáng lớn gấp 257 lần. Bình đồ float 0–1 làm hỏng sắc độ: cảnh thử ra 4 mảng thay cho 1.
+  - Kiểu khác (int32 chẳng hạn), float có giá trị trên 1 (đo trên một mẫu tối đa 1024 × 1024 ô), dưới 3 kênh, ô không vuông hay không hướng bắc lên trên: bộ đo dừng và nêu lý do. Cửa sổ vuông theo ô, và phép đặt ảnh ban đầu coi phía bắc ở trên.
+  - Ảnh chụp luôn đọc ra 8 bit: OpenCV với IMREAD_COLOR mà không có IMREAD_ANYDEPTH đổi về 8 bit, kể cả png 16 bit (đã thử).
+- **Đường dẫn trên Windows (T040).** cv2.imread và cv2.imwrite không mở được đường dẫn có dấu theo bảng mã ANSI.
+  - Bộ đo nay đọc ảnh bằng `np.fromfile` rồi `cv2.imdecode`. Ảnh cắt được mã bằng `cv2.imencode`, rồi ghi bằng `Path.write_bytes`. Ghi không được (OSError, kể cả đĩa đầy) vẫn ra `write failed`.
+  - JSON đọc và ghi bằng UTF-8.
+  - Tên `--crop` so trùng không phân biệt hoa thường, vì Road.png và road.png là một tệp trên Windows. Tên `window-…` dành cho ảnh cắt của các cửa sổ.
+  - Chưa chạy trên Windows: ca thử với thư mục "Ảnh" trên Linux chỉ kiểm đường đọc ghi mới.
+- **GPS hỏng (T040).** Vĩ độ ngoài ±90° hay kinh độ ngoài ±180°, kể cả NaN, ra `bad GPS`. PROJ của rasterio 1.4 ném CPLE_AppDefinedError với vĩ độ 200 hay 95, và ra inf với vĩ độ NaN.
+  - Chỗ đặt ảnh lên bình đồ trong pick() nay cũng nằm trong ranh giới lỗi của từng ảnh. Ở đó PROJ ném lỗi thì ra `bad GPS: <lỗi>`, ra số không hữu hạn thì ra `bad GPS: not finite`. Trước T040, một ảnh có vĩ độ 200 làm dừng cả lượt đo.
+- **Từng ảnh cắt (T040).** Một ảnh cắt không đọc được phần bình đồ của nó ra `crop failed: <lỗi>`, lượt đo vẫn chạy tiếp và vẫn ghi JSON.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 28 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 31 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -220,15 +233,25 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **window() ném ZeroDivisionError:** cả 5 ảnh ghi `measurement failed: ZeroDivisionError`, 0 cửa sổ, `photos_failed` là 5. Bộ đo cũ dừng.
   - **Tham số sai, gồm 15 trường hợp:** `--crop` 3 phần, 5 phần, chữ, cạnh 0, nan, tên có `/`, tên trùng; `--n 0`; `--like` không có; `--labels` là thư mục; `--crops` là tệp; bình đồ không có; thư mục ảnh là tệp; `--out` trong thư mục không có; `--out` là thư mục. Tất cả dừng với mã 2, `register()` không được gọi, không có JSON. Tham số đúng (có `--crop road-car,…`) vẫn qua và ghi JSON. Ở bộ đo cũ, `--crop` 3 phần chạy tới `register()`.
   - Ca T013 nay ghi lý do kèm tên lỗi: tệp rỗng ra `photo unreadable: UnidentifiedImageError`, tệp cụt ra `photo unreadable: OSError`.
+- **Ca của T040, hỏng trên bộ đo của T019** (trừ ca đường dẫn có dấu, vốn đạt trên Linux):
+  - **Bình đồ uint16 (×257) và float 0–1** của cùng cảnh có cỏ trên đường: số ảnh, cửa sổ, cửa sổ phẳng và mảng bằng bản uint8. Độ nét và diện tích mảng lệch ≤ 0,02. Ảnh cắt đoạn đường lệch ≤ 1 mức sáng. Bộ đo cũ ra 4 mảng với bản float.
+  - **Bị từ chối, có lý do:** bình đồ int32, float 0–255, lưới hướng nam lên trên, ô 2 × 3 cm.
+  - **Thư mục "Ảnh"** chứa thư mục ảnh "ảnh gốc", bình đồ "bình đồ.tif" và thư mục ảnh cắt "cắt" (ảnh cắt "đường"): 5 ảnh được đo, mọi ảnh cắt ghi ra png đọc lại được, ảnh cắt đường 200 × 200.
+  - **Ảnh có vĩ độ 200:** ghi `bad GPS`, 5 ảnh còn lại được đo. Bộ đo cũ dừng với CPLE_AppDefinedError. Khi ground() ném ValueError hay ra inf, các ảnh ghi `bad GPS: ValueError` hay `bad GPS: not finite`.
+  - Ca ảnh không đọc được nay thay `cv2.imdecode` thay vì `cv2.imread`.
+- **So với bản T019 trên cùng cảnh uint8, có ảnh cắt:** JSON và các tệp png giống hệt từng byte.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
 - **Số lần** phải là số nguyên ≥ 1, nếu không e2e dừng ngay, trước khi mở trình duyệt. Trước T012, `like.json` đặt nhầm vào chỗ số lần làm vòng lặp không chạy mà e2e vẫn in PASS.
 - Một tiến trình con Chromium thoát giữa lúc đọc `/proc` được bỏ qua khi đo RSS, không làm hỏng lượt chạy dài.
 - e2e dừng nếu không thấy tiến trình renderer nào của trình duyệt trong `/proc` sau khi mở trang, hoặc nếu một RSS ghi ra không phải số dương. Trước T014, không có renderer thì `Math.max()` ra −Infinity, JSON ghi null mà e2e vẫn in PASS.
-- **Từ T018, e2e còn báo lỗi ở cuối lượt** (sau khi đã ghi `<profile>.json`) trong hai trường hợp:
-  - Một ảnh cắt của ortho_quality.py ghi `write failed`.
+- **Từ T018, e2e còn báo lỗi ở cuối lượt** (sau khi đã ghi `<profile>.json`) trong các trường hợp sau:
+  - Một ảnh cắt không có png. Từ T040, điều này gồm cả `crop failed`. Ảnh cắt `outside the ortho` chỉ được chấp nhận khi bản gốc cũng không có png cho nó.
   - report.json của một lần Tạo Ortho không có thời gian bước ortho. JSON bỏ trường `undefined`, nên trước đây số giờ của SC-1181 mất mà e2e vẫn in PASS.
+  - **Từ T040, một ảnh ghi `measurement failed`, ở bất kỳ lần nào.** Ranh giới lỗi của T019 thay ảnh hỏng bằng ảnh kế tiếp. Ở lần 1 (không có bản gốc), điều đó lặng lẽ đổi bản gốc.
+  - **Từ T040, khi có bản gốc, một ảnh mà hai bên không cùng không đọc được** (`photo unreadable`, `bad EXIF` hay `bad GPS` ở một bên, đọc được ở bên kia).
+  - Còn hở: ở lần 1 không có `like.json`, ảnh bị bỏ vì dữ liệu (ECC thấp, sai tỉ lệ) vẫn được thay bằng ảnh kế tiếp. Lần đó chính là bản gốc, nên không có gì để so.
 - **Nạp ảnh** qua ô "Thư mục ảnh" của trang (`setInputFiles` thư mục). Trang đọc ảnh tại chỗ, không chép vào OPFS: chép 2,4 GB vào OPFS sẽ nhân đôi RAM của `/dev/shm` trên i7. Ảnh phải là tệp thật, Playwright bỏ qua liên kết mềm.
 - **Tắt "Tự lưu trên máy"**, để Căn ảnh, điểm dày và DEM ở lại trong trang. Chạy tự động một lần, chất lượng mặc định.
 - **Chuỗi đầy đủ** được đo từ lúc bấm Chạy tự động đến khi trang hết bận. Thời gian là `wall`. RSS đỉnh là VmHWM, đặt lại qua `clear_refs` ngay trước khi bấm. Lượt chờ nút Bình đồ và lượt tải report.json nằm ngoài phép đo.
@@ -311,6 +334,7 @@ Tâm (610848,0; 5277714,0) EPSG:32633, cạnh 16 m. Tên trong JSON là `road-ca
 - **Ảnh gốc MAX_0045 ở cùng chỗ:** mặt đường sạch, có vết nứt dọc.
 
 ### Tệp kết quả (RAM của i7, mất khi khởi động lại)
+- **Lúc 20:26 ngày 19/12, `/dev/shm/ov118-do` không còn nữa**, dù máy không khởi động lại (nhánh do không xóa nó). Các số dưới đây vẫn đúng, nhưng tệp phải dựng lại bằng các lệnh bên dưới.
 - `/dev/shm/ov118-do/main-low/`:
   - `low.json`: kết quả e2e (chuỗi đầy đủ, thời gian, tải, RSS, cấu hình và chỉ số của 3 lần). e2e của cụm sau đọc tệp này để so lưới DEM.
   - `low-1-quality.json`: bộ đo trên lần 1 do chính e2e gọi. Lần 2 và 3 đo với `--like` tệp này.
