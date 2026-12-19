@@ -942,3 +942,64 @@ Theo SC sau quyết định ngày 19/12/2026, với số đo ở trên:
 - **T034:** ORTHO_CELL_BYTES chưa đo lại (mục trên).
 - **Bình đồ cũ khi Tạo Ortho lại bị dừng hoặc lỗi:** không còn trong phiên, chỉ bản tự lưu giữ nó (từ T032).
 - **Tệp đo** nằm ở `~/ov/wt/flycam-118-ghep-q-m4` trên i7, không commit: JSON của từng lần đo, `<cấu hình>-base.json`, mảng nhãn và ảnh cắt.
+
+### Sửa theo rà PR #93 lượt hai (T037)
+Rà lại PR #93 sau T035 nêu ba lỗi quan trọng. Cả ba đều đúng khi đọc lại mã.
+
+- **report.json sau khi thả bình đồ (T032).**
+  - T032 xoá ortho.png và ortho.tif khỏi bộ tệp và chỉ cắt `report.files` trong bản sao của trạng thái. Tệp report.json trong cùng bộ tệp vẫn là bản cũ, mà Xuất… tải đúng tệp đó.
+  - Sau Dừng hoặc lỗi, report.json xuất ra vẫn liệt kê ortho.png và ortho.tif đã mất. Mở kết quả trên thư mục đó báo "Thiếu hoặc sai tệp ortho.png".
+  - Sửa: `dropOrtho` (results.ts) bỏ ortho.* khỏi bộ tệp và `report.files`, bỏ `orthoGrid` (Mở kết quả kiểm lưới này) và `config.orthoPixels`, rồi dựng lại report.json trong bộ tệp từ báo cáo đã cắt. Báo cáo cũ, mà lượt mới đọc để dùng lại DEM, giữ nguyên.
+  - Đã rà mọi chỗ đọc: ExportPane liệt kê report.json cùng `report.files` và tải từ bộ tệp; Mở kết quả (`load`) kiểm từng tệp trong `report.files` theo SHA-256; phần xuất S3 cần `webOrtho` và ortho.tif nên tắt; bản tự lưu chỉ ghi kết quả của lượt mới, nên bản tự lưu cũ vẫn giữ bình đồ.
+  - Còn lại trong báo cáo đã cắt: các cảnh báo về Ortho và thời gian bước ortho của lượt trước, chỉ để đọc.
+- **Thả bình đồ theo kết quả đang hiện (T032).**
+  - T032 chỉ thả khi có mô hình trong phiên để dùng lại (`previous`) và không phải mở bản tự lưu. Có những đường vẫn giữ kết quả đang hiện trong lúc dựng Ortho mới: bật lại Tự lưu hoặc Chép ảnh (`detach()` bỏ mốc tự lưu, nên khi Tự lưu bật mà không có mốc thì không có `previous`), mở hoặc chạy tiếp một bản tự lưu khi đang hiện kết quả khác.
+  - Bình đồ của nhánh lớn gần gấp đôi main, nên các đường này chạm giới hạn 2 GiB Blob trong bộ nhớ của Chrome sớm hơn (NotReadableError ở ortho.tif, mục T032).
+  - Sửa (HostedFlycam.tsx): thả khi kết quả đang hiện có bình đồ và lượt này sẽ làm Ortho (Tạo Ortho, hoặc Chạy tự động với hồ sơ có Ortho), kể cả khi mở hay chạy tiếp bản tự lưu. `last` (kết quả đưa cho processBrowser để dùng lại DEM) giữ như cũ: nó là chính kết quả đang hiện khi có mô hình trong phiên, và surface.ts chỉ đọc lưới DEM, `dsmRange`, `dtmRange`, độ phủ và bốn tệp dsm/dtm của nó.
+- **Ngân sách Ortho tính bề mặt chiếu cho mọi bộ giải mã (FR-1181).**
+  - T032 cộng `(bộ giải mã − 1) × bề mặt`, coi bản của bộ giải mã cuối là bản của trang. Nhưng bản của trang cũng là bộ nhớ mới so với trước FR-1183: trang vẫn giữ DSM `z`, các dải nhận lát của bề mặt chiếu (trước FR-1183 là lát của DSM), và mỗi bộ giải mã giữ một bản đủ.
+  - Sửa: `held` cộng `4 × bộ giải mã × số ô bề mặt`. DSM và các lát của dải có từ trước FR-1183, lúc đo ORTHO_CELL_BYTES (mục 3), nên không cộng thêm.
+  - Phần tạm của luồng Ortho số 0 khi dựng bề mặt và nhãn, đọc từ mã: bản sao DSM nhận qua postMessage 4 byte, `tmp` của phép Gauss 4 byte, các mức kéo-đẩy khoảng 4/3 byte, `cover` 1 byte mỗi ô bề mặt, tức khoảng 10,3 byte mỗi ô ngoài chính bề mặt (khoảng 190 MB ở Tiết kiệm). Nhãn thêm vài mảng theo khối (khoảng 1/225 số ô Ortho mỗi mảng ở Tiết kiệm) và một bản đồ chiều sâu mỗi lần một ảnh. Các mảng này hết tham chiếu khi luồng trả bề mặt và nhãn, trước khi bộ giải mã hay dải nào bắt đầu, nên không cộng vào ngân sách của bước dải.
+  - **Lưới Tiết kiệm đổi** (1 bộ giải mã, DEM 3967 × 4646 = 18,43 triệu ô, thêm 73,7 MB): số ô tối đa từ 53,88 triệu xuống 48,62 triệu, ô Ortho từ 1,94 lên 2,05 cm/px, lưới từ 6783 × 7944 thành 6443 × 7546. Vẫn ≤ 2,5 cm/px của SC-1181.
+  - **Lưới 8 luồng không đổi** (trang chạy 6 luồng: 2 bộ giải mã, tối đa 4 dải nên tối đa 4 khung; DEM 3671 × 4392 = 16,12 triệu ô, thêm 129 MB thay cho 64,5 MB): ô theo bộ nhớ 1,044 cm, vẫn mịn hơn ô gốc 1,135 cm, nên lưới vẫn 11386 × 13622 ở ô gốc. Không đo lại 8 luồng: lưới và đường chạy của e2e đo (Tạo Ortho lại khi có mô hình trong phiên) như T035.
+- **Unit:** report.json sau `dropOrtho` qua được `parseResult`, chỉ liệt kê sparse.zip, dsm.tif, dsm.png, mã SHA-256 khớp từng tệp, không còn `orthoGrid` và `orthoPixels`; bộ tệp là chính Map cũ. Ngân sách: Tiết kiệm giữ thêm đúng 4 byte mỗi ô DEM và ra 6443 × 7546; 8 luồng trên DEM của nó vẫn 11386 × 13622 ở ô gốc; 16 luồng với DEM 10⁸ ô giữ thêm 20 × 10⁸ byte.
+- **e2e wasm:** sau lần Tạo Ortho lại của T032, tắt rồi bật Tự lưu, Tạo Ortho lại: Bình đồ phải đóng, rồi Dừng. Xuất… không còn nút ortho.png, ortho.tif; report.json tải về không có ortho.* và `orthoGrid`, mỗi tệp nó liệt kê tải về đúng SHA-256. Các bước sau của e2e (Tạo Ortho đổi chất lượng dùng lại DEM) vẫn đạt.
+- **e2e wasm trên b22baa6 (trước khi sửa):** hỏng ở bước trên ("Bình đồ stayed open with Tự lưu on again"). Trên bản sửa đạt cả e2e.
+
+### Đo lại Tiết kiệm sau T037 (20/12, 01:47–02:07)
+Điều kiện như mục T033, T035: i7 dùng chung với production, ảnh đọc tại chỗ trong `/dev/shm`, Chromium headless `--disable-gpu`, ngữ cảnh mặc định của Playwright, `nice -n 10`, `flock`. Bộ đo `tools/flycam/ortho_quality.py` 643d9bd và `e2e/flycam.ortho.mjs` của nhánh; bản dựng từ checkout b22baa6 cộng T037. Đo `--like` gốc main 6c5a747 lần 1 (`main-low/low-base.json` lưu ở `~/ov/wt/flycam-118-ghep-q-m4`), nên "main cùng cửa sổ" là main trên đúng các cửa sổ nhánh đo được. 8 luồng không đo lại (lưới không đổi, mục trên).
+
+| | main 6c5a747 (mục T033, T035) | nhánh T035 (lưới cũ) | nhánh T037 |
+|---|---|---|---|
+| Lưới Ortho | 6783 × 7944, 1,94 cm/px | 6783 × 7944, 1,94 cm/px | **6443 × 7546, 2,05 cm/px** |
+| Tạo Ortho, giây (3 lần) | 49,8 | 135,1 | **126,8** (126,53 / 126,77 / 126,91), tải 1,29 / 0,87 / 0,77 |
+| RSS trước / đỉnh khi Tạo Ortho | 476–490 / 1590 MiB | 479–488 / 1800 MiB | 474–484 / **1671** (1668 / 1671 / 1600) MiB |
+| Chạy tự động: thời gian, RSS đỉnh | 393 s, 3985 MiB | 474 s, 3975 MiB | 466 s, 4010 MiB |
+| Cửa sổ đo được | 35 | 21 | 27 |
+| Độ nét trung vị / main cùng cửa sổ | 0,804 | 0,717 / 0,779 (0,921) | **0,704 / 0,733 (0,960)** |
+| Cửa sổ phẳng: mảng sai màu | 1: 3,514 m² | 1: 0 m² | **1: 0 m²** |
+| Bậc sáng ở đường nối, trung vị | (không có nhãn) | 2,78 (39 đường nối) | **4,29** (50 đường nối) |
+| Vùng có màu | 45,2% | 92,34% | 92,34% |
+
+- 3 lần Tạo Ortho ra cùng tóm tắt ortho_quality.
+- DEM như gốc (3967 × 4646, phủ 45,2%), e2e đã kiểm.
+- **Cửa sổ:** nhánh T037 đo được thêm 6 cửa sổ mà T035 không đo được (MAX_0124 ×3, MAX_0049, MAX_0107, MAX_0167). Còn 8 cửa sổ main đo được mà nhánh không đo được: MAX_0085 ×4 ("scale off", như T035) và MAX_0164 ×4 (ECC 0,44). e2e vì vậy kết thúc bằng "lost windows the base measured", như các lượt trước.
+- **Trên 21 cửa sổ T035 đo được:** độ nét 0,725 (T035 0,717, main 0,779); bậc sáng 3,51 trên 40 đường nối (T035 2,78 trên 39).
+- **Bậc sáng từng cửa sổ dao động mạnh** giữa hai lưới: cùng cửa sổ, một đường nối đổi từ 0,9 lên 5,4, đường khác từ 26,2 xuống 2,7. Ô đổi 5% thì nhãn khối (15 ô, nay 30,7 cm thay cho 29,2 cm) chia lại, nên tập đường nối và ảnh hai bên đổi. Dải trộn rộng hơn chút theo mét, không hẹp hơn. Phép đo bậc sáng dùng dải 0,2 m theo mét, không theo ô.
+- **Đoạn đường có xe** (`road-car.png` của lần 1): mặt đường sạch, không mảng cỏ; xe liền, kính và cốp rõ; người trên đường rõ; cây phía trên bên trái ra hình cây.
+
+### Kết luận theo SC sau T037
+- **SC-1181:** đạt. Tiết kiệm ô 2,05 cm/px ≤ 2,5, nguồn 5.472 px, RSS đỉnh 1671 MiB ≤ 2,5 GiB. 8 luồng như T035 (1,135 cm/px).
+- **SC-1182:** đạt. Tiết kiệm 0,704 so với 0,733 của main trên 27 cửa sổ chung, thấp hơn 4,0% (giới hạn 10%). 8 luồng như T035 (thấp hơn 3,6%).
+- **SC-1183:** đạt. Tiết kiệm 0 m² so với 3,514 m², đoạn đường có xe sạch. 8 luồng như T035.
+- **SC-1184: Tiết kiệm không đạt.** 4,29 trên 50 đường nối (3,51 trên 21 cửa sổ của T035), giới hạn 3. Mục T035 đã ghi số Tiết kiệm sát mức và có thể vượt 3 khi tập cửa sổ đổi; lưới mới vượt. 8 luồng như T035 (1,74, nhận ≤ 3,29). Cần chủ dự án quyết định: làm T036 (bù sáng theo ảnh, dải trộn rộng hơn) trong đợt này, hoặc nhận mức đo ở Tiết kiệm như đã nhận ở 8 luồng.
+- **SC-1185:** đạt. Tiết kiệm 126,8 s = 2,1 phút ≤ 15 phút. 8 luồng như T035.
+- **SC-1186:** T037 không đổi phần lưu và chạy tiếp; e2e wasm (resume) đạt trong verify.
+- Số Tiết kiệm ở các mục T033, T035 là của lưới cũ 6783 × 7944.
+
+### Còn lại sau T037
+- **SC-1184 Tiết kiệm** (mục trên): chờ chủ dự án, hoặc T036.
+- **T034:** ORTHO_CELL_BYTES chưa đo lại. Tạo Ortho Tiết kiệm nay thêm khoảng 1,2 GiB (1671 MiB đỉnh, 480 MiB trước) so với ngân sách 1 GiB.
+- **Báo cáo đã cắt** (sau khi thả bình đồ) còn cảnh báo về Ortho và thời gian bước ortho của lượt trước.
+- Các mục còn lại sau T035 không đổi.
+- **Tệp đo T037** ở `~/ov/wt/flycam-118-ghep-q-t037` trên i7, không commit.

@@ -291,7 +291,9 @@ const ORTHO_CELL_BYTES = 14;
  * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
  * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
  * the cell is no finer than the source's own pixel. `surface`: cells of the projection surface, of which
- * every decoder after the first holds its own copy (FR-1184).
+ * every decoder holds its own copy (FR-1184), the last one the page's; the DSM and the band slices were
+ * there before FR-1183. Worker 0's temporaries for the surface and labels (about 10 bytes per surface cell)
+ * die when it returns them, before any decoder or band starts, so they are not counted.
  */
 export function orthoBudget(
   memoryMiB: number,
@@ -308,7 +310,7 @@ export function orthoBudget(
     pixels = photo.width * photo.height,
     copies = 1 + 2 * Math.max(1, frames);
   const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
-  const held = 4 * decoders * pixels * (1 + copies * source * source) + 4 * (decoders - 1) * surface;
+  const held = 4 * decoders * (pixels * (1 + copies * source * source) + surface);
   const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
     edge = (Math.max(base.width, base.height) * base.gsd) / 16000;

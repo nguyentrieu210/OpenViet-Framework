@@ -6,6 +6,7 @@ import { chromium, expect } from '@playwright/test';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 await checkCompute();
@@ -346,6 +347,28 @@ try {
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   await expect(button('Bình đồ')).toBeEnabled();
   assert.ok(await page.evaluate(() => globalThis.orthoLetGo), 'Bình đồ stayed open while Tạo Ortho ran again');
+  // SPEC 118 T037: also when nothing shown is reused (Tự lưu turned off and on drops the checkpoint), and stopped
+  // there, what is left exports a report.json listing only the files it holds, with their SHA-256 (Mở kết quả).
+  await page.getByLabel('Tự lưu trên máy').uncheck();
+  await page.getByLabel('Tự lưu trên máy').check();
+  await page.evaluate(() => (globalThis.orthoLetGo = false));
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.orthoLetGo), { message: 'Bình đồ stayed open with Tự lưu on again', timeout: 30000 })
+    .toBe(true);
+  await button('Dừng').click();
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await button('Xuất…').click();
+  await expect(button('↓ report.json')).toBeVisible();
+  await expect(button('↓ ortho.png')).toHaveCount(0);
+  await expect(button('↓ ortho.tif')).toHaveCount(0);
+  const left = await readReport();
+  assert.ok(!left.orthoGrid && left.files['dsm.tif'] && !Object.keys(left.files).some((f) => f.startsWith('ortho.')), JSON.stringify(left.files));
+  for (const [f, sum] of Object.entries(left.files)) {
+    await download(f);
+    assert.equal(createHash('sha256').update(await readFile(join(root, f))).digest('hex'), sum, f);
+  }
   await button('Tạo Ortho…').click();
   await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('1');

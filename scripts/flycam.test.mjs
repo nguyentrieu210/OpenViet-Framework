@@ -1105,12 +1105,66 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
   assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
   assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
-  // Every decoder after the first holds a projection surface copy: none at Tiết kiệm, one at 8 threads, where
-  // the helenenschacht grids stay; 4 with a 10k × 10k DEM at 16 threads, and the cells make room for them.
+  // T037: every decoder holds a projection surface copy, the last one the page's: one at Tiết kiệm, where the
+  // helenenschacht cell widens from 1.94 to 2.05 cm; two at 8 threads, where the grid stays native; 5 with a
+  // 10k × 10k DEM at 16 threads, and the cells make room for them.
   const dem = base.width * base.height;
-  assert.deepEqual(ortho(2048, 2, undefined, native, 1, dem), low);
-  assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 4 * dem]);
+  const saving = ortho(2048, 2, undefined, native, 1, dem);
+  assert.deepEqual([saving.held - low.held, saving.grid.width, saving.grid.height, saving.grid.gsd], [4 * dem, 6443, 7546, 0.020460577680313986]);
+  assert.ok(Math.abs((low.cells - saving.cells) * 14 - 4 * dem) < 1, JSON.stringify([low.cells, saving.cells]));
+  assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 8 * dem]);
   const [plain, heavy] = [0, 1e8].map((surface) => ortho(8192, 16, undefined, native, 1, surface));
-  assert.deepEqual([heavy.decoders, heavy.held - plain.held], [5, 16e8]);
-  assert.ok(Math.abs((plain.cells - heavy.cells) * 14 - 16e8) < 1, JSON.stringify([plain.cells, heavy.cells]));
+  assert.deepEqual([heavy.decoders, heavy.held - plain.held], [5, 20e8]);
+  assert.ok(Math.abs((plain.cells - heavy.cells) * 14 - 20e8) < 1, JSON.stringify([plain.cells, heavy.cells]));
+  // The 8-thread runs (6 on the i7, so at most 4 frames) on their own DEM, 3671 × 4392 at 3.52 cm, stay native.
+  const n8 = 0.011354111381600038,
+    b8 = { left: 610800.2478043571, top: 5277786.788214405, gsd: 0.03521516959170764, width: 3671, height: 4392 };
+  const eight = orthoBudget(8192, 6, { width: 5472, height: 3648 }, n8, n8, b8, 4, b8.width * b8.height),
+    g8 = scaledGrid(b8, eight.gsd / b8.gsd);
+  assert.deepEqual([eight.gsd, g8.width, g8.height], [n8, 11386, 13622]);
+});
+
+test('SPEC 118 T037: a result that lets its Ortho go keeps a report.json listing only the files left, which opens again', async () => {
+  const { dropOrtho, parseResult } = await import('../apps/web/src/flycam/results.ts');
+  const { createHash } = await import('node:crypto');
+  const sum = async (f) => createHash('sha256').update(Buffer.from(await f.arrayBuffer())).digest('hex');
+  const files = new Map(['sparse.zip', 'dsm.tif', 'dsm.png', 'ortho.png', 'ortho.tif'].map((name) => [name, new File([name], name)]));
+  const grid = { left: 500000, top: 1200000, gsd: 0.05, width: 4, height: 4 };
+  const report = {
+    version: 1,
+    id: 'run',
+    project: 'p',
+    source: 's',
+    status: 'complete',
+    colmap: '4.2.1-wasm',
+    ties: 100,
+    error: 0.5,
+    registered: 2,
+    total: 2,
+    unregistered: [],
+    seconds: 1,
+    config: { mode: 'web', memoryMiB: 2048, side: 960, threads: 2, stage: 'ortho', pairs: 'auto', orthoPixels: 5472 },
+    fit: { mode: 'gps', epsg: 32648 },
+    grid,
+    orthoGrid: { ...grid, gsd: 0.01, width: 20, height: 20 },
+    warnings: [],
+    points: [],
+    cameras: [],
+    files: Object.fromEntries(await Promise.all([...files].map(async ([name, f]) => [name, await sum(f)]))),
+  };
+  files.set('report.json', new File([JSON.stringify(report)], 'report.json'));
+  const kept = dropOrtho({ report, files, local: false, webOrtho: true });
+  // The Blobs leave the Map itself, which web() still holds while the new Ortho runs.
+  assert.equal(kept.files, files);
+  assert.deepEqual([...files.keys()].sort(), ['dsm.png', 'dsm.tif', 'report.json', 'sparse.zip']);
+  assert.equal(kept.webOrtho, false);
+  // Xuất… downloads this report.json; Mở kết quả (load() in HostedFlycam.tsx) parses it and checks every file it lists.
+  const exported = parseResult(await files.get('report.json').text(), { id: 'p', source: 's' });
+  assert.deepEqual(exported, JSON.parse(JSON.stringify(kept.report)));
+  assert.deepEqual(Object.keys(exported.files).sort(), ['dsm.png', 'dsm.tif', 'sparse.zip']);
+  for (const [name, expected] of Object.entries(exported.files)) assert.equal(await sum(files.get(name)), expected, name);
+  assert.equal(exported.orthoGrid, undefined);
+  assert.equal(exported.config.orthoPixels, undefined);
+  // The report the run started from is left whole: a DEM reuse reads it.
+  assert.ok(report.orthoGrid && report.files['ortho.tif'] && report.config.orthoPixels);
 });
