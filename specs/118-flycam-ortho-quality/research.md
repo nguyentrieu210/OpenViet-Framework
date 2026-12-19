@@ -157,7 +157,7 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
 | REACH | 0,5 m | dung sai vị trí khi so màu |
 | MIN_PATCH | 0,1 m² | mảng nhỏ nhất |
 | SIGMA | 1,5 | σ của LoG, theo ô thô hơn |
-| METHOD | 3 | số hiệu cách đo, tăng khi một thay đổi làm số đo khác (2 từ T014, 3 từ T015) |
+| METHOD | 4 | số hiệu cách đo, tăng khi một thay đổi làm số đo khác (2 từ T014, 3 từ T015, 4 từ T041) |
 
 Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **EDGES.** Cửa sổ có đường hoặc cỏ cắt ngắn: 0,010–0,046. Cỏ cao và cây: 0,054–0,30.
@@ -179,11 +179,16 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Vì vậy bộ đo còn đo tỉ lệ ở tâm bình đồ. Nó lấy bước 100 m về đông và về bắc, chiếu sang phép chiếu phương vị đều khoảng cách WGS84 đặt tâm tại đó, nên độ dài ra là độ dài trắc địa. Lệch quá 1% thì dừng với cùng thông báo hệ tọa độ.
   - Đo được: `low-1.tif` của main ở UTM 33N là 1,00025. UTM 48N ở rìa múi là 0,9993, VN-2000 TM3 là 1,0001. EPSG:3857 là 0,675 ở 47,6° B, 0,960 ở 15° B, 0,990 theo hướng bắc ở 5° B, nên bị từ chối trên cả Việt Nam.
   - Không dùng pyproj, vì nó không có trong `requirements.txt`. Phép chiếu đi qua PROJ của rasterio.
-- **Kiểu dữ liệu và lưới (T040).** Bình đồ cần ít nhất 3 kênh cùng kiểu: uint8, uint16 hay float 0–1. Bình đồ Agisoft xuất từ ảnh 16 bit, hay xuất float, vì vậy so được (SC-1187).
-  - read() đưa mọi kiểu về 0–255: uint16 nhân 255/65535, float nhân 255. Ô NaN (nodata của bình đồ float) thành 0, để NaN không loang qua các phép làm mượt. Đường uint8 cho JSON và png giống hệt bản T019.
-  - Trước T040, bình đồ uint16 cho ảnh cắt trắng và bậc sáng lớn gấp 257 lần. Bình đồ float 0–1 làm hỏng sắc độ: cảnh thử ra 4 mảng thay cho 1.
-  - Kiểu khác (int32 chẳng hạn), float có giá trị trên 1 (đo trên một mẫu tối đa 1024 × 1024 ô), dưới 3 kênh, ô không vuông hay không hướng bắc lên trên: bộ đo dừng và nêu lý do. Cửa sổ vuông theo ô, và phép đặt ảnh ban đầu coi phía bắc ở trên.
+- **Kiểu dữ liệu và lưới (T040, thu hẹp ở T041).** Bình đồ phải là RGB(A) 8 bit: ít nhất 3 kênh, kênh nào cũng uint8. Kiểu khác thì bộ đo dừng và chỉ cách đổi.
+  - Bình đồ Agisoft xuất từ ảnh 16 bit (SC-1187) cần đổi trước: `gdal_translate -ot Byte -scale <min> <max> 0 255 in.tif out8.tif`, với `<min> <max>` là khoảng giá trị của bình đồ (`gdalinfo -stats`), hoặc xuất RGB 8 bit từ Agisoft.
+  - T040 có nhận uint16 và float 0–1. Lượt nhận xét thứ mười của PR #91 tìm ra ba chỗ hỏng: kênh alpha float bị bỏ qua (GDAL chỉ lập mặt nạ alpha cho Byte và UInt16), float có NaN mà không khai nodata bị từ chối, uint16 chứa 0–255 bị đọc thành 0–1 mà không báo. Khoảng giá trị của bình đồ 16 bit hay float do bên xuất chọn, bộ đo không biết được. Vì vậy T041 bỏ phép nhân uint16, phép nhân float, xử lý NaN và mẫu kiểm khoảng float, thay vì vá từng ca.
+  - Dưới 3 kênh, ô không vuông hay không hướng bắc lên trên: bộ đo dừng và nêu lý do. Cửa sổ vuông theo ô, và phép đặt ảnh ban đầu coi phía bắc ở trên.
   - Ảnh chụp luôn đọc ra 8 bit: OpenCV với IMREAD_COLOR mà không có IMREAD_ANYDEPTH đổi về 8 bit, kể cả png 16 bit (đã thử).
+- **Ô không có dữ liệu (T041).** read() đặt RGB về 0 ở mọi ô ngoài mặt nạ. Trước đó, ô nodata giữ giá trị thô (255 chẳng hạn), ô alpha 0 giữ màu nằm dưới nó, và các phép làm mượt kéo giá trị ấy sang ô có dữ liệu bên cạnh.
+  - Số 0 giữ nguyên sắc độ của ô mà nó được làm mượt cùng (chỉ làm tối, không làm nhạt), nên một lỗ không làm phai mảng cỏ cạnh nó.
+  - shift() thu nhỏ bình đồ bằng INTER_AREA ở các mức thô, nên số 0 của lỗ vẫn lẫn vào ô bên cạnh, và ECC bám theo mép lỗ. Mặt nạ ở mức thô nay chỉ giữ ô thu từ toàn ô có dữ liệu. Chỉ đặt về 0 thì chưa đủ: cửa sổ có cỏ trên đường cạnh các lỗ vẫn mất vì `local shift 4.08 m`.
+  - Phép đọc trung bình của GDAL trong register() vốn đã bỏ ô nodata và ô alpha 0 (đã thử: ô 2 × 2 có một ô nodata 255 ra 200, không phải 213).
+  - Cách đo đổi ở cửa sổ có lỗ, nên METHOD lên 4.
 - **Đường dẫn trên Windows (T040).** cv2.imread và cv2.imwrite không mở được đường dẫn có dấu theo bảng mã ANSI.
   - Bộ đo nay đọc ảnh bằng `np.fromfile` rồi `cv2.imdecode`. Ảnh cắt được mã bằng `cv2.imencode`, rồi ghi bằng `Path.write_bytes`. Ghi không được (OSError, kể cả đĩa đầy) vẫn ra `write failed`.
   - JSON đọc và ghi bằng UTF-8.
@@ -194,7 +199,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Từng ảnh cắt (T040).** Một ảnh cắt không đọc được phần bình đồ của nó ra `crop failed: <lỗi>`, lượt đo vẫn chạy tiếp và vẫn ghi JSON.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 31 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 32 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -234,12 +239,17 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **Tham số sai, gồm 15 trường hợp:** `--crop` 3 phần, 5 phần, chữ, cạnh 0, nan, tên có `/`, tên trùng; `--n 0`; `--like` không có; `--labels` là thư mục; `--crops` là tệp; bình đồ không có; thư mục ảnh là tệp; `--out` trong thư mục không có; `--out` là thư mục. Tất cả dừng với mã 2, `register()` không được gọi, không có JSON. Tham số đúng (có `--crop road-car,…`) vẫn qua và ghi JSON. Ở bộ đo cũ, `--crop` 3 phần chạy tới `register()`.
   - Ca T013 nay ghi lý do kèm tên lỗi: tệp rỗng ra `photo unreadable: UnidentifiedImageError`, tệp cụt ra `photo unreadable: OSError`.
 - **Ca của T040, hỏng trên bộ đo của T019** (trừ ca đường dẫn có dấu, vốn đạt trên Linux):
-  - **Bình đồ uint16 (×257) và float 0–1** của cùng cảnh có cỏ trên đường: số ảnh, cửa sổ, cửa sổ phẳng và mảng bằng bản uint8. Độ nét và diện tích mảng lệch ≤ 0,02. Ảnh cắt đoạn đường lệch ≤ 1 mức sáng. Bộ đo cũ ra 4 mảng với bản float.
-  - **Bị từ chối, có lý do:** bình đồ int32, float 0–255, lưới hướng nam lên trên, ô 2 × 3 cm.
+  - **Bị từ chối, có lý do:** lưới hướng nam lên trên, ô 2 × 3 cm. Ca uint16 và float 0–1 của T040 đã bỏ ở T041.
   - **Thư mục "Ảnh"** chứa thư mục ảnh "ảnh gốc", bình đồ "bình đồ.tif" và thư mục ảnh cắt "cắt" (ảnh cắt "đường"): 5 ảnh được đo, mọi ảnh cắt ghi ra png đọc lại được, ảnh cắt đường 200 × 200.
   - **Ảnh có vĩ độ 200:** ghi `bad GPS`, 5 ảnh còn lại được đo. Bộ đo cũ dừng với CPLE_AppDefinedError. Khi ground() ném ValueError hay ra inf, các ảnh ghi `bad GPS: ValueError` hay `bad GPS: not finite`.
   - Ca ảnh không đọc được nay thay `cv2.imdecode` thay vì `cv2.imread`.
 - **So với bản T019 trên cùng cảnh uint8, có ảnh cắt:** JSON và các tệp png giống hệt từng byte.
+- **Ca của T041, hỏng trên bộ đo của T040:**
+  - **Bình đồ uint16 (×257), float32 0–1 và int32** đều bị từ chối với cùng một thông báo: phải là 8 bit, kèm lệnh `gdal_translate -ot Byte -scale`. Bộ đo T040 nhận uint16 và float.
+  - **Lỗ nodata 255 và lỗ nodata 0 cạnh vùng phẳng.** Cùng bình đồ có 1 m² cỏ trên đường, mỗi 12 ô có một dải lỗ rộng 2 ô cắt ngang đám cỏ, và có nhãn đường nối. Hai bản ra cùng tóm tắt: mảng, bậc sáng ở đường nối và độ nét. Diện tích mảng trên 0,5 m², có ít nhất một đường nối.
+    - Bộ đo T040 ra 0,42 m² (3 mảng) với lỗ trắng, và mất cửa sổ có cỏ (`local shift 3.00 m`) với lỗ đen.
+    - Chỉ đặt RGB về 0 thì cả hai bản giống nhau, nhưng vẫn mất cửa sổ ấy (`local shift 4.08 m`). Thêm mặt nạ ở các mức thô của shift() thì đo được 0,68 m² (4 mảng).
+- **So với bản T040 (a88ee58):** trên cùng cảnh uint8 không có lỗ, có ảnh cắt, JSON giống hệt (trừ METHOD) và 6 tệp png giống hệt từng byte. Có hai lỗ alpha 0 phủ trên màu thật thì chỉ độ nét trung vị đổi, từ 0,9563 thành 0,9581; mảng, cửa sổ và png giữ nguyên.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
@@ -334,7 +344,9 @@ Tâm (610848,0; 5277714,0) EPSG:32633, cạnh 16 m. Tên trong JSON là `road-ca
 - **Ảnh gốc MAX_0045 ở cùng chỗ:** mặt đường sạch, có vết nứt dọc.
 
 ### Tệp kết quả (RAM của i7, mất khi khởi động lại)
-- **Lúc 20:26 ngày 19/12, `/dev/shm/ov118-do` không còn nữa**, dù máy không khởi động lại (nhánh do không xóa nó). Các số dưới đây vẫn đúng, nhưng tệp phải dựng lại bằng các lệnh bên dưới.
+- **`/dev/shm/ov118-do` đã mất lúc 20:08:48 ngày 19/12**, dù máy không khởi động lại. systemd RemoveIPC xóa nó khi phiên ubuntu cuối cùng đóng (tiến trình giữ phiên cũ đã dừng) và user@1000 dừng. Từ đó, tiến trình `ov118-shm-keeper` (8 giờ) giữ phiên.
+  - Các số dưới đây vẫn đúng.
+  - Mọi tệp phải dựng lại bằng các lệnh bên dưới, **sau khi PR #91 gộp**, bằng bộ đo đã gộp (METHOD 4). Bản `-t015` (METHOD 3) không dùng được với bộ đo này nữa, nên việc chép `-t015` đè lên tên gốc nêu bên dưới không còn áp dụng.
 - `/dev/shm/ov118-do/main-low/`:
   - `low.json`: kết quả e2e (chuỗi đầy đủ, thời gian, tải, RSS, cấu hình và chỉ số của 3 lần). e2e của cụm sau đọc tệp này để so lưới DEM.
   - `low-1-quality.json`: bộ đo trên lần 1 do chính e2e gọi. Lần 2 và 3 đo với `--like` tệp này.

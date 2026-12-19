@@ -2,8 +2,8 @@
 
 Any RGB(A) GeoTIFF in a projected CRS in ground metres works (web Flycam, main, Agisoft): its unit
 must be within 1% of a geodesic metre at the ortho centre, so UTM passes and Web Mercator (cos(lat)
-of a metre on the ground) is refused away from the equator. Bands are uint8, uint16 (scaled by
-255/65535) or float 0-1; cells are square and north-up. N near-nadir
+of a metre on the ground) is refused away from the equator. Bands are uint8: a 16-bit or float
+export is refused, convert it with gdal_translate -ot Byte -scale. Cells are square and north-up. N near-nadir
 photos spread over the area (EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on
 the ortho from GPS, yaw and scale, registered by OpenCV ECC homography from 40 to 10 cm over the
 photo, then around its windows (AKAZE, ORB and SIFT matching failed on grass, see research.md), and
@@ -46,8 +46,7 @@ TAU = 0.08  # wrong colour: chromaticity difference after the window white balan
 MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
 SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
-METHOD = 3  # raise when a change moves the numbers, so a base measured the old way is refused
-DEPTH = {"uint8": 1.0, "uint16": 255 / 65535, "float32": 255.0, "float64": 255.0}  # band values to 0-255
+METHOD = 4  # raise when a change moves the numbers, so a base measured the old way is refused
 
 
 def limits():
@@ -166,8 +165,9 @@ def read(src, col, row, w, h, out=None):
     rgb = src.read([1, 2, 3], window=win, out_shape=(3, *shape), resampling=Resampling.average)
     # The alpha band, or data where any band is not nodata: band 1's own mask drops real pixels with red 0.
     mask = src.dataset_mask(window=win, out_shape=shape, resampling=Resampling.nearest) > 0
-    # NaN nodata of a float ortho would spread through every blur.
-    rgb = np.nan_to_num(rgb.transpose(1, 2, 0).astype(np.float32) * np.float32(DEPTH[src.dtypes[0]]), nan=0.0, posinf=0.0, neginf=0.0)
+    # 0 where there is no data: nodata (255, say) or what lies under alpha 0 would reach every blur. 0 keeps
+    # the chromaticity of the cells it is blurred with, so a hole bleaches no patch.
+    rgb = np.where(mask[..., None], rgb.transpose(1, 2, 0), 0).astype(np.float32)
     return np.ascontiguousarray(rgb), mask
 
 
@@ -313,17 +313,14 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if (src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1
             or max(abs(k - 1) for k in ground_metres(src)) > 0.01):
         raise SystemExit("%s: the ortho needs a projected CRS in ground metres such as UTM, not %s" % (ortho, src.crs))
-    kinds, t = set(src.dtypes[:3]), src.transform
-    if src.count < 3 or len(kinds) > 1 or not kinds <= DEPTH.keys():
-        raise SystemExit("%s: the ortho needs RGB(A) bands of uint8, uint16 or float 0-1, not %s" % (ortho, ", ".join(src.dtypes)))
+    t = src.transform
+    # Only 8 bits: the range of a 16-bit or float ortho is the exporter's choice, which the tool cannot know.
+    if src.count < 3 or set(src.dtypes) != {"uint8"}:
+        raise SystemExit("%s: the ortho must be 8-bit RGB(A), at least 3 uint8 bands, not %s. Convert it first: "
+                         "gdal_translate -ot Byte -scale <min> <max> 0 255 in.tif out8.tif, or export 8-bit RGB from Agisoft" % (ortho, ", ".join(src.dtypes)))
     # Windows are square in cells and the placement guess puts north up.
     if t.b or t.d or t.a <= 0 or not np.isclose(t.a, -t.e, rtol=1e-6):
         raise SystemExit("%s: the ortho needs square north-up cells, not the transform %s" % (ortho, tuple(t)[:6]))
-    if kinds <= {"float32", "float64"}:
-        # A sample decides: the whole ortho may not fit in memory, and a float ortho that is not 0-1 is not RGB.
-        top = src.read([1, 2, 3], out_shape=(3, min(src.height, 1024), min(src.width, 1024)), resampling=Resampling.nearest, masked=True).max()
-        if not top <= 1:
-            raise SystemExit("%s: a float ortho must hold 0-1, its largest value is %s" % (ortho, top))
     if crops:
         # Before measuring: a folder that cannot be made would otherwise lose the whole run at the end.
         Path(crops).mkdir(parents=True, exist_ok=True)
@@ -464,7 +461,8 @@ def shift(tpl, img, mask, f, t):
     """ECC translation of tpl inside img from t (cells), on both shrunk by f; None when it fails."""
     if f < 1:
         tpl, img = (cv2.resize(a, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) for a in (tpl, img))
-    mask = cv2.resize(mask.astype(np.uint8), img.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+    # Only cells shrunk from data alone: INTER_AREA mixes the 0 of a hole into its neighbours, whose edge ECC chased.
+    mask = (cv2.resize(mask.astype(np.float32), img.shape[1::-1], interpolation=cv2.INTER_AREA) > 0.999).astype(np.uint8)
     try:
         _, W = cv2.findTransformECC(tpl, img, np.float32([[1, 0, t[0] * f], [0, 1, t[1] * f]]), cv2.MOTION_TRANSLATION, ECC, mask, 5)
     except cv2.error:
@@ -560,7 +558,7 @@ def crop(src, name, x, y, side, gsd, folder):
     if c1 <= c0 or r1 <= r0:
         return {"name": name, "x": x, "y": y, "side_m": side, "skipped": "outside the ortho"}
     rgb, mask = read(src, c0, r0, c1 - c0, r1 - r0)
-    img = (rgb * mask[..., None]).clip(0, 255).astype(np.uint8)
+    img = rgb.clip(0, 255).astype(np.uint8)
     if max(img.shape[:2]) > 1024:
         f = 1024 / max(img.shape[:2])
         img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)

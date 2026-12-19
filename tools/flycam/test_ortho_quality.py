@@ -439,31 +439,41 @@ class Pipeline(unittest.TestCase):
             oq.main(ok + ["--n", "2"] + crop("road-car,%r,%r,4" % (LEFT + 13.8, TOP - 15.9)))
         self.assertEqual([c["name"] for c in json.loads(out.read_text())["crops"]], ["road-car"])
 
-    def test_a_16_bit_or_float_ortho_reads_like_the_8_bit_one(self):
-        grass = self.ortho.copy()
-        grass[770:820, 665:715] = (80, 110, 50)  # 1 m^2 on the road
-        road = [("road", LEFT + 13.8, TOP - 15.9, 4.0)]
-        runs = {img.dtype.name: self.run_on(img, "depth-" + img.dtype.name, crops=self.root / ("depth-" + img.dtype.name), extra=road) for img in (grass, grass.astype(np.uint16) * 257, grass.astype(np.float32) / 255)}
-        got = {kind: r["summary"] for kind, r in runs.items()}
-        png = {kind: cv2.imdecode(np.fromfile(next(c["png"] for c in r["crops"] if c["name"] == "road"), np.uint8), cv2.IMREAD_COLOR).astype(int) for kind, r in runs.items()}
-        self.assertGreater(got["uint8"]["patch_m2"], 0.5)
-        for kind in ("uint16", "float32"):
-            for k in ("photos", "windows", "flat_windows", "patches"):
-                self.assertEqual(got[kind][k], got["uint8"][k], (kind, k))
-            for k in ("sharpness_median", "patch_m2"):
-                self.assertAlmostEqual(got[kind][k], got["uint8"][k], delta=0.02, msg=(kind, k))
-            # Not white: the crop shows the same ground, within rounding.
-            self.assertLessEqual(np.abs(png[kind] - png["uint8"]).max(), 1, kind)
-        # Refused, with the reason: other band types, a float ortho of 0-255, cells not north-up or not square.
+    def test_an_ortho_that_is_not_8_bit_or_not_north_up_is_refused(self):
+        # uint16 (Agisoft from 16-bit photos) and float hold a range the tool cannot know: convert first.
+        small, eight = self.ortho[:64, :64], "must be 8-bit.*gdal_translate -ot Byte -scale"
         for name, img, transform, why in (
-            ("int32", grass.astype(np.int32), None, "uint8, uint16 or float 0-1"),
-            ("float255", grass.astype(np.float32), None, "must hold 0-1"),
-            ("south", grass, rasterio.Affine(0.02, 0, LEFT, 0, 0.02, TOP - 30), "square north-up"),
-            ("oblong", grass, rasterio.Affine(0.02, 0, LEFT, 0, -0.03, TOP), "square north-up"),
+            ("uint16", small.astype(np.uint16) * 257, None, eight),
+            ("float32", small.astype(np.float32) / 255, None, eight),
+            ("int32", small.astype(np.int32), None, eight),
+            ("south", small, rasterio.Affine(0.02, 0, LEFT, 0, 0.02, TOP - 1.28), "square north-up"),
+            ("oblong", small, rasterio.Affine(0.02, 0, LEFT, 0, -0.03, TOP), "square north-up"),
         ):
             geotiff(self.root / (name + ".tif"), img, transform=transform)
             with self.assertRaisesRegex(SystemExit, why):
                 oq.measure(self.root / (name + ".tif"), self.photos)
+
+    def test_nodata_255_or_0_next_to_a_flat_area_reads_the_same(self):
+        # The raw value of a nodata cell must reach no blur: white holes would bleach the grass beside them.
+        grass = self.ortho.clip(1, 254)  # no data cell equal to either nodata in every band
+        grass[770:820, 665:715] = (80, 110, 50)  # 1 m^2 on the road
+        hole = np.zeros(grass.shape[:2], bool)
+        for c in range(660, 720, 12):
+            hole[760:830, c : c + 2] = True
+        labels = np.ones(grass.shape[:2], np.int32)
+        labels[:, 700:] = 2
+        path, got = self.root / "nodata-labels.tif", {}
+        kw = dict(driver="GTiff", width=1500, height=1500, crs=CRS, transform=from_origin(LEFT, TOP, 0.02, 0.02))
+        with rasterio.open(path, "w", count=1, dtype="int32", **kw) as f:
+            f.write(labels[None])
+        for v in (255, 0):
+            tif = self.root / ("nodata%d.tif" % v)
+            with rasterio.open(tif, "w", count=3, dtype="uint8", nodata=v, **kw) as f:
+                f.write(np.where(hole[..., None], np.uint8(v), grass).transpose(2, 0, 1))
+            got[v] = oq.measure(tif, self.photos, labels=path)["summary"]
+        self.assertGreater(got[0]["patch_m2"], 0.5, got[0])
+        self.assertGreater(got[0]["seams"], 0, got[0])
+        self.assertEqual(got[255], got[0])
 
     def test_photos_and_crops_under_a_non_ascii_folder(self):
         # cv2.imread and cv2.imwrite fail on such a path on Windows; on Linux this runs the bytes path.
