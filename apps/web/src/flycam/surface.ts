@@ -140,7 +140,7 @@ export async function surface(
     const requested = native * (quality.ortho || 1);
     const threads = model.summary.config.threads;
     const budget = (frames?: number) =>
-      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames);
+      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames, dem.width * dem.height);
     const first = budget(),
       { decoders } = first;
     // The Ortho grid for a cell, the camera colour is sampled from, the footprints and the band rows.
@@ -334,8 +334,9 @@ export async function surface(
       } satisfies Surface,
       signal,
     );
-    // SPEC 118 SC-1184: the labels for e2e/flycam.ortho.mjs (ortho_quality.py --labels); not part of the results.
-    (globalThis as { flycamOrthoLabels?: object }).flycamOrthoLabels = { labels, columns, block, width, height };
+    // SPEC 118 SC-1184: the labels for ortho_quality.py --labels, on a page the e2e opens with ?orthoLabels only.
+    if (new URLSearchParams(globalThis.location?.search).has('orthoLabels'))
+      (globalThis as { flycamOrthoLabels?: object }).flycamOrthoLabels = { labels, columns, block, width, height };
     // SPEC 116 FR-1166: projection runs in row bands of whole tiles; each band takes the photos
     // reaching an unfinished tile of its rows, in camera order. Decoders resize each photo once.
     const lanes = rows.length;

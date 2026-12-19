@@ -151,6 +151,7 @@ export function depthMap(
     [pu, pv, pd, qu, qv, qd] = [qu, qv, qd, pu, pv, pd];
   }
   // Each pixel keeps the farthest of its 3 × 3: a slope steeper than a pixel does not hide itself (research.md).
+  // The price: an occluder loses one map pixel at its outline, and one at most 2 pixels wide hides nothing.
   const far = new Float32Array(depth.length);
   for (let v = 0; v < h; v++)
     for (let u = 0; u < w; u++) {
@@ -279,7 +280,8 @@ const ORTHO_CELL_BYTES = 14;
  * the original side that colour is sampled from. `frames`: the most a photo's band parts add up
  * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
  * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
- * the cell is no finer than the source's own pixel.
+ * the cell is no finer than the source's own pixel. `surface`: cells of the projection surface, of which
+ * every decoder after the first holds its own copy (FR-1184).
  */
 export function orthoBudget(
   memoryMiB: number,
@@ -289,13 +291,14 @@ export function orthoBudget(
   requested: number,
   base: Grid,
   frames = 1,
+  surface = 0,
 ) {
   const decoders = Math.max(1, Math.floor(threads / 3)),
     half = (memoryMiB * 1048576) / 2,
     pixels = photo.width * photo.height,
     copies = 1 + 2 * Math.max(1, frames);
   const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
-  const held = 4 * decoders * pixels * (1 + copies * source * source);
+  const held = 4 * decoders * pixels * (1 + copies * source * source) + 4 * (decoders - 1) * surface;
   const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
     edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
@@ -593,7 +596,7 @@ export function projectionSurface(z: Float32Array, width: number, height: number
   const step = Math.max(1, Math.round(0.25 / gsd)),
     reach = Math.max(1, Math.round(0.5 / gsd)),
     stride = Math.max(1, Math.round(reach / 5));
-  const values = new Float64Array((2 * Math.floor(reach / stride) + 1) ** 2);
+  const values = new Float64Array((Math.floor((2 * reach) / stride) + 1) ** 2);
   for (let by = 0; by < height; by += step)
     for (let bx = 0; bx < width; bx += step) {
       const cx = Math.min(width - 1, bx + (step >> 1)),

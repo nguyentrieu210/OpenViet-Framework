@@ -331,6 +331,21 @@ try {
     .getByRole('button', { name: 'Mở kết quả đã lưu' })
     .click();
   await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+  // SPEC 118 T032: Tạo Ortho again at the same quality lets the shown Ortho go first, so Bình đồ closes while it
+  // runs. Kept, old and new can pass the 2 GiB of Blobs Chrome holds in memory where it cannot page them to disk.
+  await page.evaluate(() => {
+    const view = () => document.querySelector('[data-command="flycam:view.ortho"]');
+    globalThis.orthoLetGo = false;
+    new MutationObserver(() => view()?.getAttribute('aria-disabled') === 'true' && (globalThis.orthoLetGo = true)).observe(
+      document.body,
+      { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-disabled'] },
+    );
+  });
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
+  await expect(button('Bình đồ')).toBeEnabled();
+  assert.ok(await page.evaluate(() => globalThis.orthoLetGo), 'Bình đồ stayed open while Tạo Ortho ran again');
   await button('Tạo Ortho…').click();
   await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('1');

@@ -835,6 +835,16 @@ test('SPEC 118 FR-1183: the Ortho projection surface keeps an inclined plane and
   ])
     assert.ok(Math.abs(heightAt(z, width, height, x, y) - plane(x - 0.5, y - 0.5)) < 1e-4, String([x, y]));
   assert.equal(heightAt(holes, width, height, 10.2, 25.5), -9999);
+  // At the 3.52 cm DEM of helenenschacht at 8 threads (reach 14, stride 3) the 1 m window takes 10 × 10
+  // samples: all of them count, so a 6 m step across the rows drops the same cells as its transpose across
+  // the columns. With 9 × 9 slots its southern rows fell off the buffer.
+  const side = 60,
+    step = (across) => Float32Array.from({ length: side * side }, (_, i) => ((across ? i % side : Math.floor(i / side)) < 27 ? 0 : 6));
+  const rows = projectionSurface(step(false), side, side, 0.035215, []),
+    columns = projectionSurface(step(true), side, side, 0.035215, []);
+  const dropped = (s, transpose) => Array.from({ length: side * side }, (_, i) => s[transpose ? (i % side) * side + Math.floor(i / side) : i] === -9999);
+  assert.ok(dropped(rows).some(Boolean));
+  assert.deepEqual(dropped(rows), dropped(columns, true));
 });
 
 test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing to 1 across a seam; a tall box hides the ground behind it from an oblique photo, another photo fills it, and with none it stays empty; a steep wall facing a photo does not hide itself', async () => {
@@ -927,6 +937,10 @@ test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing
     assert.deepEqual(both[40 * size + col], [0, 255], String(col));
     assert.deepEqual(alone[40 * size + col], [0, 0], String(col));
   }
+  // A ray test hides x 4.55-7.45 m (columns 45-74) from A. The 3 × 3 farthest step shrinks the box by one map
+  // pixel, about 0.3 m of ground here: A still colours the far end of the shadow, columns 72-74, and no more.
+  assert.deepEqual(both.slice(40 * size + 45, 40 * size + 75).map(([red]) => red), [...Array(27).fill(0), 255, 255, 255]);
+  assert.ok(both.slice(40 * size + 75, 41 * size).every(([red, alpha]) => red === 255 && alpha === 255));
   // A wall rising 20 m over x 3.5-4.5 m faces a camera 30 m above x 4 m: its depth changes by metres within
   // one map pixel, yet no cell of it is hidden (880 were with each pixel's nearest depth alone).
   const wall = flat.map((_, i) => Math.min(20, Math.max(0, ((i % size) + 0.5) / 10 - 3.5) * 20)),
@@ -1020,8 +1034,8 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   // helenenschacht as measured in research.md section 3: 5472×3648 photos, native cell, DEM grid.
   const native = 0.010990946763240115,
     base = { left: 610798.3088560272, top: 5277785.852577451, gsd: 0.03323062601876885, width: 3967, height: 4646 };
-  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames) => {
-    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames);
+  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames, surface) => {
+    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames, surface);
     return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
   };
   const low = ortho(2048, 2);
@@ -1057,4 +1071,12 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
   assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
   assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
+  // Every decoder after the first holds a projection surface copy: none at Tiết kiệm, one at 8 threads, where
+  // the helenenschacht grids stay; 4 with a 10k × 10k DEM at 16 threads, and the cells make room for them.
+  const dem = base.width * base.height;
+  assert.deepEqual(ortho(2048, 2, undefined, native, 1, dem), low);
+  assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 4 * dem]);
+  const [plain, heavy] = [0, 1e8].map((surface) => ortho(8192, 16, undefined, native, 1, surface));
+  assert.deepEqual([heavy.decoders, heavy.held - plain.held], [5, 16e8]);
+  assert.ok(Math.abs((plain.cells - heavy.cells) * 14 - 16e8) < 1, JSON.stringify([plain.cells, heavy.cells]));
 });

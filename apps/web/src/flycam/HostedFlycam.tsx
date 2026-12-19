@@ -610,6 +610,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       abort.signal.throwIfAborted();
       const { processBrowser } = await import('./browser');
       const previous = !restore && (!cache || old) ? browserModel.current : undefined;
+      const last = previous && !restore ? run : undefined;
+      // SPEC 118 T032: a run making a new Ortho lets the shown one go first. Where Chrome cannot page Blobs to disk
+      // (a private window, a nearly full disk) it holds 2 GiB of them, which old and new Ortho passed (research.md).
+      if (last?.files.has('ortho.png') && (launch === 'ortho' || (launch === 'auto' && input.params.profile.outputs.includes('ortho')))) {
+        last.files.delete('ortho.png');
+        last.files.delete('ortho.tif');
+        const kept = Object.entries(last.report.files).filter(([name]) => !name.startsWith('ortho.'));
+        // Unless a changed quality has just cleared it.
+        result((shown) => (shown === last ? { ...last, report: { ...last.report, files: Object.fromEntries(kept) }, webOrtho: false } : shown));
+      }
       const built = await processBrowser(
         input.photos,
         input.params,
@@ -626,7 +636,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         previous,
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
-        previous && !restore ? run : undefined,
+        last,
       ).catch(async (e) => {
         // SPEC 117 FR-1173: a photo changed during the run stops it with its name; the progress stays.
         throw (!abort.signal.aborted && (await changedDuring(input.photos))) || e;

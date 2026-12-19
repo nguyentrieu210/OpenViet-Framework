@@ -350,3 +350,105 @@ Bộ ảnh helenenschacht (OpenDroneMap):
 - **8 luồng, ngữ cảnh không lưu:** Tạo Ortho lại sau Chạy tự động vẫn lỗi NotReadableError. Số 8 luồng ở trên đo bằng hồ sơ Chromium lưu.
 - **MAX_0043** (cửa sổ phẳng cạnh đoạn đường có xe) không đo được trên nhánh ("scale off"), từ T030.
 - **Chờ chủ dự án** (từ T030): lệch FR-1183 và cách đọc vế Tiết kiệm của SC-1182.
+
+### Sửa theo rà PR #93 (T032)
+Rà PR #93 nêu hai lỗi quan trọng và bốn nit. Cả sáu đều đúng khi đọc lại mã hoặc chạy lại.
+
+- **Bộ đệm mẫu của bề mặt chiếu (FR-1183, quan trọng).**
+  - Vòng lặp lấy (⌊2·reach/stride⌋ + 1)² mẫu trong cửa sổ 1 m, nhưng bộ đệm chỉ có (2·⌊reach/stride⌋ + 1)² chỗ. Thiếu chỗ khi reach mod stride ≥ stride/2: reach 9, 11, 14, 17–19, 22–24, 28–29, ...
+  - Ghi quá cuối `Float64Array` bị bỏ qua mà không báo lỗi. Khi đó trung vị và MAD lấy hạng n/2 trong số mẫu vừa chỗ, tức các hàng phía bắc của cửa sổ, ở khoảng phân vị 62 thay vì 50.
+  - helenenschacht: ô DEM 8 luồng 3,52 cm cho reach 14, stride 3, tức 100 mẫu cho 81 chỗ. Tiết kiệm 3,32 cm cho reach 15: 121 mẫu, 121 chỗ, không đổi. Vì vậy số 8 luồng của T031 bị lệch, số Tiết kiệm thì đúng.
+  - Sửa: bộ đệm (⌊2·reach/stride⌋ + 1)².
+  - Unit FR-1183 thêm một bậc 6 m ở ô 3,5215 cm (reach 14, stride 3), cạnh ở hàng 27 rồi ở cột 27. Ô bị bỏ ở hai lần phải trùng nhau qua chuyển vị. Hỏng trước khi sửa (thiếu các hàng phía nam), đạt sau.
+- **NotReadableError ở 8 luồng (quan trọng).** Nguyên nhân là giới hạn Blob của Chromium. Đã chứng minh như sau.
+  - Chromium 64 bit giữ tối đa 2 GiB dữ liệu Blob trong bộ nhớ. Ngữ cảnh không lưu (mặc định của Playwright, cửa sổ ẩn danh) không đẩy Blob ra đĩa. Blob làm tổng vượt mức thành `BlobStatus::ERR_OUT_OF_MEMORY`; đọc nó ra NotReadableError.
+  - Probe (bản nháp, không commit) giữ các Blob 200 MiB. Ngữ cảnh mặc định lỗi ở Blob đưa tổng lên 2200 MiB; hồ sơ lưu đọc được cả 2600 MiB.
+  - Blob tạm của từng ô (zlib) không phải nguyên nhân: 1 GiB ô tạm trong lúc giữ 1400 MiB vẫn đọc được một Blob 400 MiB ở cả hai chế độ.
+  - chrome://blob-internals, mở từ trang thứ hai cùng ngữ cảnh, với bản nhánh trước khi sửa ở 8 luồng:
+    - Sau Chạy tự động có 1492 MiB Blob trong bộ nhớ: ortho.tif 522,7, ortho.png 349,1, cloud.ply 392,2, dsm.tif và dtm.tif mỗi tệp 92,5 MiB.
+    - Ở lần Tạo Ortho đầu, ortho.png mới được nhận (tổng 1834 MiB). ortho.tif mới thành ERR_OUT_OF_MEMORY, vì bình đồ cũ đang hiện vẫn được giữ. Trang báo "ortho.tif: NotReadableError".
+  - main không chạm mức vì bình đồ nhỏ hơn. 6c5a747 giữ cả bình đồ cũ và mới (ortho.tif 292,0 MiB, ortho.png 207,8 MiB mỗi bản), tổng 1661 MiB. 85178bb tổng 1278 MiB.
+  - Bình đồ của nhánh lớn gần gấp đôi vì có màu ở 87% lưới thay vì 56%, và ảnh trộn nén kém hơn.
+  - Sửa (HostedFlycam.tsx): khi một lượt sẽ làm Ortho mới trên kết quả đang hiện (Tạo Ortho, hoặc Chạy tự động với hồ sơ có Ortho), lượt đó thả bình đồ cũ trước.
+    - ortho.png và ortho.tif bị xoá khỏi bộ tệp và khỏi `report.files`, và Bình đồ đóng. Trang chỉ còn giữ một bình đồ.
+    - Nếu đổi chất lượng vừa xoá kết quả đang hiện thì kết quả đó không hiện lại.
+  - Hệ quả cho người dùng: trong lúc Tạo Ortho lại, khung Bình đồ đóng. Nếu lượt bị dừng hoặc lỗi thì bình đồ cũ không còn trong phiên; bản tự lưu, nếu có, vẫn giữ nó. Trước đây bình đồ cũ vẫn hiện trong lúc chạy.
+  - Đổi chất lượng thì kết quả đang hiện đã bị xoá khỏi giao diện từ trước, nhưng lượt chạy vẫn giữ tệp của nó để dùng lại; sửa trên thả bình đồ cũ ở cả hai trường hợp. Giao diện chỉ khác ở lần Tạo Ortho lại cùng chất lượng, như e2e flycam.ortho ở 8 luồng.
+  - e2e wasm: trên kết quả mở lại, Tạo Ortho lại cùng chất lượng thì nút Bình đồ phải tắt trong lúc chạy và bật lại khi xong. Hỏng trên bản trước khi sửa ("Bình đồ stayed open while Tạo Ortho ran again"), đạt sau. Bản đầu của kiểm tra này đặt ở lần Tạo Ortho có đổi chất lượng, nên đạt cả trên bản cũ; vì vậy nó được chuyển sang lần cùng chất lượng.
+  - helenenschacht 8 luồng, ngữ cảnh mặc định: cả 3 lần Tạo Ortho sau Chạy tự động đều xong. Blob trong bộ nhớ là 1533 MiB sau Chạy tự động, 1540 / 1534 / 1520 MiB sau mỗi lần, không còn ERR_OUT_OF_MEMORY.
+- **Viền bóng che khuất (FR-1184, nit).**
+  - Lấy chiều sâu xa nhất trong 3 × 3 làm vật che hụt một điểm ảnh bản đồ ở mỗi mép. Vật che rộng không quá 2 điểm ảnh bản đồ không che gì.
+  - Một điểm ảnh bản đồ phủ khoảng 15 cm mặt đất ở Tiết kiệm và khoảng 9 cm ở 8 luồng.
+  - Unit hộp cao thêm kiểm tra ngay phía sau hộp. Theo tia thật, hàng 40 bị che từ x = 4,55 đến 7,45 m; bản đồ che 4,55–7,15 m, nên ba ô 7,25–7,45 m vẫn lấy màu ảnh nghiêng.
+  - Mã ghi chú giá này. Cách làm giữ nguyên (lý do ở mục T031: bản tam giác chậm gấp đôi).
+- **Ngân sách Ortho (FR-1181, nit).**
+  - `orthoBudget` nhận thêm số ô DEM. Mỗi bộ giải mã từ bộ thứ hai giữ một bản bề mặt chiếu, 4 byte mỗi ô.
+    - helenenschacht 8 luồng: DEM 3671 × 4392 = 16,12 triệu ô, 61,5 MiB mỗi bản. Có 2 bộ giải mã nên thêm một bản. Cỡ ô vẫn 11995, vì lưới 8 luồng theo điểm ảnh gốc chứ không theo ngân sách.
+    - Tiết kiệm chỉ có một bộ giải mã nên ngân sách không đổi (unit: DEM 3967 × 4646 ra đúng số cũ).
+    - Unit 16 luồng, DEM 10⁸ ô: 5 bộ giải mã, phần giữ thêm 16 × 10⁸ byte, số ô giảm 16 × 10⁸ / 14.
+  - Không tính phần tạm của luồng Ortho số 0 khi dựng bề mặt và nhãn (khoảng 3,6 lần DEM 4 byte, tức khoảng 221 MiB ở 8 luồng). Phần đó xong trước khi luồng này nhận dải đầu tiên, nên không cộng cùng lúc với phần ngân sách tính cho dải.
+  - ORTHO_CELL_BYTES = 14 chưa đo lại. Đổi số này đổi lưới Tiết kiệm, nên phải đo lại SC-1181 tới SC-1185 ở Tiết kiệm. Để T034.
+- **Móc nhãn cho bộ đo (SC-1184, nit).** `globalThis.flycamOrthoLabels` nay chỉ được đặt khi trang mở với `?orthoLabels`. Bản chạy thật không giữ thêm tham chiếu tới mảng nhãn.
+- **Tái lập số đo (nit).**
+  - **Xuất nhãn:** bản e2e chẩn đoán (chép từ cụm do, không commit) mở trang với `?orthoLabels` và lấy mảng nhãn sau mỗi Tạo Ortho. Nó đổi mảng thành GeoTIFF nhãn: mỗi nhãn khối lặp trên B × B ô của lưới ortho.tif, cùng phép biến đổi và hệ tọa độ, nhãn 0 là trống. Bước này chỉ commit được vào `e2e/flycam.ortho.mjs` sau khi PR #91 gộp: T033.
+  - **Bộ đo:** mọi số của T032 dùng `ortho_quality.py` và `e2e/flycam.ortho.mjs` của nhánh do tại db64638, chép vào checkout, không commit.
+    - Nhánh do nay ở a88ee58 (T040: đọc bình đồ 16 bit và float, đường dẫn có dấu, GPS hỏng). Bình đồ ở đây là 8 bit, UTM, đường dẫn không dấu.
+    - Trên main 6c5a747 ở 8 luồng, db64638 ra đúng số của dc44aa0 (28 cửa sổ, độ nét 0,789, 0,731 m²). T033 đo lại bằng bộ đo cuối.
+  - **Ngữ cảnh:** ở 8 luồng, mọi bản nay đo trong cùng ngữ cảnh mặc định của Playwright (`browser.newContext`). Ở T031, main đo trong ngữ cảnh mặc định, còn nhánh đo bằng hồ sơ lưu.
+  - **MAX_0043 ("scale off"):** bộ đo khớp cả ảnh vào bình đồ bằng một phép đồng hình (ECC), rồi đòi tỉ lệ của nó tại tâm ảnh nằm trong 0,8–1,25 lần tỉ lệ EXIF. Một bản chép tạm của bộ đo in tỉ lệ này cho mọi ảnh (Tiết kiệm):
+    - Trên nhánh, MAX_0043 khớp với tương quan 0,841 nhưng tỉ lệ 0,475, nên bộ đo bỏ cả bốn cửa sổ của ảnh. 10 ảnh còn lại ra 0,88–1,16.
+    - Trên 85178bb, cùng bước ra 0,981 (tương quan 0,722). Ở đó bộ đo cũng chỉ đo được một trong bốn cửa sổ của ảnh này; ba cửa sổ kia lệch cục bộ 2,3–6,0 m.
+    - Vì sao phép khớp trên nhánh rơi về nửa tỉ lệ thì chưa tìm ra: bộ đo không cắt ảnh cho ảnh đã bỏ.
+
+### Đo trên helenenschacht (19/12, 20:50–22:25), bộ đo db64638
+Điều kiện như các mục trên: i7 dùng chung với production, ảnh đọc tại chỗ trong `/dev/shm`, Chromium headless `--disable-gpu`, `nice -n 10`, mỗi lúc một việc nặng. Các bản chạy liền nhau. Thời gian là bước ortho trong report.json. Blob là tổng dữ liệu Blob trong bộ nhớ theo chrome://blob-internals.
+
+| Cấu hình | Bản | Tạo Ortho, giây | Tải 1 phút | RSS trước / đỉnh khi Tạo Ortho | Blob sau Chạy tự động / sau Tạo Ortho |
+|---|---|---|---|---|---|
+| 8 luồng | main 85178bb | 24,8 (1 lần; lưới 6335 × 7579, 2,04 cm) | 2,0 | 461 / 1938 MiB | 992 / 1278 MiB |
+| 8 luồng | main 6c5a747 | **91,8** (91,78 / 96,83 / 87,77) | 1,74 / 3,21 / 2,76 | 464–487 / 3315, 3313, 3216 MiB | 1146 / 1628, 1627, 1661 MiB |
+| 8 luồng | nhánh trước khi sửa (d4957d7) | lỗi ở lần 1 (ERR_OUT_OF_MEMORY) | | | 1492 / 1834 MiB và ortho.tif lỗi |
+| 8 luồng | nhánh (T032) | **181,2** (181,74 / 181,07 / 181,24) | 1,31 / 1,18 / 1,42 | 475–518 / 4260, 4228, 4250 MiB | 1533 / 1540, 1534, 1520 MiB |
+| Tiết kiệm | main 85178bb | 35,2 (1 lần; lưới 5047 × 5911, 2,61 cm) | 1,1 | 470 / 1266 MiB | 900 / 1098 MiB |
+| Tiết kiệm | nhánh (T032) | 133,0 (1 lần) | 0,93 | 479 / 1797 MiB | 987 / 988 MiB |
+
+- Lưới Ortho 8 luồng của main 6c5a747 và nhánh: 11386 × 13622, 1,135 cm/px.
+- main 6c5a747 chậm hơn ở T031 (79,9 s) khi tải cao hơn (1,7–3,2 so với 1,1–1,8). Nhánh ở 8 luồng ra 181,2 s, như 181,5 s của T031 trong hồ sơ lưu.
+- Vùng có màu 8 luồng (kênh alpha ortho.tif): nhánh 87,2% (T031: 87,6%).
+
+| Cấu hình | Bản | Cửa sổ | Độ nét trung vị | Gốc cùng cửa sổ | Cửa sổ phẳng, mảng sai màu | Gốc cùng cửa sổ | Bậc sáng ở đường nối, trung vị |
+|---|---|---|---|---|---|---|---|
+| 8 luồng | main 85178bb | 41 | 0,827 | | 2: 0,839 m², 4 mảng | | (không có nhãn) |
+| 8 luồng | main 6c5a747 | 28 | 0,789 | 0,831 | 2: 0,731 m², 4 mảng | 0,839 m² | (không có nhãn) |
+| 8 luồng | nhánh (T032) | 33 | **0,797** | 0,832 | 2: **0 m², 0 mảng** | 0,839 m² | **3,29** (74 đường nối) |
+| Tiết kiệm | main 85178bb | 39 | 0,954 | | 5: 18,85 m², 33 mảng | | (không có nhãn) |
+| Tiết kiệm | nhánh (T032) | 32 | **0,706** | 0,954 | 4: **0 m², 0 mảng** | 11,13 m² | **2,79** (108 đường nối) |
+
+- **24 cửa sổ 8 luồng cả ba bản cùng đo:** độ nét 0,858 / 0,810 / 0,804 (85178bb / 6c5a747 / nhánh); 2 cửa sổ phẳng 0,839 / 0,731 / 0 m²; bậc sáng của nhánh 3,21 (62 đường nối).
+- **Cửa sổ 8 luồng nhánh không đo được:** MAX_0102 ×4 (ECC không hội tụ ở 0,1 m), MAX_0114 ×4 (ECC 0,32), MAX_0150 (dịch cục bộ 2,25 m). main mất MAX_0167, MAX_0124 ×4, MAX_0049 ×4, MAX_0102 ×4. Ở T031 nhánh mất thêm MAX_0167 ×4.
+- 3 lần Tạo Ortho của nhánh ra cùng tóm tắt ortho_quality.
+- e2e của bộ đo kết thúc bằng "lost windows the base measured" cho main 6c5a747 (13 cửa sổ) và nhánh (8 ở 8 luồng, 7 ở Tiết kiệm). Đây là điều kiện của bộ đo, không phải SC; các số trên lấy trước bước đó.
+- **Tiết kiệm không đổi so với T031:** nhánh ra đúng số của T031 (32 cửa sổ, 0,706, 0 m², 2,79 trên 108 đường nối). Điều này khớp với việc bộ đệm đã đủ chỗ ở ô 3,32 cm và ngân sách không đổi khi chỉ có một bộ giải mã. Tạo Ortho 133,0 s (T031: 132,4 s).
+- main 6c5a747 ở Tiết kiệm không đo lại, vì T032 không đổi gì ở đó. Số của nó ở mục T031: 0,760 trên 29 cửa sổ, bộ đo dc44aa0.
+
+### Kết luận theo SC (T032)
+- **SC-1182, độ nét:**
+  - Vế ≥ 0,8 ở 8 luồng: nhánh 0,797 trên 33 cửa sổ của bộ đo, chưa đạt (thiếu 0,003). Trên 24 cửa sổ chung là 0,804, so với 0,810 của main 6c5a747 và 0,858 của 85178bb.
+  - Vế "≥ 2 lần main" ở Tiết kiệm: nhánh 0,706 trên 32 cửa sổ. Cần ≥ 1,52 nếu đọc là 2 × 0,760 của 6c5a747, hoặc ≥ 1,91 nếu đọc là 2 × 0,954 của 85178bb trên cùng 32 cửa sổ. Chưa đạt theo cả hai cách đọc. Vế này vẫn chờ chủ dự án quyết định; SC không đổi.
+- **SC-1183, mảng sai màu:** 8 luồng 0 m² trên 2 cửa sổ phẳng, so với 0,731 m² (main 6c5a747) và 0,839 m² (85178bb): −100%, mẫu nhỏ. Tiết kiệm 0 m² trên 4 cửa sổ phẳng, so với 11,13 m² của 85178bb trên cùng cửa sổ: −100%. Đạt.
+- **SC-1184, đường nối:**
+  - 8 luồng 3,29 trên 74 đường nối, chưa đạt, nhưng gần hơn 4,47 của T031. Số T031 bị lệch vì bộ đệm (mục trên). Bộ đo và ngữ cảnh cũng đã đổi, nên không tách được phần của từng thay đổi; trên main 6c5a747 hai bộ đo ra cùng số.
+  - Tiết kiệm 2,79 ≤ 3 trên 108 đường nối, đạt theo số của bộ đo, như T031.
+- **SC-1185, thời gian:** 8 luồng 181,2 s = 3,0 phút ≤ 6 phút, đạt, nay trong ngữ cảnh mặc định. Tiết kiệm 133,0 s = 2,2 phút ≤ 15 phút, đạt.
+- **SC-1181, bộ nhớ:** Tiết kiệm đỉnh 1797 MiB ≤ 2,5 GiB, đạt. 8 luồng đỉnh 4260 / 4228 / 4250 MiB; Ortho thêm khoảng 3,7 GiB, trong nửa 8192 MiB.
+- **SC-1186:** T032 không đổi phần lưu và chạy tiếp; e2e wasm (resume) chạy trong verify.
+
+### Còn lại sau T032
+- **SC-1182 ở 8 luồng:** 0,797 trên cửa sổ của bộ đo, thiếu 0,003. Vế Tiết kiệm "≥ 2 lần main" chờ chủ dự án.
+- **SC-1184 ở 8 luồng:** 3,29 > 3. Ước lượng ở T031 cho thấy bù sáng một hệ số mỗi ảnh giảm chênh theo cặp ảnh khoảng 22%; nếu bậc sáng giảm đúng như vậy thì còn khoảng 2,6. Cần ước lượng lại trên bề mặt sau T032 trước khi thêm.
+- **MAX_0043:** vì sao phép khớp của bộ đo rơi về nửa tỉ lệ trên nhánh thì chưa rõ (mục trên).
+- **T033:** e2e flycam.ortho xuất nhãn sau khi PR #91 gộp, rồi đo lại hai cấu hình bằng bộ đo cuối trong cùng ngữ cảnh.
+- **T034:** đo lại ORTHO_CELL_BYTES.
+- **Bình đồ cũ khi Tạo Ortho lại bị dừng:** không còn trong phiên (hệ quả của sửa NotReadableError). Giữ được nó thì phải để bình đồ ra đĩa (OPFS) thay vì Blob trong bộ nhớ; chưa làm.
+- **Rừng:** như T031.
+- **Chờ chủ dự án** (từ T030): lệch FR-1183 và cách đọc vế Tiết kiệm của SC-1182.
