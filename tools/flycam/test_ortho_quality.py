@@ -499,6 +499,34 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in crops.iterdir()), ["road.png", "window-P0.png"])
         self.assertEqual(len(got["crops"]), 2)
 
+    def test_photo_names_with_space_dot_bracket_or_plus_round_trip_through_like(self):
+        # Window crops are named from the photo stem: it must make a base the next --like run accepts, and
+        # two stems that clean alike ("IMG 0001", "IMG_0001") must not share a PNG.
+        folder, path = self.root / "named", self.root / "named.tif"
+        folder.mkdir()
+        for i, name in enumerate(("IMG 0001", "MAX_0045 (2)", "DJI_0001.v2", "IMG_0001", "P+4")):
+            shutil.copy(self.photos / ("P%d.JPG" % i), folder / (name + ".JPG"))
+        geotiff(path, self.ortho)
+        names = ["window-DJI_0001_v2", "window-IMG_0001", "window-IMG_0001-2", "window-MAX_0045__2_", "window-P_4"]
+        measured = lambda r: [(w["photo"], w["x"], w["y"], w["sharpness"]) for w in r["windows"] if "sharpness" in w]
+        crops = lambda r: [(c["name"], c["x"], c["y"], c["side_m"]) for c in r["crops"]]
+        for folders in (False, True):
+            out = [self.root / ("named-%d-%d" % (folders, run)) if folders else None for run in (1, 2)]
+            first = oq.measure(path, folder, crops=out[0])
+            self.assertEqual(first["summary"]["photos"], 5, first["photos"])
+            self.assertEqual(sorted(c["name"] for c in first["crops"]), names)
+            # -2 goes to the second name in sorted order: "IMG 0001.JPG" sorts before "IMG_0001.JPG".
+            start = {w["photo"]: (w["x"], w["y"]) for w in reversed(first["windows"])}
+            at = {c["name"]: (c["x"], c["y"]) for c in first["crops"]}
+            self.assertEqual((at["window-IMG_0001"], at["window-IMG_0001-2"]), (start["IMG 0001.JPG"], start["IMG_0001.JPG"]))
+            (self.root / "named.json").write_text(json.dumps(first))
+            again = oq.measure(path, folder, like=self.root / "named.json", crops=out[1])
+            self.assertEqual(measured(again), measured(first))
+            self.assertEqual(again["summary"]["missing"], [])
+            self.assertEqual(crops(again), crops(first))
+            for d in out if folders else ():
+                self.assertEqual(sorted(p.name for p in d.iterdir()), sorted(n + ".png" for n in names))
+
     def test_photos_and_crops_under_a_non_ascii_folder(self):
         # cv2.imread and cv2.imwrite fail on such a path on Windows; on Linux this runs the bytes path.
         root = self.root / "Ảnh"

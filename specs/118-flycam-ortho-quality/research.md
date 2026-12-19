@@ -202,9 +202,14 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Tên chỉ khác nhau ở chữ hoa, giữa các ảnh cắt của tệp gốc và các `--crop`, cũng bị từ chối.
   - `window-…` vẫn được phép ở đây, vì đó là ảnh cắt cửa sổ của chính tệp gốc.
   - Đã rà cả bộ đo: không còn chỗ nào khác dựng đường dẫn từ JSON gốc hay EXIF. Tên ảnh cắt cửa sổ lấy từ tên tệp ảnh có thật trong thư mục, và tên ảnh trong tệp gốc chỉ dùng để lọc các tệp ấy.
+- **Tên ảnh cắt cửa sổ (T043).** Ảnh cắt của cửa sổ đầu của mỗi ảnh có tên `window-` cộng tên ảnh bỏ đuôi, với mọi ký tự ngoài chữ, số, `_` và `-` thay bằng `_`.
+  - Hai tên làm sạch ra giống nhau (`IMG 0001` và `IMG_0001`), kể cả chỉ khác chữ hoa, thì tên sau theo thứ tự tên ảnh thêm `-2`, `-3`.
+  - Tên chỉ đặt ở lần đo không có bản gốc. Lần `--like` dùng lại nguyên các ảnh cắt của tệp gốc (tên, tâm, cạnh), không đặt lại tên, nên mỗi tên ở với đúng ảnh của nó qua mọi lần.
+  - Trước T043, tên lấy nguyên từ tên ảnh. Ảnh có dấu cách, dấu chấm, ngoặc hay dấu cộng (`IMG 0001.JPG`, `MAX_0045 (2).JPG`, `DJI_0001.v2.JPG`) cho tệp gốc mà lần `--like` sau bị quy tắc của T042 từ chối. Vì vậy lần 2 và 3 của e2e cùng lệnh dựng tệp gốc đều hỏng.
+  - Với tên ảnh sạch (`MAX_0045.JPG`, `P0.JPG`), JSON và png giống hệt bản T042, cả khi có lẫn khi không có bản gốc.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 33 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 34 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -256,6 +261,10 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
     - Chỉ đặt RGB về 0 thì cả hai bản giống nhau, nhưng vẫn mất cửa sổ ấy (`local shift 4.08 m`). Thêm mặt nạ ở các mức thô của shift() thì đo được 0,68 m² (4 mảng).
 - **So với bản T040 (a88ee58):** trên cùng cảnh uint8 không có lỗ, có ảnh cắt, JSON giống hệt (trừ METHOD) và 6 tệp png giống hệt từng byte. Có hai lỗ alpha 0 phủ trên màu thật thì chỉ độ nét trung vị đổi, từ 0,9563 thành 0,9581; mảng, cửa sổ và png giữ nguyên.
 - **Ca của T042, hỏng trên bộ đo của T041:** tệp gốc có ảnh cắt tên `../../escaped`, tên `..`, hay hai tên `Road` (gốc) và `road` (`--crop`) bị từ chối với lý do, trước khi `register()` được gọi, và không có tệp nào ghi ra ngoài thư mục ảnh cắt. Tệp gốc hợp lệ, có ảnh cắt `window-P0`, vẫn ghi `window-P0.png` và `road.png`. Bộ đo cũ không từ chối, và ghi `escaped.png` lên hai cấp thư mục trên `--crops`.
+- **Ca của T043, hỏng trên bộ đo của T042:** năm ảnh tên `IMG 0001.JPG`, `MAX_0045 (2).JPG`, `DJI_0001.v2.JPG`, `IMG_0001.JPG` và `P+4.JPG`. Đo không có bản gốc, rồi đưa chính JSON ấy vào `--like`, cả khi có lẫn khi không có `--crops`.
+  - Kết quả: lần `--like` được nhận, ra cùng cửa sổ, cùng độ nét và cùng ảnh cắt (tên, tâm, cạnh), và `missing` rỗng.
+  - Các ảnh cắt tên là `window-DJI_0001_v2`, `window-IMG_0001` (của `IMG 0001.JPG`), `window-IMG_0001-2` (của `IMG_0001.JPG`), `window-MAX_0045__2_` và `window-P_4`. Mỗi thư mục ảnh cắt có đúng năm png ấy.
+  - Bộ đo cũ đặt tên `window-IMG 0001`, `window-P+4`…, và lần `--like` của nó bị từ chối.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.

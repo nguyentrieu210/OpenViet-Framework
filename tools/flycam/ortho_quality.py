@@ -377,7 +377,7 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     for p in photos:
         if p["name"] not in picked:
             out["photos"].append({"name": p["name"], "used": False, "reason": p["meta"].get("reason", "not picked")})
-    used = 0
+    used, firsts = 0, []  # firsts: each measured photo and its first window, for its crop
     for p in chosen:
         m = p["meta"]
         if used == n:
@@ -423,10 +423,24 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
             continue
         used += 1
         out["windows"] += done
-        if done:
-            extra = [*extra, ("window-" + Path(p["name"]).stem, done[0]["x"], done[0]["y"], done[0]["side_m"])]
+        if done and not base:
+            firsts.append((p["name"], done[0]))
     if base:
+        # The base already lists each photo's window crop: reused as it is, so a name stays with its photo.
         extra = [*((c["name"], c["x"], c["y"], c["side_m"]) for c in base.get("crops", [])), *extra]
+    else:
+        # One crop per photo, named from its stem made to fit CROP_NAME. Stems that clean alike ("IMG 0001",
+        # "IMG_0001") take -2, -3 in photo-name order; case is ignored, as a Windows folder does.
+        crop_of, taken = {}, {e[0].casefold() for e in extra}
+        for photo in sorted(f[0] for f in firsts):
+            stem = "window-" + re.sub(r"[^\w-]", "_", Path(photo).stem)
+            name, k = stem, 1
+            while name.casefold() in taken:
+                k += 1
+                name = "%s-%d" % (stem, k)
+            taken.add(name.casefold())
+            crop_of[photo] = name
+        extra = [*extra, *((crop_of[photo], w["x"], w["y"], w["side_m"]) for photo, w in firsts)]
     for name, x, y, side in dict((e[0], e) for e in extra).values():
         entry = {"name": name, "x": x, "y": y, "side_m": side}
         try:  # one crop (an ortho block that cannot be read) must not lose the run either
