@@ -1,0 +1,429 @@
+"""SPEC 118 FR-1186: how sharp and clean an orthomosaic is, measured against its own photos.
+
+Any RGB(A) GeoTIFF works (web Flycam, main, Agisoft). N near-nadir photos spread over the area
+(EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on the ortho from GPS, yaw and
+scale, registered by OpenCV ECC homography from 40 to 10 cm over the photo, then around its windows
+(AKAZE, ORB and SIFT matching failed on grass, see research.md), and compared per 256x256 window
+after a local ECC shift. Thresholds below are fixed; research.md section 2 records them.
+
+    python tools/flycam/ortho_quality.py ORTHO.tif PHOTOS --out q.json [--n 12] [--labels L.tif]
+        [--like base.json] [--crops DIR] [--crop NAME,X,Y,SIDE_M ...]
+
+--like reuses the photos, windows (map centre, side in metres, flat flag) and crops of an earlier
+JSON, so main, a branch and Agisoft are measured on the same ground. Needs numpy, opencv, pillow,
+rasterio.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import rasterio
+from PIL import Image
+from rasterio.enums import Resampling
+from rasterio.warp import transform as project
+from rasterio.windows import Window
+
+WINDOW = 256  # cells per window side
+LEVELS = (0.4, 0.2, 0.1)  # m per pixel of the registration pyramid (or the ortho cell when coarser)
+NADIR = 15  # degrees from vertical
+MIN_CC = 0.5  # ECC correlation of the photo with the ortho at the finest level
+MAX_SHIFT = 2.0  # m, local shift of a window after the homography
+MIN_VALID = 0.5  # share of the window with ortho data and photo; patches count on that part only
+EDGES = 0.05  # flat window: Canny edge share of the photo below this
+TAU = 0.08  # wrong colour: chromaticity difference after the window white balance
+MIN_PATCH = 0.1  # m^2
+REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
+
+
+def dms(v):
+    return float(v[0]) + float(v[1]) / 60 + float(v[2]) / 3600
+
+
+def meta(path):
+    """GPS, focal in pixels, height above ground and gimbal angles, or the reason it is unusable."""
+    im = Image.open(path)
+    exif = im.getexif()
+    gps, ex = exif.get_ifd(0x8825), exif.get_ifd(0x8769)
+    xmp = im.info.get("xmp", b"")
+    xmp = xmp.decode("utf8", "replace") if isinstance(xmp, bytes) else str(xmp)
+    drone = {k: float(v) for k, v in re.findall(r'(\w+)(?:="|>)([-+]?\d+(?:\.\d+)?)', xmp)}
+    w, h = im.size
+    if 2 not in gps or 4 not in gps:
+        return {"reason": "no GPS"}
+    if 0x920A in ex and 0xA20E in ex:
+        focal = float(ex[0x920A]) * float(ex[0xA20E]) / (10 if ex.get(0xA210) == 3 else 25.4)
+    elif ex.get(0xA405):
+        focal = float(ex[0xA405]) / 36 * max(w, h)
+    else:
+        return {"reason": "no focal length"}
+    if "RelativeAltitude" not in drone:
+        return {"reason": "no relative altitude"}
+    return {
+        "lat": dms(gps[2]) * (-1 if gps.get(1) == "S" else 1),
+        "lon": dms(gps[4]) * (-1 if gps.get(3) == "W" else 1),
+        "focal": focal,
+        "height": drone["RelativeAltitude"],
+        "pitch": drone.get("GimbalPitchDegree", -90.0),
+        "yaw": drone.get("GimbalYawDegree", 0.0),
+        "size": [w, h],
+    }
+
+
+def ground(src, m):
+    """Ortho pixel (col, row) under the photo centre, from GPS, tilt and yaw."""
+    [x], [y] = project("EPSG:4326", src.crs, [m["lon"]], [m["lat"]])
+    off = m["height"] * np.tan(np.radians(90 + m["pitch"]))
+    x += off * np.sin(np.radians(m["yaw"]))
+    y += off * np.cos(np.radians(m["yaw"]))
+    col, row = ~src.transform * (x, y)
+    return col, row
+
+
+def valid_at(src, col, row):
+    if not (0 <= col < src.width and 0 <= row < src.height):
+        return False
+    return bool(src.read_masks(1, window=Window(int(col), int(row), 1, 1))[0, 0])
+
+
+def pick(src, photos):
+    """Near-nadir photos over valid ortho, in farthest-point order from the centroid."""
+    pool = [p for p in photos if "reason" not in p["meta"]]
+    for p in pool:
+        p["at"] = ground(src, p["meta"])
+        if abs(90 + p["meta"]["pitch"]) > NADIR:
+            p["meta"]["reason"] = "oblique"
+        elif not valid_at(src, *p["at"]):
+            p["meta"]["reason"] = "outside the ortho"
+    pool = [p for p in pool if "reason" not in p["meta"]]
+    if not pool:
+        return []
+    xy = np.array([p["at"] for p in pool])
+    chosen = [int(np.argmin(((xy - xy.mean(0)) ** 2).sum(1)))]
+    far = ((xy - xy[chosen[0]]) ** 2).sum(1)
+    while len(chosen) < len(pool):
+        far[chosen[-1]] = -1
+        chosen.append(int(np.argmax(far)))
+        far = np.where(far < 0, far, np.minimum(far, ((xy - xy[chosen[-1]]) ** 2).sum(1)))
+    return [pool[i] for i in chosen]
+
+
+def read(src, col, row, w, h, out=None):
+    """RGB float32 and validity of an ortho window clipped to the raster, optionally resampled."""
+    win = Window(col, row, w, h)
+    shape = out or (h, w)
+    rgb = src.read([1, 2, 3], window=win, out_shape=(3, *shape), resampling=Resampling.average)
+    mask = src.read_masks(1, window=win, out_shape=shape, resampling=Resampling.nearest) > 0
+    return np.ascontiguousarray(rgb.transpose(1, 2, 0)).astype(np.float32), mask
+
+
+def gray(rgb):
+    return cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2GRAY)
+
+
+ECC = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 200, 1e-6)
+
+
+def register(src, photo, m, gsd, around):
+    """Homography from photo pixels to ortho pixels and its ECC correlation, or None and the reason.
+    around: half the side in metres of the windows block around the photo centre."""
+    shot = m["height"] / m["focal"]
+    w, h = m["size"]
+    c, r = m["at"] if "at" in m else ground(src, m)
+    # The guess: nadir photo, y down, turned clockwise by the yaw to face north, centred on its ground point.
+    t, s = np.radians(m["yaw"]), shot / gsd
+    turn = s * np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+    H = np.vstack([np.hstack([turn, (np.array([c, r]) - turn @ [w / 2, h / 2])[:, None]]), [0, 0, 1]])
+    grey = cv2.cvtColor(photo, cv2.COLOR_RGB2GRAY)
+    cc = 0.0
+    # The whole footprint, then only around the windows: a tilted photo over trees is not one plane.
+    for half, levels in ((np.hypot(w, h) / 2 * shot + 10, LEVELS), (around + MAX_SHIFT, LEVELS[1:])):
+        c, r = apply(H, w / 2, h / 2)
+        c0, r0 = max(0, int(c - half / gsd)), max(0, int(r - half / gsd))
+        c1, r1 = min(src.width, int(c + half / gsd)), min(src.height, int(r + half / gsd))
+        if c1 - c0 < 2 or r1 - r0 < 2:
+            return None, "outside the ortho"
+        for level in levels:
+            lv = max(level, gsd)
+            out = (max(1, round((r1 - r0) * gsd / lv)), max(1, round((c1 - c0) * gsd / lv)))
+            region, mask = read(src, c0, r0, c1 - c0, r1 - r0, out)
+            P = np.diag([shot / lv, shot / lv, 1])
+            R = np.array([[(c1 - c0) / out[1], 0, c0], [0, (r1 - r0) / out[0], r0], [0, 0, 1]])
+            tpl = cv2.resize(grey, None, fx=shot / lv, fy=shot / lv, interpolation=cv2.INTER_AREA).astype(np.float32)
+            try:
+                cc, W = cv2.findTransformECC(tpl, gray(region), (np.linalg.inv(R) @ H @ np.linalg.inv(P)).astype(np.float32), cv2.MOTION_HOMOGRAPHY, ECC, mask.astype(np.uint8), 5)
+            except cv2.error:
+                return None, "ECC did not converge at %.1f m" % lv
+            H = R @ W @ P
+    if cc < MIN_CC:
+        return None, "ECC correlation %.2f" % cc
+    # Ortho cells per photo pixel at the photo centre must stay near the EXIF scale.
+    jac = np.array([np.subtract(apply(H, w / 2 + dx, h / 2 + dy), apply(H, w / 2, h / 2)) for dx, dy in ((1, 0), (0, 1))])
+    lam = float(np.sqrt(abs(np.linalg.det(jac))))
+    if not 0.8 < lam / s < 1.25:
+        return None, "scale off"
+    return (H, lam), round(float(cc), 3)
+
+
+def apply(H, x, y):
+    v = H @ [x, y, 1]
+    return v[0] / v[2], v[1] / v[2]
+
+
+def disk(r):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+
+
+def energy(rgb, mask):
+    """Laplacian variance of brightness-normalised grey inside the mask, away from its border."""
+    inner = cv2.erode(mask.astype(np.uint8), disk(2)) > 0
+    inner[:2], inner[-2:], inner[:, :2], inner[:, -2:] = False, False, False, False
+    g = gray(rgb)
+    return float(cv2.Laplacian(g, cv2.CV_32F)[inner].var() / g[inner].mean() ** 2)
+
+
+def flat(p, valid):
+    g = cv2.GaussianBlur(gray(p), (0, 0), 1).clip(0, 255).astype(np.uint8)
+    return float((cv2.Canny(g, 50, 150) > 0)[valid].mean())
+
+
+def patches(o, p, valid, gsd):
+    """Area in m^2 and count of connected wrong-colour regions of at least MIN_PATCH."""
+    # Chromaticity r, g, b = RGB / (R + G + B): exposure and shading drop out, grass on grey stays.
+    co, cp = (img / np.maximum(img.sum(2), 1)[..., None] for img in (cv2.GaussianBlur(a, (0, 0), max(1.0, 0.03 / gsd)) for a in (o, p)))
+    cp = cp * np.median(co[valid], 0) / np.maximum(np.median(cp[valid], 0), 1e-3)
+    # Wrong where the ortho colour lies outside every photo colour within REACH, by more than TAU.
+    k = disk(max(1, round(REACH / gsd)))
+    off = np.maximum(co - cv2.dilate(cp, k), cv2.erode(cp, k) - co).max(2)
+    wrong = ((off > TAU) & valid).astype(np.uint8)
+    wrong = cv2.morphologyEx(wrong, cv2.MORPH_OPEN, disk(max(1, round(0.05 / gsd))))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(wrong, connectivity=8)
+    areas = stats[1:, cv2.CC_STAT_AREA] * gsd * gsd
+    areas = areas[areas >= MIN_PATCH]
+    return float(areas.sum()), int(len(areas))
+
+
+def seams(labels, o, p, valid, gsd):
+    """Brightness step across each seam in the ortho, minus the step the photo shows there."""
+    band, steps = disk(max(2, round(0.2 / gsd))), []
+    yo, yp = gray(o), gray(p)
+    gain = yo[valid].mean() / max(yp[valid].mean(), 1)
+    ids = [int(i) for i in np.unique(labels[valid]) if i > 0]
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            ma, mb = ((labels == a) & valid).astype(np.uint8), ((labels == b) & valid).astype(np.uint8)
+            side_a = (cv2.dilate(mb, band) & ma) > 0
+            side_b = (cv2.dilate(ma, band) & mb) > 0
+            if min(side_a.sum(), side_b.sum()) < 0.5 / gsd * band.shape[0] / 2:
+                continue
+            step = (yo[side_a].mean() - yo[side_b].mean()) - gain * (yp[side_a].mean() - yp[side_b].mean())
+            steps.append(abs(float(step)))
+    return steps
+
+
+def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=()):
+    src = rasterio.open(ortho)
+    gsd = abs(src.res[0])
+    lab = rasterio.open(labels) if labels else None
+    if lab and (lab.transform != src.transform or lab.shape != src.shape):
+        raise SystemExit("label raster must share the ortho grid")
+    files = sorted(p for p in Path(photos_dir).iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
+    base = json.loads(Path(like).read_text()) if like else None
+    if base:
+        names = {w["photo"] for w in base["windows"]}
+        files = [f for f in files if f.name in names]
+    photos = [{"name": f.name, "path": f, "meta": meta(f)} for f in files]
+    if base:
+        order = list(dict.fromkeys(w["photo"] for w in base["windows"]))
+        chosen, n = sorted(photos, key=lambda p: order.index(p["name"])), len(order)
+    else:
+        chosen = pick(src, photos)
+    picked = {p["name"] for p in chosen}
+    out = {
+        "ortho": str(ortho),
+        "gsd": gsd,
+        "size": [src.width, src.height],
+        "crs": src.crs.to_string(),
+        "like": str(like) if like else None,
+        "thresholds": {k: globals()[k] for k in ("WINDOW", "LEVELS", "NADIR", "MIN_CC", "MAX_SHIFT", "MIN_VALID", "EDGES", "TAU", "REACH", "MIN_PATCH")},
+        "photos": [],
+        "windows": [],
+        "crops": [],
+    }
+    for p in photos:
+        if p["name"] not in picked:
+            out["photos"].append({"name": p["name"], "used": False, "reason": p["meta"].get("reason", "not picked")})
+    used = 0
+    for p in chosen:
+        m = p["meta"]
+        if used == n:
+            m["reason"] = "not picked"
+        if "reason" in m:
+            out["photos"].append({"name": p["name"], "used": False, "reason": m["reason"]})
+            continue
+        if "at" in p:
+            m["at"] = p["at"]
+        img = cv2.cvtColor(cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), cv2.COLOR_BGR2RGB)
+        mine = [w for w in base["windows"] if w["photo"] == p["name"]] if base else []
+        found, got = register(src, img, m, gsd, max([w["side_m"] for w in mine], default=WINDOW * gsd))
+        out["photos"].append({"name": p["name"], "used": found is not None, **({"ecc": got} if found else {"reason": got})})
+        if found is None:
+            out["windows"] += [{**{k: w[k] for k in ("photo", "x", "y", "side_m")}, "skipped": got} for w in mine]
+            continue
+        used += 1
+        H, lam = found
+        # Shrink the photo to the ortho cell first so the warp does not alias.
+        cx, cy = m["size"][0] / 2, m["size"][1] / 2
+        k = min(1.0, lam)
+        small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
+        Hk = H @ np.diag([1 / k, 1 / k, 1])
+        if base:
+            wins = mine
+        else:
+            col, row = apply(H, cx, cy)
+            wins = []
+            for oy in (-WINDOW, 0):
+                for ox in (-WINDOW, 0):
+                    x, y = src.transform * (round(col) + ox + WINDOW / 2, round(row) + oy + WINDOW / 2)
+                    wins.append({"photo": p["name"], "x": x, "y": y, "side_m": WINDOW * gsd})
+        for w in wins:
+            out["windows"].append(window(src, lab, small, Hk, w, gsd, lam))
+        if wins:
+            extra = [*extra, ("window-" + Path(p["name"]).stem, wins[0]["x"], wins[0]["y"], wins[0]["side_m"])]
+    if base:
+        extra = [*((c["name"], c["x"], c["y"], c["side_m"]) for c in base.get("crops", [])), *extra]
+    if crops:
+        Path(crops).mkdir(parents=True, exist_ok=True)
+    for name, x, y, side in dict((e[0], e) for e in extra).values():
+        out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else {"name": name, "x": x, "y": y, "side_m": side})
+    done = [w for w in out["windows"] if "sharpness" in w]
+    flats = [w for w in done if w["flat"]]
+    steps = [s for w in done for s in w.get("seam_steps", [])]
+    out["summary"] = {
+        "photos": sum(p["used"] for p in out["photos"]),
+        "windows": len(done),
+        "skipped": len(out["windows"]) - len(done),
+        "sharpness_median": float(np.median([w["sharpness"] for w in done])) if done else None,
+        "flat_windows": len(flats),
+        "patch_m2": float(sum(w["patch_m2"] for w in flats)),
+        "patches": sum(w["patches"] for w in flats),
+        "seam_step_median": float(np.median(steps)) if steps else None,
+        "seams": len(steps),
+    }
+    return out
+
+
+def shift(tpl, img, mask, f, t):
+    """ECC translation of tpl inside img from t (cells), on both shrunk by f; t when it fails."""
+    if f < 1:
+        tpl, img = (cv2.resize(a, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) for a in (tpl, img))
+    mask = cv2.resize(mask.astype(np.uint8), img.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+    try:
+        _, W = cv2.findTransformECC(tpl, img, np.float32([[1, 0, t[0] * f], [0, 1, t[1] * f]]), cv2.MOTION_TRANSLATION, ECC, mask, 5)
+    except cv2.error:
+        return t
+    return W[:, 2].astype(float) / f
+
+
+def window(src, lab, small, Hk, w, gsd, lam):
+    side = round(w["side_m"] / gsd)
+    col, row = ~src.transform * (w["x"], w["y"])
+    x0, y0 = round(col - side / 2), round(row - side / 2)
+    res = {k: w[k] for k in ("photo", "x", "y", "side_m")}
+    # With --like, only the windows measured on the base count, so both sides compare the same ground.
+    if "skipped" in w:
+        return {**res, "skipped": "base: " + w["skipped"]}
+    if "flat" in w:
+        res["flat"] = w["flat"]
+    margin = round(MAX_SHIFT / gsd) + 2
+    if x0 - margin < 0 or y0 - margin < 0 or x0 + side + margin > src.width or y0 + side + margin > src.height:
+        return {**res, "skipped": "ortho edge"}
+    o, om = read(src, x0 - margin, y0 - margin, side + 2 * margin, side + 2 * margin)
+
+    def place(dx=0.0, dy=0.0):
+        return np.array([[1, 0, margin - x0 + dx], [0, 1, margin - y0 + dy], [0, 0, 1.0]]) @ Hk
+
+    def warp(T):
+        size = (side + 2 * margin,) * 2
+        pw = cv2.warpPerspective(small, T, size, flags=cv2.INTER_LANCZOS4).astype(np.float32)
+        pm = cv2.warpPerspective(np.full(small.shape[:2], 255, np.uint8), T, size, flags=cv2.INTER_NEAREST) > 0
+        return pw, pm
+
+    pw, pm = warp(place())
+    inner = (slice(margin, margin + side),) * 2
+    # A tilted photo over uneven ground sits metres off its homography locally: ECC shift coarse to
+    # fine, the margin as context on the coarse levels, the window alone at the ortho cell.
+    go, gw, d = gray(o), gray(pw), np.zeros(2)
+    for lv in LEVELS:
+        if lv > gsd:
+            d = shift(gw, go, om, gsd / lv, d)
+    dx, dy = shift(gw[inner], go, om, 1.0, d + margin) - margin
+    if np.hypot(dx, dy) * gsd > MAX_SHIFT:
+        return {**res, "skipped": "local shift %.2f m" % (np.hypot(dx, dy) * gsd)}
+    T = place(dx, dy)
+    pw, pm = warp(T)
+    o, p, valid = o[inner], pw[inner], (om & pm)[inner]
+    if valid.mean() < MIN_VALID:
+        return {**res, "skipped": "coverage %.2f" % valid.mean()}
+    # The photo's energy on its own grid over the window's footprint: resampling it would blur it.
+    poly = cv2.perspectiveTransform(np.float32([[[margin, margin], [margin + side, margin], [margin + side, margin + side], [margin, margin + side]]]), np.linalg.inv(T))[0]
+    (a, b), (c, d) = np.floor(poly.min(0)).astype(int), np.ceil(poly.max(0)).astype(int)
+    if a < 0 or b < 0 or c > small.shape[1] or d > small.shape[0]:
+        return {**res, "skipped": "photo edge"}
+    foot = np.zeros((d - b, c - a), np.uint8)
+    cv2.fillConvexPoly(foot, np.round(poly - (a, b)).astype(np.int32), 1)
+    # An ortho finer than the photo is compared at the photo's cell.
+    oc = cv2.resize(o, None, fx=1 / lam, fy=1 / lam, interpolation=cv2.INTER_AREA) if lam > 1 else o
+    vc = cv2.resize(valid.astype(np.uint8), oc.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    go, gp = gray(o)[valid], gray(p)[valid]
+    ncc = float(np.corrcoef(go, gp)[0, 1]) if go.std() > 0 and gp.std() > 0 else 0.0
+    res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3))
+    res["edges"] = flat(p, valid)
+    res.setdefault("flat", res["edges"] < EDGES)
+    res["sharpness"] = energy(oc, vc) / energy(small[b:d, a:c].astype(np.float32), foot > 0)
+    res["patch_m2"], res["patches"] = patches(o, p, valid, gsd) if res["flat"] else (0.0, 0)
+    if lab is not None:
+        lw = lab.read(1, window=Window(x0, y0, side, side))
+        res["seam_steps"] = seams(lw, o, p, valid, gsd)
+    return res
+
+
+def crop(src, name, x, y, side, gsd, folder):
+    """The ortho around (x, y) at its own cell, at most 1024 px, as PNG."""
+    n = round(side / gsd)
+    col, row = ~src.transform * (x, y)
+    c0, r0 = max(0, round(col - n / 2)), max(0, round(row - n / 2))
+    c1, r1 = min(src.width, round(col + n / 2)), min(src.height, round(row + n / 2))
+    rgb, mask = read(src, c0, r0, max(1, c1 - c0), max(1, r1 - r0))
+    img = (rgb * mask[..., None]).clip(0, 255).astype(np.uint8)
+    if max(img.shape[:2]) > 1024:
+        f = 1024 / max(img.shape[:2])
+        img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    path = folder / (name + ".png")
+    cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+    return {"name": name, "x": x, "y": y, "side_m": side, "png": str(path), "px": list(img.shape[1::-1])}
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    a.add_argument("ortho")
+    a.add_argument("photos")
+    a.add_argument("--out", required=True)
+    a.add_argument("--n", type=int, default=12)
+    a.add_argument("--labels")
+    a.add_argument("--like")
+    a.add_argument("--crops")
+    a.add_argument("--crop", action="append", default=[], help="NAME,X,Y,SIDE_M in the ortho CRS")
+    args = a.parse_args(argv)
+    extra = [(c.split(",")[0], *map(float, c.split(",")[1:4])) for c in args.crop]
+    result = measure(args.ortho, args.photos, args.n, args.labels, args.like, args.crops, extra)
+    Path(args.out).write_text(json.dumps(result, indent=1))
+    print(json.dumps(result["summary"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

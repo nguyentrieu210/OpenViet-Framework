@@ -1,0 +1,151 @@
+import { chromium, expect } from '@playwright/test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { loadavg } from 'node:os';
+import { extname, join, resolve } from 'node:path';
+
+// SPEC 118 FR-1186: Ortho quality, time and page memory on a real flight (SC-1181 to SC-1185).
+//   node e2e/flycam.ortho.mjs <dist> <photo folder> <out folder> <low|high> [runs=3] [like.json]
+// One profile per call; it is heavy, so serialize calls with flock. The photos come in through the
+// folder input, which reads them where they are (an OPFS copy would double 2.4 GB of RAM on the dev
+// host). Chạy tự động runs once with the default quality and no autosave, so the alignment and DEM
+// stay in the page; then Tạo Ortho runs `runs` times on them. Each run saves ortho.tif and report.json
+// in <out> and measures them with tools/flycam/ortho_quality.py (on the windows of like.json if given,
+// else of the first run). Writes <out>/<profile>.json and prints it.
+const [dist, photos, out, profile, runs = '3', like] = process.argv.slice(2);
+// SPEC 116 measured 8 threads as custom 1800 px, 8 threads, 8 GiB, tile 768; the user's run was Tiết kiệm with 2 GiB.
+// colmap-wasm defaultWorkers() caps the pool at 6, so the high report reads 6 threads.
+const settings = { low: [960, 2, 2, 480], high: [1800, 8, 8, 768] }[profile];
+assert.ok(dist && photos && out && settings, 'usage: flycam.ortho.mjs <dist> <photos> <out> <low|high> [runs] [like.json]');
+const count = readdirSync(photos).filter((f) => /\.jpe?g$/i.test(f)).length;
+await mkdir(out, { recursive: true });
+
+const files = /^\/(flycam\.html|assets\/[a-zA-Z0-9_.-]+)$/;
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+// A real server: Playwright does not route requests from a worker's own workers (dense → pair).
+const app = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  try {
+    if (!files.test(path)) throw Error();
+    const body = await readFile(join(resolve(dist), path.slice(1)));
+    res.writeHead(200, { 'Content-Type': types[extname(path)] ?? 'application/octet-stream' }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((ok) => app.listen(0, '127.0.0.1', ok));
+const origin = 'http://127.0.0.1:' + app.address().port;
+const browser = await chromium.launch({ args: ['--disable-gpu'], downloadsPath: join(out, 'downloads') });
+
+// Renderer processes of this browser, a child of this node process (dedicated workers run inside them).
+const proc = (pid, file) => readFileSync('/proc/' + pid + '/' + file, 'utf8');
+const renderers = () => {
+  const parent = new Map();
+  for (const d of readdirSync('/proc').filter((d) => /^\d+$/.test(d)))
+    try {
+      const stat = proc(d, 'stat');
+      parent.set(+d, +stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+    } catch {}
+  const mine = (pid) => pid > 1 && (pid === process.pid || mine(parent.get(pid)));
+  return [...parent.keys()].filter((pid) => mine(pid) && proc(pid, 'cmdline').includes('--type=renderer'));
+};
+const mib = (pid, key) => Math.round(+new RegExp(key + ':\\s+(\\d+)').exec(proc(pid, 'status'))[1] / 1024);
+// SC-1181: the peak of a step, after resetting each renderer's high-water mark to its current RSS.
+const resetPeak = () => renderers().forEach((pid) => writeFileSync('/proc/' + pid + '/clear_refs', '5'));
+const peak = () => Math.max(...renderers().map((pid) => mib(pid, 'VmHWM')));
+const rss = () => Math.max(...renderers().map((pid) => mib(pid, 'VmRSS')));
+
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+const button = (name) => page.getByRole('button', { name, exact: true });
+const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
+const status = page.locator('.fly-status');
+const hours = 4 * 3600000;
+const finished = async () => {
+  await expect(status).toHaveAttribute('data-busy', 'true');
+  await expect(status).toHaveAttribute('data-busy', 'false', { timeout: hours });
+};
+const download = async (name, as) => {
+  if (!(await button('↓ ' + name).isVisible())) await button('Xuất…').click();
+  const wait = page.waitForEvent('download', { timeout: 600000 });
+  await button('↓ ' + name).click();
+  const file = await wait;
+  await file.saveAs(join(out, as));
+  await file.delete();
+  return join(out, as);
+};
+const pick = (r) => ({
+  config: Object.fromEntries(['mode', 'threads', 'memoryMiB', 'side', 'quality', 'alignmentPixels', 'densePixels', 'orthoPixels'].map((k) => [k, r.config[k]])),
+  grid: r.grid,
+  orthoGrid: r.orthoGrid,
+  coverage: r.coverage,
+  registered: r.registered,
+  dense: r.dense,
+  stages: r.stages,
+  seconds: r.seconds,
+  warnings: r.warnings,
+});
+const result = { profile, settings, photos: count, load: loadavg()[0], runs: [] };
+try {
+  await page.goto(origin + '/flycam.html');
+  await page.getByLabel('Thư mục ảnh', { exact: true }).setInputFiles(photos);
+  await expect(page.locator('.fly-tree')).toContainText('Ảnh (' + count + ')', { timeout: 600000 });
+  await expect(status).toHaveAttribute('data-busy', 'false', { timeout: 600000 });
+  await page.getByLabel('Tự lưu trên máy').uncheck();
+  await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Căn ảnh' });
+  await dialog.getByRole('button', { name: 'Tùy chỉnh', exact: true }).click();
+  for (const [i, label] of ['Cạnh ảnh (px)', 'Luồng CPU', 'RAM dự kiến (GiB)', 'Cạnh ô xử lý (px)'].entries())
+    await dialog.getByLabel(label).fill(String(settings[i]));
+  await dialog.getByLabel('Sản phẩm khi chạy tự động').selectOption('gps');
+  const start = Date.now();
+  await inDialog('Chạy tự động').click();
+  await finished();
+  await expect(button('Bình đồ')).toBeEnabled();
+  let report = JSON.parse(await readFile(await download('report.json', profile + '-full.json'), 'utf8'));
+  result.full = { wall: (Date.now() - start) / 1000, rssPeakMiB: peak(), ...pick(report) };
+  console.log('Full', JSON.stringify(result.full));
+  for (let i = 1; i <= +runs; i++) {
+    const load = loadavg()[0];
+    resetPeak();
+    const before = rss();
+    await button('Tạo Ortho…').click();
+    await inDialog('Tạo Ortho').click();
+    await finished();
+    const next = JSON.parse(await readFile(await download('report.json', profile + '-' + i + '.json'), 'utf8'));
+    const rssPeakMiB = peak();
+    // Only Ortho ran again: the DEM is reused and this is a new result.
+    assert.ok(next.id !== report.id && next.demResumed && next.status === 'complete', JSON.stringify(next.stages));
+    report = next;
+    const tif = await download('ortho.tif', profile + '-' + i + '.tif');
+    const q = join(out, profile + '-' + i + '-quality.json');
+    const base = like ?? (i > 1 ? join(out, profile + '-1-quality.json') : undefined);
+    let quality;
+    // A failed measurement must not lose the timed runs: it is kept and fails the check at the end.
+    try {
+      execFileSync('python', ['tools/flycam/ortho_quality.py', tif, photos, '--out', q, '--crops', join(out, profile + '-' + i + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
+      quality = JSON.parse(await readFile(q, 'utf8')).summary;
+    } catch (e) {
+      quality = { error: String(e.message).slice(0, 300) };
+    }
+    const run = { load, orthoSeconds: report.stages.find((s) => s.name === 'ortho')?.seconds, rssBeforeMiB: before, rssPeakMiB, ...pick(report), quality };
+    result.runs.push(run);
+    console.log('Ortho', i, JSON.stringify({ load, orthoSeconds: run.orthoSeconds, rssPeakMiB, orthoGrid: report.orthoGrid, quality }));
+  }
+  writeFileSync(join(out, profile + '.json'), JSON.stringify(result, null, 1));
+  assert.deepEqual(errors, []);
+  assert.ok(result.runs.every((r) => r.quality.windows > 0), 'ortho_quality measured no window');
+  console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
+} catch (e) {
+  console.log(await status.innerText().catch(() => ''), errors);
+  throw e;
+} finally {
+  await browser.close();
+  app.closeAllConnections();
+  app.close();
+}
