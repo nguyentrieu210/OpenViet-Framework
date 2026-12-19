@@ -49,6 +49,7 @@ export async function surface(
   quality: Quality,
   lap: (stage: string) => void,
   previous?: Run,
+  dropShown?: () => void,
 ) {
   signal.throwIfAborted();
   const { grid: base, z: heights, ground, coarsened } = model.dense!;
@@ -260,6 +261,9 @@ export async function surface(
       );
     if (scale < quality.dem) report.warnings.push('Ortho có ô nhỏ hơn DEM. Độ chi tiết cao độ vẫn theo DEM.');
     report.orthoGrid = grid;
+    // SPEC 118 T032, T038: the shown Ortho goes here, as the new one starts and not before, so old and new do not
+    // pass Chrome's 2 GiB of in-memory Blobs together (research.md) and a run that stops earlier keeps it.
+    dropShown?.();
     const { width, height, left, top, gsd } = grid;
     // SPEC 116 FR-1166: 256-cell tiles. A tile is final after the last camera reaching it;
     // autosave keeps final tiles only and an interrupted run recomputes the others.

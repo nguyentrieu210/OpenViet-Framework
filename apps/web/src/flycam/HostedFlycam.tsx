@@ -611,14 +611,15 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       const { processBrowser } = await import('./browser');
       const previous = !restore && (!cache || old) ? browserModel.current : undefined;
       const last = previous && !restore ? run : undefined;
-      // SPEC 118 T032, T037: a run making an Ortho lets the shown one go first, whether it reuses that result or not
-      // (Tự lưu turned on again, a restore). Where Chrome cannot page Blobs to disk (a private window, a nearly full
-      // disk) it holds 2 GiB of them, which old and new Ortho passed (research.md).
-      if (run?.files.has('ortho.png') && (launch === 'ortho' || (launch === 'auto' && input.params.profile.outputs.includes('ortho')))) {
+      // SPEC 118 T032, T037, T038: surface() lets the shown Ortho go as it starts a new one, whether this run reuses
+      // that result or not (Tự lưu turned on again, a restore). Where Chrome cannot page Blobs to disk (a private
+      // window, a nearly full disk) it holds 2 GiB of them, which old and new Ortho passed (research.md).
+      const dropShown = () => {
+        if (!run?.files.has('ortho.png')) return;
         const kept = dropOrtho(run);
         // Unless a changed quality has just cleared it.
         result((shown) => (shown === run ? kept : shown));
-      }
+      };
       const built = await processBrowser(
         input.photos,
         input.params,
@@ -636,6 +637,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
         last,
+        dropShown,
       ).catch(async (e) => {
         // SPEC 117 FR-1173: a photo changed during the run stops it with its name; the progress stays.
         throw (!abort.signal.aborted && (await changedDuring(input.photos))) || e;

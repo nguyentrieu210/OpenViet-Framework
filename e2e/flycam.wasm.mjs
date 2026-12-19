@@ -337,28 +337,45 @@ try {
   await page.evaluate(() => {
     const view = () => document.querySelector('[data-command="flycam:view.ortho"]');
     globalThis.orthoLetGo = false;
-    new MutationObserver(() => view()?.getAttribute('aria-disabled') === 'true' && (globalThis.orthoLetGo = true)).observe(
-      document.body,
-      { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-disabled'] },
-    );
+    new MutationObserver(() => {
+      if (globalThis.orthoLetGo || view()?.getAttribute('aria-disabled') !== 'true') return;
+      globalThis.orthoLetGo = true;
+      // T038: the Ortho stage of this flight takes under a second, so Dừng goes from here as Bình đồ closes.
+      if (globalThis.stopOnLetGo) [...document.querySelectorAll('.fly-status button')].find((b) => b.textContent === 'Dừng')?.click();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-disabled'] });
   });
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   await expect(button('Bình đồ')).toBeEnabled();
   assert.ok(await page.evaluate(() => globalThis.orthoLetGo), 'Bình đồ stayed open while Tạo Ortho ran again');
-  // SPEC 118 T037: also when nothing shown is reused (Tự lưu turned off and on drops the checkpoint), and stopped
-  // there, what is left exports a report.json listing only the files it holds, with their SHA-256 (Mở kết quả).
-  await page.getByLabel('Tự lưu trên máy').uncheck();
-  await page.getByLabel('Tự lưu trên máy').check();
+  // SPEC 118 T037, T038: Tự lưu turned off and on drops the checkpoint, so Tạo Ortho reuses nothing shown and runs the
+  // whole chain. Stopped while it aligns, the shown Ortho stays: it goes only as the new one starts.
+  const autosaveAgain = async () => {
+    await page.getByLabel('Tự lưu trên máy').uncheck();
+    await page.getByLabel('Tự lưu trên máy').check();
+  };
+  await autosaveAgain();
   await page.evaluate(() => (globalThis.orthoLetGo = false));
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
-  await expect
-    .poll(() => page.evaluate(() => globalThis.orthoLetGo), { message: 'Bình đồ stayed open with Tự lưu on again', timeout: 30000 })
-    .toBe(true);
+  await expect(page.locator('.fly-status')).toContainText('Tìm điểm', { timeout: 30000 });
   await button('Dừng').click();
   await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  assert.equal(await page.evaluate(() => globalThis.orthoLetGo), false, 'Bình đồ closed for a run stopped before its Ortho');
+  await button('Xuất…').click();
+  await expect(button('↓ ortho.png')).toBeVisible();
+  // Stopped as its Ortho starts, what is left exports a report.json listing only the files it holds, with their
+  // SHA-256 (Mở kết quả).
+  await autosaveAgain();
+  await page.evaluate(() => (globalThis.stopOnLetGo = true));
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.orthoLetGo), { message: 'Bình đồ stayed open with Tự lưu on again', timeout: 210000 })
+    .toBe(true);
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await page.evaluate(() => (globalThis.stopOnLetGo = false));
   await button('Xuất…').click();
   await expect(button('↓ report.json')).toBeVisible();
   await expect(button('↓ ortho.png')).toHaveCount(0);

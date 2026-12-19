@@ -1106,16 +1106,24 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
   assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
   // T037: every decoder holds a projection surface copy, the last one the page's: one at Tiết kiệm, where the
-  // helenenschacht cell widens from 1.94 to 2.05 cm; two at 8 threads, where the grid stays native; 5 with a
-  // 10k × 10k DEM at 16 threads, and the cells make room for them.
+  // helenenschacht cell widens from 1.94 to 2.05 cm; two at 8 threads, where the grid stays native.
   const dem = base.width * base.height;
   const saving = ortho(2048, 2, undefined, native, 1, dem);
   assert.deepEqual([saving.held - low.held, saving.grid.width, saving.grid.height, saving.grid.gsd], [4 * dem, 6443, 7546, 0.020460577680313986]);
   assert.ok(Math.abs((low.cells - saving.cells) * 14 - 4 * dem) < 1, JSON.stringify([low.cells, saving.cells]));
   assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 8 * dem]);
-  const [plain, heavy] = [0, 1e8].map((surface) => ortho(8192, 16, undefined, native, 1, surface));
-  assert.deepEqual([heavy.decoders, heavy.held - plain.held], [5, 20e8]);
-  assert.ok(Math.abs((plain.cells - heavy.cells) * 14 - 20e8) < 1, JSON.stringify([plain.cells, heavy.cells]));
+  // T038: photos take at most half of what the copies leave. 5 decoders with a 10k × 10k DEM at 16 threads: 20 × 10⁸ bytes.
+  const heavy = ortho(8192, 16, undefined, native, 1, 1e8);
+  assert.ok(heavy.decoders === 5 && heavy.source < 1 && Math.abs(heavy.held - 20e8 - (heavy.half - 20e8) / 2) < 1, JSON.stringify(heavy));
+  // 2048 MiB, 6 threads (2 decoders), a 70M-cell DEM: photos sized for a quarter of the memory beside 560 MB of copies
+  // held 1.097e9, past the 1 GiB half, and the cells sat on their 1e6 floor. Now the plan fits; with less than 1e6
+  // cells left the cell widens, with none left Ortho stops.
+  const squeezed = ortho(2048, 6, undefined, native, 1, 70e6);
+  assert.ok(squeezed.decoders === 2 && squeezed.source < 1 && squeezed.cells > 1e7, JSON.stringify(squeezed));
+  assert.ok(squeezed.held + 14 * squeezed.cells <= squeezed.half * 1.000001, JSON.stringify(squeezed));
+  const tight = ortho(2048, 6, undefined, native, 1, 110467728);
+  assert.ok(tight.cells < 1e6 && tight.held + 14 * tight.cells <= tight.half * 1.000001 && tight.grid.width < 1000, JSON.stringify(tight));
+  assert.throws(() => ortho(2048, 6, undefined, native, 1, 2e8), /Không đủ bộ nhớ 2048 MiB cho Ortho/);
   // The 8-thread runs (6 on the i7, so at most 4 frames) on their own DEM, 3671 × 4392 at 3.52 cm, stay native.
   const n8 = 0.011354111381600038,
     b8 = { left: 610800.2478043571, top: 5277786.788214405, gsd: 0.03521516959170764, width: 3671, height: 4392 };
@@ -1169,12 +1177,14 @@ test('SPEC 118 T037: a result that lets its Ortho go keeps a report.json listing
   assert.ok(report.orthoGrid && report.files['ortho.tif'] && report.config.orthoPixels);
 });
 
-test('SPEC 118 FR-1184, T037: Tạo Ortho transfers every decoder its projection surface copy, so the page keeps none', async () => {
+test('SPEC 118 FR-1184, T037, T038: Tạo Ortho transfers every decoder its projection surface copy, so the page keeps none, and lets the shown Ortho go only as its own starts', async () => {
   const { surface } = await import('../apps/web/src/flycam/surface.ts');
   // Stand-in workers: a transferred buffer is detached, as postMessage does; each answer carries what surface() reads.
-  const decoded = [];
+  const decoded = [],
+    order = [];
   globalThis.Worker = class {
     postMessage(m, transfer) {
+      order.push(m.kind);
       for (const b of transfer) if (b instanceof ArrayBuffer) structuredClone(b, { transfer: [b] });
       if (m.kind === 'decode') decoded.push(m.z.byteLength);
       const data = {
@@ -1200,12 +1210,50 @@ test('SPEC 118 FR-1184, T037: Tạo Ortho transfers every decoder its projection
   };
   const report = { fit: { epsg: 32648 }, warnings: [], config: { memoryMiB: 8192 } },
     files = new Map();
+  const run = (ortho) =>
+    surface(model, [{ file: new File([], 'a.jpg') }], ortho, new AbortController().signal, () => {}, report, files, undefined, { dense: 0, dem: 1, ortho: 4 }, () => {}, undefined, () => order.push('drop'));
   try {
-    await surface(model, [{ file: new File([], 'a.jpg') }], true, new AbortController().signal, () => {}, report, files, undefined, { dense: 0, dem: 1, ortho: 4 }, () => {});
+    await run(false);
+    // A DEM alone keeps the shown Ortho.
+    assert.deepEqual(order, ['raster', 'raster']);
+    order.length = 0;
+    await run(true);
   } finally {
     delete globalThis.Worker;
   }
   // On bff5687 the first decoder's copy went as a clone and stayed on the page: [6400, 0].
   assert.deepEqual(decoded, [0, 0]);
   assert.ok(files.has('ortho.tif'));
+  // T038: after the DEM, before the projection surface and any tile of the new Ortho.
+  assert.deepEqual(order.slice(0, 4), ['raster', 'raster', 'drop', 'surface']);
+  assert.equal(order.filter((k) => k === 'drop').length, 1);
+});
+
+test('SPEC 118 T038: Chạy tự động that only aligns keeps the shown Ortho', async () => {
+  const { processBrowser } = await import('../apps/web/src/flycam/browser.ts');
+  // Stand-in hash worker: report.json takes a SHA-256 for every file.
+  globalThis.Worker = class {
+    postMessage() {
+      setTimeout(() => this.onmessage({ data: { sum: '0'.repeat(64) } }));
+    }
+    terminate() {}
+  };
+  const fit = { mode: 'gps', epsg: 32648 };
+  // An alignment in the session (`previous`) that passed and has a map system: only the stage stops the DEM and Ortho.
+  const model = {
+    summary: { registered: 3, cameras: [], total: 3, unregistered: [], warnings: [], fit, ties: 1, error: 0.5, config: { mode: 'web', threads: 2, memoryMiB: 2048, side: 960, pairs: 'sequence' } },
+    points: [[0, 0, 0, 1, 2, 3]],
+    geo: { passed: true, fit, views: [] },
+    camera: { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    model: new File(['zip'], 'sparse.zip'),
+    originalSide: 400,
+  };
+  let dropped = 0;
+  try {
+    const params = { profile: { stage: 'align', outputs: ['cloud', 'ortho', 'dsm', 'dtm'] } };
+    const { run } = await processBrowser([], params, 'auto', undefined, new AbortController().signal, () => {}, model, undefined, false, undefined, () => dropped++);
+    assert.deepEqual([dropped, run.report.dense, [...run.files.keys()].sort()], [0, undefined, ['cloud.ply', 'report.json', 'sparse.zip']]);
+  } finally {
+    delete globalThis.Worker;
+  }
 });

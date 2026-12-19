@@ -1,7 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { loadavg } from 'node:os';
@@ -178,6 +178,8 @@ try {
       const l = window.flycamOrthoLabels;
       return l && { ...l, labels: Array.from(l.labels) };
     });
+    // Labels left in <out> by an earlier call must not stand for this run's.
+    for (const ext of ['json', 'tif']) rmSync(join(out, profile + '-' + i + '-labels.' + ext), { force: true });
     if (labels) writeFileSync(join(out, profile + '-' + i + '-labels.json'), JSON.stringify(labels));
     const run = { load, orthoSeconds: report.stages.find((s) => s.name === 'ortho')?.seconds, rssBeforeMiB: before, rssPeakMiB, ...pick(report) };
     result.runs.push(run);

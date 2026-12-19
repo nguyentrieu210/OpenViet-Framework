@@ -1004,3 +1004,20 @@ Rà lại PR #93 sau T035 nêu ba lỗi quan trọng. Cả ba đều đúng khi 
 - **Báo cáo đã cắt** (sau khi thả bình đồ) còn cảnh báo về Ortho và thời gian bước ortho của lượt trước.
 - Các mục còn lại sau T035 không đổi.
 - **Tệp đo T037** ở `~/ov/wt/flycam-118-ghep-q-t037` trên i7, không commit.
+
+### Sửa theo rà PR #93 lượt ba (T038)
+Rà PR #93 sau d58ba71 nêu ba lỗi quan trọng. Cả ba đều đúng khi đọc lại mã.
+
+- **Thả bình đồ cả khi lượt chạy không làm Ortho (T032, T037).**
+  - HostedFlycam.tsx đoán trước theo `launch` và `outputs.includes('ortho')`. Nhưng processBrowser chỉ làm Ortho khi `profile.stage === 'full'` và `geo.fit.epsg` có; Thiết lập đặt `stage: 'align'` mà giữ `outputs`. Vì vậy Chạy tự động chỉ căn ảnh, và mở bản tự lưu đã xong (chỉ đọc kết quả đã lưu), cũng thả bình đồ. Sau Dừng hay căn ảnh lỗi, bình đồ mất không vì gì.
+  - Sửa ở gốc: HostedFlycam đưa hàm thả cho processBrowser, processBrowser đưa cho surface(). surface() gọi nó sau DEM và ngân sách Ortho (ngân sách có thể dừng lượt chạy), ngay trước bề mặt chiếu, các ô Ortho khôi phục và ô đầu tiên. Bình đồ cũ vẫn đi trước khi Ortho mới chiếm bộ nhớ (giới hạn 2 GiB Blob của Chrome, mục T032). `dropOrtho` và report.json dựng lại như T037.
+  - Lượt chỉ căn ảnh, mở bản tự lưu đã xong (trả về trước surface()), không có hệ tọa độ, mốc không đạt, Dừng hoặc lỗi trước bước Ortho: giữ bình đồ. Dừng hoặc lỗi trong bước Ortho: mất bình đồ trong phiên như T032, bản tự lưu cũ còn giữ.
+- **Nhãn khối cũ trong e2e flycam.ortho.mjs (SC-1184).** Tệp `<cấu hình>-<lần>-labels.json` chỉ được ghi khi trang có nhãn, mà `existsSync` nhận cả tệp của lần gọi trước còn trong `<out>`. Sửa: xoá `labels.json` và `labels.tif` của lần đó ngay trước khi ghi.
+- **Ngân sách Ortho vượt nửa bộ nhớ (FR-1181).**
+  - Phần ảnh được tính như ảnh có trọn một phần tư bộ nhớ, trong khi `held` cộng thêm bản bề mặt của mọi bộ giải mã. DEM lớn và từ 2 bộ giải mã thì `held` vượt nửa bộ nhớ và số ô nằm ở mức sàn 1 triệu. Ví dụ 2048 MiB, 6 luồng (2 bộ giải mã), ảnh 5472 × 3648, DEM 70 triệu ô: `held` 1,097 GB > 1 GiB.
+  - Sửa: trừ bản bề mặt (4 × bộ giải mã × số ô bề mặt) trước, ảnh lấy tối đa nửa phần còn lại. Bỏ mức sàn 1 triệu ô: còn ít hơn thì ô Ortho nới thêm (Nhật ký đã ghi "Đã nới ô Ortho theo bộ nhớ"); không còn ô nào thì lượt chạy dừng với "Không đủ bộ nhớ … cho Ortho", trước khi thả bình đồ.
+  - Ví dụ trên nay: nguồn 0,45, `held` 817 MB, 18,3 triệu ô, vừa đúng nửa bộ nhớ.
+  - **Lưới helenenschacht không đổi, không đo lại.** Tiết kiệm (1 bộ giải mã, DEM 18,43 triệu ô): bản bề mặt 73,7 MB, phần ảnh tối đa (1 GiB − 73,7 MB)/2 = 500 MB, ảnh đủ cỡ cần 319 MB, nên nguồn vẫn 5472 px, `held` vẫn 393,1 MB, lưới vẫn 6443 × 7546 ở 2,05 cm. 8 luồng (2 bộ giải mã, tối đa 4 khung, DEM 16,12 triệu ô): bản bề mặt 129 MB, phần ảnh tối đa 2,083 GB, ảnh đủ cỡ cần 1,597 GB (đủ tới 5,5 khung), lưới vẫn 11386 × 13622 ở ô gốc 1,135 cm. Số SC của mục T037 (Tiết kiệm) và T035 (8 luồng) giữ nguyên.
+- **Unit:** surface() với worker giả thả bình đồ đúng một lần, sau hai lớp DEM và trước bề mặt chiếu, và không thả khi chỉ làm DEM; processBrowser Chạy tự động chỉ căn ảnh không thả. Ngân sách: ví dụ trên vừa nửa bộ nhớ với nguồn thu nhỏ; DEM 110 triệu ô còn dưới 1 triệu ô thì nới ô (lưới hẹp dưới 1000 ô); DEM 200 triệu ô báo lỗi; 16 luồng với DEM 10⁸ ô cho ảnh đúng nửa phần còn lại. Trên d58ba71, unit ngân sách và unit surface() hỏng; unit chỉ căn ảnh đạt cả trên d58ba71, vì khi đó việc thả nằm trong HostedFlycam.
+- **e2e wasm:** sau lần Tạo Ortho lại của T032, tắt rồi bật Tự lưu, Tạo Ortho (cả chuỗi chạy lại), Dừng lúc Tìm điểm: Bình đồ không đóng, Xuất… còn ↓ ortho.png. Tắt bật Tự lưu lần nữa, Tạo Ortho: khi Bình đồ đóng, trang bấm Dừng ngay (bước Ortho của bộ ảnh e2e chỉ khoảng 0,8 s), rồi kiểm Xuất… và SHA-256 như T037. Trên d58ba71 e2e hỏng ở "Bình đồ closed for a run stopped before its Ortho"; trên bản sửa đạt cả e2e.
+- **Còn lại:** mở bản tự lưu đã xong khi đang hiện bình đồ khó tới được trên giao diện (danh sách bản tự lưu chỉ hiện ở trang đầu, khi chưa có ảnh), nên không có e2e; mã trả về trước surface(). SC-1184 Tiết kiệm (4,29) vẫn chờ chủ dự án, như mục T037.

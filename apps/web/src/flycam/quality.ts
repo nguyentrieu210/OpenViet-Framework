@@ -289,11 +289,12 @@ const ORTHO_CELL_BYTES = 14;
  * original stays full size; its canvas and two sets of band parts follow the source, the part of
  * the original side that colour is sampled from. `frames`: the most a photo's band parts add up
  * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
- * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
- * the cell is no finer than the source's own pixel. `surface`: cells of the projection surface, of which
- * every decoder holds its own copy (FR-1184), the last one the page's; the DSM and the band slices were
- * there before FR-1183. Worker 0's temporaries for the surface and labels (about 10 bytes per surface cell)
- * die when it returns them, before any decoder or band starts, so they are not counted.
+ * `surface`: cells of the projection surface, of which every decoder holds its own copy (FR-1184), the last
+ * one the page's; the DSM and the band slices were there before FR-1183. Worker 0's temporaries for the
+ * surface and labels (about 10 bytes per surface cell) die when it returns them, before any decoder or band
+ * starts, so they are not counted. Photos take at most half of what the surface copies leave (T038): beyond
+ * it the source shrinks instead of the cells, and the cell is no finer than the source's own pixel. With
+ * less than 1e6 cells left the cell widens further; with none left Ortho cannot run within the half.
  */
 export function orthoBudget(
   memoryMiB: number,
@@ -308,10 +309,13 @@ export function orthoBudget(
   const decoders = Math.max(1, Math.floor(threads / 3)),
     half = (memoryMiB * 1048576) / 2,
     pixels = photo.width * photo.height,
-    copies = 1 + 2 * Math.max(1, frames);
-  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
-  const held = 4 * decoders * (pixels * (1 + copies * source * source) + surface);
-  const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
+    copies = 1 + 2 * Math.max(1, frames),
+    surfaces = 4 * decoders * surface;
+  const source = Math.min(1, Math.sqrt(Math.max(1e6, ((half - surfaces) / 2 / (4 * decoders) - pixels) / copies) / pixels));
+  const held = 4 * decoders * pixels * (1 + copies * source * source) + surfaces;
+  const cells = (half - held) / ORTHO_CELL_BYTES;
+  if (!(cells >= 1))
+    throw Error('Không đủ bộ nhớ ' + memoryMiB + ' MiB cho Ortho. Tăng RAM, giảm luồng hoặc chọn DEM thô hơn.');
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
     edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
   return { decoders, source, held, cells, memory, edge, gsd: Math.max(requested, native / source, memory, edge) };
