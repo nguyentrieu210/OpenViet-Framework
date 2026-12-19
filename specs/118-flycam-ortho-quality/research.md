@@ -823,3 +823,122 @@ Chủ dự án duyệt bốn điểm còn chờ từ T030–T032. spec.md và pl
 - Bản dựng không có nhãn (main) được đo không có `--labels`, như trước.
 - Thử trên mảng nhãn Tiết kiệm của T032 (240.090 khối, B = 15) với một GeoTIFF rỗng cùng lưới: tệp nhãn cùng lưới và cùng phép biến đổi, mỗi khối mang đúng nhãn của mảng.
 - Dòng PASS của e2e in thêm bậc sáng đường nối trung vị.
+
+### Đo trên helenenschacht (19/12 23:22 – 20/12 01:08), bộ đo trong repo (T033, T035)
+Điều kiện như các mục trên: i7 dùng chung với production, ảnh đọc tại chỗ trong `/dev/shm`, Chromium headless `--disable-gpu`, `nice -n 10`, mỗi lúc một việc nặng (`flock`). Khác ở:
+- **Bộ đo lấy từ repo, không chép:** `tools/flycam/ortho_quality.py` của main (643d9bd, METHOD 4, MIN_WINDOWS 12) và `e2e/flycam.ortho.mjs` của commit 046393c (có bước xuất nhãn T033).
+- **Các bản:**
+  - main = 6c5a747 (bản đang chạy);
+  - nhánh = 046393c (T035);
+  - T032 = 1dd3a62: một lần Tạo Ortho mỗi cấu hình, để có vùng có màu và số đo trước T035 cùng bộ đo.
+  - Mỗi bản dựng từ `git archive` vào `/dev/shm`.
+- **Ngữ cảnh mặc định của Playwright** cho mọi bản và cả hai cấu hình. Tiết kiệm = 960 px, 2 luồng, 2048 MiB. 8 luồng = 1800 px, 8 luồng yêu cầu (trang chạy 6), 8192 MiB.
+- **Lượt 1 của main là gốc.** `<cấu hình>-base.json` dựng từ ortho.tif lần 1 của main, `--like` chính lần đo đó, thêm ảnh cắt road-car theo lệnh mục 2. Nhánh và T032 đo `--like` tệp gốc này. Vì vậy "main cùng cửa sổ" là số của main trên đúng các cửa sổ mà bản kia đo được.
+- Thời gian là bước ortho trong report.json của 3 lần Tạo Ortho sau Chạy tự động.
+
+| Cấu hình | Bản | Tạo Ortho, giây (3 lần) | Tải 1 phút | RSS trước / đỉnh khi Tạo Ortho | Chạy tự động: thời gian, RSS đỉnh |
+|---|---|---|---|---|---|
+| Tiết kiệm | main 6c5a747 | **49,8** (49,64 / 49,82 / 49,78) | 0,91 / 0,71 / 0,85 | 476–490 / 1490, 1590, 1517 MiB | 393 s, 3985 MiB |
+| Tiết kiệm | T032 (1 lần) | 132,5 | 0,79 | 481 / 1792 MiB | 472 s, 4045 MiB |
+| Tiết kiệm | nhánh | **135,1** (135,09 / 134,82 / 135,12) | 0,95 / 1,34 / 0,88 | 479–488 / 1800, 1800, 1723 MiB | 474 s, 3975 MiB |
+| 8 luồng | main 6c5a747 | **79,75** (79,75 / 79,75 / 79,28) | 1,35 / 1,15 / 1,32 | 461–485 / 3198, 3344, 3358 MiB | 388 s, 4888 MiB |
+| 8 luồng | T032 (1 lần) | 181,0 | 2,11 | 494 / 4176 MiB | 488 s, 4926 MiB |
+| 8 luồng | nhánh | **186,6** (185,90 / 187,79 / 186,56) | 1,44 / 1,34 / 0,96 | 471–529 / 4423, 4262, 4412 MiB | 491 s, 4882 MiB |
+
+- Lưới Ortho của main và nhánh như nhau: Tiết kiệm 6783 × 7944, 1,94 cm/px; 8 luồng 11386 × 13622, 1,135 cm/px.
+
+| Cấu hình | Bản | Cửa sổ đo được | Độ nét trung vị | main cùng cửa sổ | Nhánh / main | Cửa sổ phẳng: mảng sai màu | main cùng cửa sổ | Bậc sáng ở đường nối, trung vị |
+|---|---|---|---|---|---|---|---|---|
+| Tiết kiệm | main 6c5a747 | 35 | 0,804 | | | 1: 3,514 m², 4 mảng | | (không có nhãn) |
+| Tiết kiệm | T032 (1 lần) | 25 | 0,700 | 0,738 | 0,949 | 1: 0 m² | 3,514 m² | 3,01 (41 đường nối) |
+| Tiết kiệm | nhánh | 21 | **0,717** | 0,779 | **0,921** (thấp hơn 7,9%) | 1: **0 m²** | 3,514 m² | **2,78** (39 đường nối) |
+| 8 luồng | main 6c5a747 | 36 | 0,810 | | | 2: 1,845 m², 4 mảng | | (không có nhãn) |
+| 8 luồng | T032 (1 lần) | 21 | 0,805 | 0,820 | 0,983 | 2: 0 m² | 1,845 m² | 1,22 (23 đường nối) |
+| 8 luồng | nhánh | 28 | **0,790** | 0,820 | **0,964** (thấp hơn 3,6%) | 2: **0 m²** | 1,845 m² | **1,74** (27 đường nối) |
+
+- 3 lần Tạo Ortho của mỗi bản ra cùng tóm tắt ortho_quality.
+- **Trên 21 cửa sổ Tiết kiệm cả main, T032 và nhánh cùng đo:**
+  - Độ nét 0,779 / 0,700 / 0,717.
+  - Bậc sáng ở đường nối: T032 3,01, nhánh 2,78, cùng 39 đường nối.
+  - Với bộ đo METHOD 4, T032 nằm ngay trên mức 3 ở Tiết kiệm; T035 đưa xuống dưới, nhưng sát.
+  - T032 đo được thêm 4 cửa sổ mà nhánh không đo được: MAX_0124 ×3 và MAX_0049.
+- **Trên 20 cửa sổ 8 luồng cả ba cùng đo:**
+  - Độ nét 0,820 / 0,807 / 0,799 (main / T032 / nhánh).
+  - Bậc sáng ở đường nối: T032 1,27, nhánh 1,36, cùng 22 đường nối.
+  - Ở 8 luồng, T035 kém T032 một chút ở cả hai số, vẫn xa giới hạn.
+  - T032 đo bằng METHOD 4 ra 1,22 trên 23 đường nối, so với 3,29 trên 74 đường nối bằng bộ đo db64638. Phần giảm đó đến từ bộ đo và tập cửa sổ, không từ T035.
+- **Cửa sổ nhánh không đo được mà main đo được.**
+  - Tiết kiệm, 14 cửa sổ:
+    - MAX_0085 ×4: "scale off", lỗi khớp cả ảnh như MAX_0043 ở T032.
+    - MAX_0124 ×3: ECC 0,50. Cửa sổ thứ tư main cũng không đo được.
+    - MAX_0164 ×4: ECC 0,44.
+    - MAX_0049, MAX_0107, MAX_0167: mỗi ảnh một cửa sổ, dịch cục bộ 6,29 m, 2,33 m, hoặc không hội tụ.
+  - 8 luồng, 8 cửa sổ: MAX_0103 ×4 (ECC 0,42), MAX_0142 ×2 (dịch cục bộ không hội tụ), MAX_0023 và MAX_0158 (dịch cục bộ 2,12 m và 2,09 m).
+  - e2e kết thúc bằng "lost windows the base measured". Đây là điều kiện của bộ đo, không phải SC. Các số trên lấy trước bước đó, như T032.
+
+**Vùng có màu và khối không ảnh nào thấy (T035, trước và sau).**
+- Vùng có màu là tỉ lệ ô có alpha > 0 trên cả lưới ortho.tif, đọc ở độ phân giải đầy đủ. main ra đúng độ phủ DEM (45,2% Tiết kiệm, 46,8% 8 luồng).
+- Mục T031 ghi main 56,2%, nay main ra 45,2%; chưa rõ vì sao. Số của T032 khớp mục T032 (87,2% ở 8 luồng). Chỉ so các số trong bảng này với nhau.
+
+| Cấu hình | main 6c5a747 | T032 (1dd3a62) | nhánh (T035) |
+|---|---|---|---|
+| Tiết kiệm | 45,2% | 86,75% | **92,34%** |
+| 8 luồng | 46,82% | 87,15% | **92,77%** |
+
+- **Khối nhãn ở Tiết kiệm** (240.090 khối 15 × 15 ô, 221.495 khối nằm trong khung ít nhất một ảnh):
+  - Trước T035 (T032): 31.999 khối không nhãn. Trong đó 13.404 khối nằm trong khung ảnh mà không ảnh nào thấy tâm, như chẩn đoán ở T031; 18.595 khối nằm ngoài mọi khung.
+  - Sau T035: 18.595 khối không nhãn, đều ngoài mọi khung. 0 khối trong khung ảnh còn thiếu nhãn.
+  - Không khối nào có nhãn trước mà mất nhãn sau. 94,41% khối giữ đúng nhãn cũ.
+  - Ô Ortho trong các khối không nhãn có màu 0,33%: đó là ô ở rìa khối, nơi một ảnh vẫn có khung chứa ô dù khung không chứa tâm khối.
+- **Khối nhãn ở 8 luồng** (229.512 khối 26 × 26 ô):
+  - Trước T035: 29.554 khối không nhãn.
+  - Sau T035: 16.619 khối không nhãn. Theo mã, đó là khối ngoài mọi khung ảnh hoặc nơi bề mặt không có cao độ ở tâm. Ở 8 luồng không có chẩn đoán ngoại tuyến để đếm riêng.
+  - 12.935 khối trước không nhãn nay có nhãn. Không khối nào mất nhãn; 94,35% giữ đúng nhãn cũ.
+  - Ô trong khối không nhãn có màu 0,357%.
+
+**Đoạn đường có xe** (ảnh cắt `road-car`, tâm 610848; 5277714 EPSG:32633, cạnh 16 m; tệp `road-car.png` trong thư mục `*-crops` của từng lần đo):
+- main 6c5a747, Tiết kiệm: khoảng một phần ba đến một nửa mặt đường phủ mảng cỏ vụn. Đầu xe vỡ thành mảnh tối, có mảng xám vương ra cỏ. Cây phía trên bên trái thành các ô vuông sáng tối.
+- main 6c5a747, 8 luồng: như Tiết kiệm. Khoảng một phần ba mặt đường có mảng cỏ, xe vỡ mảnh, cây phía trên bên trái có mảng sáng hình đa giác.
+- Nhánh, Tiết kiệm:
+  - Mặt đường sạch, không còn mảng cỏ, không thấy ô sáng tối hình thoi hay đường nối.
+  - Xe liền, mép thẳng, kính và cốp rõ. Người trên đường rõ.
+  - Cây phía trên bên trái ra hình cây, không còn ô vuông.
+- Nhánh, 8 luồng: như Tiết kiệm, nét hơn. Mặt đường sạch, xe liền, người trên đường rõ, cây ra hình cây.
+- **Rừng** (ảnh cắt `window-MAX_0150`, Tiết kiệm):
+  - main vỡ thành ô vuông.
+  - Nhánh không còn lỗ trống. Nửa phải nét. Nửa trái thành vệt chéo kéo dài: ở đó ô lấy màu từ một ảnh nghiêng chiếu lên bề mặt nằm thấp hơn tán cây.
+
+### Kết luận theo SC (T033, T035)
+Theo SC sau quyết định ngày 19/12/2026, với số đo ở trên:
+- **SC-1181, độ phân giải và bộ nhớ:** đạt.
+  - Ô Ortho 1,135 cm ở 8 luồng (≤ 1,5 cm) và 1,94 cm ở Tiết kiệm (≤ 2,5 cm), nguồn 5.472 px.
+  - RSS đỉnh Tiết kiệm 1800 MiB ≤ 2,5 GiB, không lỗi bộ nhớ.
+  - main 6c5a747 đo lại cùng lượt: Tiết kiệm 1590 MiB, 8 luồng 3358 MiB.
+- **SC-1182, độ nét trên cửa sổ chung với main 6c5a747:** đạt ở cả hai cấu hình.
+  - Tiết kiệm: 0,717 so với 0,779 trên 21 cửa sổ, thấp hơn 7,9% (giới hạn 10%).
+  - 8 luồng: 0,790 so với 0,820 trên 28 cửa sổ, thấp hơn 3,6%.
+  - SC chỉ so trên cửa sổ chung. Những cửa sổ nhánh không đo được (14 và 8, liệt kê ở trên) không vào phép so.
+- **SC-1183, mảng sai màu:** đạt.
+  - Cửa sổ phẳng: 0 m² so với 3,514 m² của main ở Tiết kiệm (1 cửa sổ phẳng) và 1,845 m² ở 8 luồng (2 cửa sổ phẳng), tức −100%. Mẫu nhỏ: bộ đo METHOD 4 chỉ còn 1–2 cửa sổ phẳng trên helenenschacht.
+  - Đoạn đường có xe: không còn mảng cỏ trên mặt đường ở cả hai cấu hình (mục trên).
+- **SC-1184, đường nối:** đạt.
+  - Tiết kiệm 2,78 ≤ 3, trên 39 đường nối.
+  - 8 luồng 1,74, trên 27 đường nối, dưới cả mức 3,29 đã nhận lẫn 3.
+  - Phần giảm so với 3,29 của T032 đến từ bộ đo và tập cửa sổ: cùng T032 đo bằng METHOD 4 ra 1,22.
+  - Tiết kiệm sát mức. Trên 21 cửa sổ chung, T032 ra 3,01 và nhánh 2,78, nên nếu bộ đo mất hoặc thêm vài cửa sổ thì số có thể vượt 3.
+- **SC-1185, thời gian:** đạt. Tiết kiệm 135,1 s = 2,3 phút ≤ 15 phút; 8 luồng 186,6 s = 3,1 phút ≤ 6 phút. Trung vị 3 lần, tải 1 phút 0,9–1,4.
+  - So với T032 cùng lượt (một lần mỗi cấu hình: Tiết kiệm 132,5 s, 8 luồng 181,0 s), T035 chậm hơn 3–6 s, vì tô thêm khoảng 5,6% lưới.
+- **SC-1186, chạy tiếp và tương thích:** đạt.
+  - Trong verify, e2e wasm phần resume đạt trên bản nhánh: ô `algo: 4` được tính lại, ô `algo: 5` được khôi phục, 4 mã SHA-256 giống nhau.
+  - Bản trước T035 (f13a55e) chạy e2e resume mới thì lỗi như mong đợi: nó khôi phục ô `algo: 4` thay vì tính lại.
+  - e2e local, workbench, viewer, wasm (gồm S3) và quick đạt.
+- Vì vậy T031, T033 và T035 được đánh dấu xong.
+- **T034** (ORTHO_CELL_BYTES) không làm ở đây. Đổi số này đổi lưới Tiết kiệm, nên phải đo lại SC-1181 tới SC-1185 ở Tiết kiệm, không rẻ. Với bề mặt chiếu và T035, Tạo Ortho Tiết kiệm thêm khoảng 1,3 GiB (1800 MiB đỉnh, 480 MiB trước), vẫn trong 2,5 GiB.
+
+### Còn lại sau T035
+- **T036:** làm mượt đường nối thêm, cho một spec riêng (chủ dự án duyệt). Bậc sáng Tiết kiệm 2,78 sát mức 3; T036 sẽ cho thêm khoảng cách.
+- **Rừng:** hết lỗ trống, nhưng nơi bề mặt chiếu nằm thấp hơn tán cây thì ảnh nghiêng chiếu lên thành vệt kéo dài (cửa sổ MAX_0150). Cần một bề mặt tốt hơn ở rừng; không thuộc SC nào của spec này.
+- **Cửa sổ nhánh không đo được:** MAX_0085 "scale off" ở Tiết kiệm, như MAX_0043 ở T032; MAX_0124, MAX_0164 (Tiết kiệm) và MAX_0103 (8 luồng) có tương quan ECC 0,42–0,50. Chưa tìm nguyên nhân.
+- **T034:** ORTHO_CELL_BYTES chưa đo lại (mục trên).
+- **Bình đồ cũ khi Tạo Ortho lại bị dừng hoặc lỗi:** không còn trong phiên, chỉ bản tự lưu giữ nó (từ T032).
+- **Tệp đo** nằm ở `~/ov/wt/flycam-118-ghep-q-m4` trên i7, không commit: JSON của từng lần đo, `<cấu hình>-base.json`, mảng nhãn và ảnh cắt.
