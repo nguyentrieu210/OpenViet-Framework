@@ -47,6 +47,7 @@ MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
 SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
 METHOD = 4  # raise when a change moves the numbers, so a base measured the old way is refused
+CROP_NAME = r"[\w-]+"  # a crop names its PNG in --crops: no path separator, no dot
 
 
 def limits():
@@ -335,6 +336,16 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if base and base.get("thresholds") != json.loads(json.dumps(limits())):
         raise SystemExit("the base was measured with other thresholds or an older ortho_quality.py: measure it again")
     if base:
+        # A base crop names its PNG in --crops, as --crop does, so the same rule: ../ would write outside it.
+        # window-... is allowed here: the base's own window crops carry it.
+        named = {c.get("name") for c in base.get("crops", [])}
+        bad = sorted(str(c) for c in named if not (isinstance(c, str) and re.fullmatch(CROP_NAME, c)))
+        if bad:
+            raise SystemExit("%s: a crop name must be letters, digits, _ or -, as it names a PNG in --crops, not %s" % (like, ", ".join(bad)))
+        named |= {e[0] for e in extra}
+        folded = [c.casefold() for c in named]
+        if len(set(folded)) < len(folded):
+            raise SystemExit("%s: crop names that differ only in case name one PNG on Windows: %s" % (like, ", ".join(sorted(c for c in named if folded.count(c.casefold()) > 1))))
         names = {w["photo"] for w in base["windows"]}
         files = [f for f in files if f.name in names]
     photos = []
@@ -604,7 +615,7 @@ def main(argv=None):
             name, x, y, side = f[0], *map(float, f[1:])
         except ValueError:  # not 4 fields, or one that is not a number
             a.error("--crop must be NAME,X,Y,SIDE_M, not %s" % c)
-        if not re.fullmatch(r"[\w-]+", name) or name.casefold().startswith("window-"):
+        if not re.fullmatch(CROP_NAME, name) or name.casefold().startswith("window-"):
             a.error("--crop %s: the name, which names the PNG, must be letters, digits, _ or -, not window-..., the photo windows' crops" % c)
         if not (np.isfinite([x, y, side]).all() and side > 0):
             a.error("--crop %s: X and Y must be finite and SIDE_M above 0" % c)

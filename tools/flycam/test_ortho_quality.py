@@ -475,6 +475,30 @@ class Pipeline(unittest.TestCase):
         self.assertGreater(got[0]["seams"], 0, got[0])
         self.assertEqual(got[255], got[0])
 
+    def test_a_base_crop_name_that_is_not_a_plain_name_is_refused_before_measuring(self):
+        # A base crop names its PNG in --crops, as --crop does: ../ would write outside the folder.
+        path, crops = self.root / "names.tif", self.root / "names" / "crops"
+        geotiff(path, self.ortho)
+        at = {"x": LEFT + 13.8, "y": TOP - 15.9, "side_m": 4.0}
+        win = [{"photo": "P0.JPG", "x": LEFT + 9, "y": TOP - 9, "side_m": 2.56}]
+        for names, extra, why in (
+            (["window-P0", "../../escaped"], [], "letters, digits, _ or -"),
+            ([".."], [], "letters, digits, _ or -"),
+            (["window-P0", "Road"], [("road", *at.values())], "differ only in case"),
+        ):
+            base = self.root / "names.json"
+            base.write_text(json.dumps({"crs": CRS, "thresholds": json.loads(json.dumps(oq.limits())), "windows": win, "crops": [{"name": n, **at} for n in names]}))
+            with patch.object(oq, "register", return_value=(None, "stub")) as reg, self.assertRaisesRegex(SystemExit, why):
+                oq.measure(path, self.photos, like=base, crops=crops, extra=extra)
+            self.assertFalse(reg.called, names)
+        self.assertEqual(list(self.root.glob("**/escaped*")), [])
+        # The base's own window crops keep their window- names.
+        base.write_text(json.dumps({"crs": CRS, "thresholds": json.loads(json.dumps(oq.limits())), "windows": win, "crops": [{"name": "window-P0", **at}]}))
+        with patch.object(oq, "register", return_value=(None, "stub")):
+            got = oq.measure(path, self.photos, like=base, crops=crops, extra=[("road", *at.values())])
+        self.assertEqual(sorted(p.name for p in crops.iterdir()), ["road.png", "window-P0.png"])
+        self.assertEqual(len(got["crops"]), 2)
+
     def test_photos_and_crops_under_a_non_ascii_folder(self):
         # cv2.imread and cv2.imwrite fail on such a path on Windows; on Linux this runs the bytes path.
         root = self.root / "Ảnh"

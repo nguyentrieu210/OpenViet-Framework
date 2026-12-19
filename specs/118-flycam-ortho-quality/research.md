@@ -197,9 +197,14 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **GPS hỏng (T040).** Vĩ độ ngoài ±90° hay kinh độ ngoài ±180°, kể cả NaN, ra `bad GPS`. PROJ của rasterio 1.4 ném CPLE_AppDefinedError với vĩ độ 200 hay 95, và ra inf với vĩ độ NaN.
   - Chỗ đặt ảnh lên bình đồ trong pick() nay cũng nằm trong ranh giới lỗi của từng ảnh. Ở đó PROJ ném lỗi thì ra `bad GPS: <lỗi>`, ra số không hữu hạn thì ra `bad GPS: not finite`. Trước T040, một ảnh có vĩ độ 200 làm dừng cả lượt đo.
 - **Từng ảnh cắt (T040).** Một ảnh cắt không đọc được phần bình đồ của nó ra `crop failed: <lỗi>`, lượt đo vẫn chạy tiếp và vẫn ghi JSON.
+- **Tên ảnh cắt của bản gốc (T042).** Với `--like`, tên ảnh cắt trong tệp gốc thành tên tệp png trong `--crops`, như tên `--crop`, nên nay theo cùng quy tắc (`CROP_NAME`, chỉ chữ, số, `_` và `-`). Bộ đo kiểm trước khi đo ảnh nào, sai thì từ chối tệp gốc.
+  - Trước T042, tệp gốc có ảnh cắt tên `../../escaped` ghi `escaped.png` ra ngoài thư mục ảnh cắt.
+  - Tên chỉ khác nhau ở chữ hoa, giữa các ảnh cắt của tệp gốc và các `--crop`, cũng bị từ chối.
+  - `window-…` vẫn được phép ở đây, vì đó là ảnh cắt cửa sổ của chính tệp gốc.
+  - Đã rà cả bộ đo: không còn chỗ nào khác dựng đường dẫn từ JSON gốc hay EXIF. Tên ảnh cắt cửa sổ lấy từ tên tệp ảnh có thật trong thư mục, và tên ảnh trong tệp gốc chỉ dùng để lọc các tệp ấy.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 32 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 33 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -250,6 +255,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
     - Bộ đo T040 ra 0,42 m² (3 mảng) với lỗ trắng, và mất cửa sổ có cỏ (`local shift 3.00 m`) với lỗ đen.
     - Chỉ đặt RGB về 0 thì cả hai bản giống nhau, nhưng vẫn mất cửa sổ ấy (`local shift 4.08 m`). Thêm mặt nạ ở các mức thô của shift() thì đo được 0,68 m² (4 mảng).
 - **So với bản T040 (a88ee58):** trên cùng cảnh uint8 không có lỗ, có ảnh cắt, JSON giống hệt (trừ METHOD) và 6 tệp png giống hệt từng byte. Có hai lỗ alpha 0 phủ trên màu thật thì chỉ độ nét trung vị đổi, từ 0,9563 thành 0,9581; mảng, cửa sổ và png giữ nguyên.
+- **Ca của T042, hỏng trên bộ đo của T041:** tệp gốc có ảnh cắt tên `../../escaped`, tên `..`, hay hai tên `Road` (gốc) và `road` (`--crop`) bị từ chối với lý do, trước khi `register()` được gọi, và không có tệp nào ghi ra ngoài thư mục ảnh cắt. Tệp gốc hợp lệ, có ảnh cắt `window-P0`, vẫn ghi `window-P0.png` và `road.png`. Bộ đo cũ không từ chối, và ghi `escaped.png` lên hai cấp thư mục trên `--crops`.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
@@ -261,6 +267,8 @@ Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <lo
   - report.json của một lần Tạo Ortho không có thời gian bước ortho. JSON bỏ trường `undefined`, nên trước đây số giờ của SC-1181 mất mà e2e vẫn in PASS.
   - **Từ T040, một ảnh ghi `measurement failed`, ở bất kỳ lần nào.** Ranh giới lỗi của T019 thay ảnh hỏng bằng ảnh kế tiếp. Ở lần 1 (không có bản gốc), điều đó lặng lẽ đổi bản gốc.
   - **Từ T040, khi có bản gốc, một ảnh mà hai bên không cùng không đọc được** (`photo unreadable`, `bad EXIF` hay `bad GPS` ở một bên, đọc được ở bên kia).
+  - **Từ T042, một lần đo dưới 12 cửa sổ (SC-1182), ở bất kỳ lần nào**, kể cả lần 1 không có `like.json`, vốn là bản gốc của các lần sau. Trước đó chỉ cần hơn 0 cửa sổ.
+    - Đã thử phép kiểm (lấy nguyên văn từ tệp e2e) trên kết quả dựng tay. 5 cửa sổ ở lần 1 không có bản gốc, 5 ở mọi lần có bản gốc, hay 11 ở lần 2: đều báo lỗi. Bản e2e cũ in PASS ở cả ba ca. 12 và 20 cửa sổ thì qua.
   - Còn hở: ở lần 1 không có `like.json`, ảnh bị bỏ vì dữ liệu (ECC thấp, sai tỉ lệ) vẫn được thay bằng ảnh kế tiếp. Lần đó chính là bản gốc, nên không có gì để so.
 - **Nạp ảnh** qua ô "Thư mục ảnh" của trang (`setInputFiles` thư mục). Trang đọc ảnh tại chỗ, không chép vào OPFS: chép 2,4 GB vào OPFS sẽ nhân đôi RAM của `/dev/shm` trên i7. Ảnh phải là tệp thật, Playwright bỏ qua liên kết mềm.
 - **Tắt "Tự lưu trên máy"**, để Căn ảnh, điểm dày và DEM ở lại trong trang. Chạy tự động một lần, chất lượng mặc định.

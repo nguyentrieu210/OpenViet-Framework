@@ -194,7 +194,9 @@ try {
   assert.ok(mibs.every((v) => Number.isFinite(v) && v > 0), 'page RSS not read: ' + JSON.stringify(mibs));
   // JSON drops an undefined time: a report without the ortho stage would lose SC-1181's number unseen.
   assert.ok(result.runs.every((r) => r.orthoSeconds > 0), 'report.json has no ortho stage time: ' + JSON.stringify(result.runs.map((r) => r.stages)));
-  assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
+  // SC-1182 counts a sharpness median on at least 12 windows, on every run: run 1 without like.json is the others' base.
+  const MIN_WINDOWS = 12;
+  assert.ok(result.runs.every((r) => r.quality.windows >= MIN_WINDOWS && !r.quality.missing?.length), 'ortho_quality measured fewer than ' + MIN_WINDOWS + ' windows (SC-1182), or lost windows the base measured: ' + JSON.stringify(result.runs.map((r) => [r.quality.windows, r.quality.missing?.length ?? 0])));
   assert.ok(result.runs.every((r) => !r.failed.length && !r.changed.length), 'photos whose measurement failed, or unreadable unlike the base: ' + JSON.stringify(result.runs.map((r) => [r.failed, r.changed])));
   assert.ok(result.runs.every((r) => !r.unwritten.length), 'crop PNGs not written: ' + JSON.stringify(result.runs.map((r) => r.unwritten)));
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
