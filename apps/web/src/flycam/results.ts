@@ -72,6 +72,21 @@ export type Result = {
   dtmRange?: number[];
 };
 export type Run = { report: Result; files: Map<string, File>; webOrtho?: boolean; local: boolean };
+/**
+ * SPEC 118 T032, T037: `run` without its Ortho. The Blobs leave `run.files` itself, so every holder of that Map lets
+ * them go; report.json is rebuilt from what is left, so Xuất… exports and Mở kết quả reopens a whole result.
+ */
+export function dropOrtho(run: Run): Run {
+  const report: Result = {
+    ...run.report,
+    orthoGrid: undefined,
+    config: { ...run.report.config, orthoPixels: undefined },
+    files: Object.fromEntries(Object.entries(run.report.files).filter(([name]) => !name.startsWith('ortho.'))),
+  };
+  for (const name of run.files.keys()) if (name.startsWith('ortho.')) run.files.delete(name);
+  run.files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
+  return { ...run, report, webOrtho: false };
+}
 export function parseResult(json: string, snapshot: { id: string; source: string }, job?: string): Result {
   const v = JSON.parse(json);
   const vector = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);

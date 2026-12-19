@@ -38,7 +38,7 @@ import { quickOff } from './quick';
 import { original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
-import { parseResult, type Run } from './results';
+import { dropOrtho, parseResult, type Run } from './results';
 import type { Marker } from './survey';
 import { PhotoPane, Tree, photoWorker, type Tone, type TreeNode } from './Workspace';
 import { Reference } from './Reference';
@@ -610,6 +610,15 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       abort.signal.throwIfAborted();
       const { processBrowser } = await import('./browser');
       const previous = !restore && (!cache || old) ? browserModel.current : undefined;
+      const last = previous && !restore ? run : undefined;
+      // SPEC 118 T032, T037: a run making an Ortho lets the shown one go first, whether it reuses that result or not
+      // (Tự lưu turned on again, a restore). Where Chrome cannot page Blobs to disk (a private window, a nearly full
+      // disk) it holds 2 GiB of them, which old and new Ortho passed (research.md).
+      if (run?.files.has('ortho.png') && (launch === 'ortho' || (launch === 'auto' && input.params.profile.outputs.includes('ortho')))) {
+        const kept = dropOrtho(run);
+        // Unless a changed quality has just cleared it.
+        result((shown) => (shown === run ? kept : shown));
+      }
       const built = await processBrowser(
         input.photos,
         input.params,
@@ -626,7 +635,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         previous,
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
-        previous && !restore ? run : undefined,
+        last,
       ).catch(async (e) => {
         // SPEC 117 FR-1173: a photo changed during the run stops it with its name; the progress stays.
         throw (!abort.signal.aborted && (await changedDuring(input.photos))) || e;

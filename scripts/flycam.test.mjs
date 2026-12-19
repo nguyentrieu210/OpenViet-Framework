@@ -725,10 +725,11 @@ test('SPEC 117 FR-1176: Sau khi thêm ảnh is off by default, kept in project.j
 
 test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo part it was sent', async () => {
   const { sampleColor } = await import('../apps/web/src/flycam/quality.ts');
-  // ortho.worker.ts as a worker sees it: `self`, postMessage and onmessage on the global.
-  const posted = [];
+  // ortho.worker.ts as a worker sees it: `self`, postMessage and onmessage on the global. It binds
+  // postMessage once, at its first import, so every test reads the one array that stand-in fills.
+  const posted = (globalThis.workerPosted = []);
   globalThis.self = globalThis;
-  globalThis.postMessage = (message) => posted.push(message);
+  globalThis.postMessage = (message) => globalThis.workerPosted.push(message);
   await import('../apps/web/src/flycam/ortho.worker.ts');
   // Nadir camera 10 m above flat ground at 0 m: 1 m per pixel, so 0.5 m cells fall between pixel centres.
   const cam = { width: 4, height: 4, cx: 2, cy: 2, focal: 10 };
@@ -736,7 +737,8 @@ test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo
   // The part from column 1: three columns, all rows.
   const part = Uint8ClampedArray.from({ length: 48 }, (_, i) => photo[16 * Math.floor(i / 12) + 4 + (i % 12)]);
   const { port1, port2 } = new MessageChannel();
-  port2.postMessage({ order: 0, colors: part, crop: [1, 0, 3, 4] });
+  // One depth map pixel for the 4 × 4 photo, seeing nothing nearer: no cell is hidden (FR-1184).
+  port2.postMessage({ order: 0, colors: part, crop: [1, 0, 3, 4], depth: Float32Array.of(Infinity) });
   await globalThis.onmessage({
     data: {
       kind: 'band',
@@ -753,6 +755,10 @@ test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo
       zRow: 0,
       cam,
       views: [{ order: 0, r: [1, 0, 0, 0, -1, 0, 0, 0, -1], center: [0, 0, 10], box: [3, 8, 0, 8] }],
+      // Every block (one cell at 0.5 m) is the photo's (FR-1185).
+      labels: new Uint16Array(64).fill(1),
+      block: 1,
+      columns: 8,
       across: 1,
       done: new Uint8Array(1),
       last: new Int32Array([0]),
@@ -771,6 +777,250 @@ test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo
   assert.deepEqual([...out], [...expected]);
   // Cell (3, 0) lies a quarter of the way from column 1 (200) to column 2 (0): 150, not the nearest 200.
   assert.equal(out[4 * 3], 150);
+});
+
+test('SPEC 118 FR-1183: the Ortho projection surface keeps an inclined plane and a box, drops a spike and a strip of noise, fills holes inside the footprints only; heights are bilinear', async () => {
+  const { projectionSurface, heightAt } = await import('../apps/web/src/flycam/quality.ts');
+  // 4 m × 3 m at 5 cm, rising 10 cm per metre east and 5 cm per metre south, at cell centres (column, row).
+  const width = 80,
+    height = 60,
+    gsd = 0.05,
+    plane = (x, y) => 50 + 0.1 * x * gsd + 0.05 * y * gsd;
+  const z = Float32Array.from({ length: width * height }, (_, i) => plane(i % width, Math.floor(i / width)));
+  const everywhere = [[0, width, 0, height]];
+  const error = (s, cells) => Math.max(...cells.map((i) => Math.abs(s[i] - z[i])));
+  const all = [...z.keys()];
+  assert.ok(error(projectionSurface(z, width, height, gsd, everywhere), all) < 0.001);
+  // A 2 m spike is dropped and filled from its neighbours, not smeared over them.
+  const spike = z.slice();
+  spike[30 * width + 40] += 2;
+  assert.ok(error(projectionSurface(spike, width, height, gsd, everywhere), all) < 0.001);
+  // Two 0.5 m holes; the footprints reach x < 55 cells only: the west one is filled, the east one stays NoData.
+  const holes = z.slice(),
+    west = [],
+    east = [];
+  for (let y = 20; y < 30; y++)
+    for (let x = 10; x < 20; x++) {
+      holes[y * width + x] = holes[y * width + x + 50] = -9999;
+      west.push(y * width + x);
+      east.push(y * width + x + 50);
+    }
+  const filled = projectionSurface(holes, width, height, gsd, [[0, 55, 0, height]]);
+  assert.ok(error(filled, west) < 0.002, String(error(filled, west)));
+  assert.ok(east.every((i) => filled[i] === -9999));
+  // Cells of the DSM outside the footprints are kept, and the input is left as it was.
+  assert.ok(Math.abs(filled[25 * width + 75] - z[25 * width + 75]) < 0.001 && holes[20 * width + 10] === -9999);
+  // A 1 m strip of noise 4-24 m above the ground, like the helenenschacht road, goes whole (no cell of it is
+  // near the ground, so its median is noise) and takes the ground from its sides.
+  const road = z.slice(),
+    strip = [];
+  let seed = 7;
+  for (let y = 0; y < height; y++)
+    for (let x = 30; x < 50; x++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      road[y * width + x] += 4 + (20 * seed) / 2 ** 32;
+      strip.push(y * width + x);
+    }
+  assert.ok(error(projectionSurface(road, width, height, gsd, everywhere), strip) < 0.05);
+  // A 2 m box 1.5 m high, like the car beside it, keeps its top.
+  const box = z.slice();
+  for (let y = 10; y < 50; y++) for (let x = 20; x < 60; x++) box[y * width + x] += 1.5;
+  assert.ok(Math.abs(projectionSurface(box, width, height, gsd, everywhere)[30 * width + 40] - box[30 * width + 40]) < 0.02);
+  // Bilinear height between cell centres is exact on a plane; beside NoData there is none.
+  for (const [x, y] of [
+    [12.3, 7.8],
+    [0.5, 0.5],
+    [79.5, 59.5],
+    [40, 30.25],
+  ])
+    assert.ok(Math.abs(heightAt(z, width, height, x, y) - plane(x - 0.5, y - 0.5)) < 1e-4, String([x, y]));
+  assert.equal(heightAt(holes, width, height, 10.2, 25.5), -9999);
+  // At the 3.52 cm DEM of helenenschacht at 8 threads (reach 14, stride 3) the 1 m window takes 10 × 10
+  // samples: all of them count, so a 6 m step across the rows drops the same cells as its transpose across
+  // the columns. With 9 × 9 slots its southern rows fell off the buffer.
+  const side = 60,
+    step = (across) => Float32Array.from({ length: side * side }, (_, i) => ((across ? i % side : Math.floor(i / side)) < 27 ? 0 : 6));
+  const rows = projectionSurface(step(false), side, side, 0.035215, []),
+    columns = projectionSurface(step(true), side, side, 0.035215, []);
+  const dropped = (s, transpose) => Array.from({ length: side * side }, (_, i) => s[transpose ? (i % side) * side + Math.floor(i / side) : i] === -9999);
+  assert.ok(dropped(rows).some(Boolean));
+  assert.deepEqual(dropped(rows), dropped(columns, true));
+});
+
+test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing to 1 across a seam; a tall box hides the ground behind it from an oblique photo, another photo fills it, and with none the oblique photo fills it; cells outside every frame stay empty; a steep wall facing a photo does not hide itself', async () => {
+  const { depthMap, hidden } = await import('../apps/web/src/flycam/quality.ts');
+  const posted = (globalThis.workerPosted = []);
+  globalThis.self = globalThis;
+  globalThis.postMessage = (message) => globalThis.workerPosted.push(message);
+  await import('../apps/web/src/flycam/ortho.worker.ts');
+  // 8 m × 8 m at 10 cm with its north-west corner at (0, 8); blocks of 3 cells, 27 to a row.
+  const size = 80,
+    gsd = 0.1,
+    cam = { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    nadir = [1, 0, 0, 0, -1, 0, 0, 0, -1];
+  // Each view: [r, centre, RGB of its whole photo]; labels by block, 1 for the first view.
+  const band = async (z, views, labels) => {
+    const { port1, port2 } = new MessageChannel();
+    for (const [order, [r, center, rgb]] of views.entries())
+      port2.postMessage({
+        order,
+        colors: new Uint8ClampedArray(4 * cam.width * cam.height).map((_, i) => [...rgb, 255][i % 4]),
+        crop: [0, 0, cam.width, cam.height],
+        depth: depthMap(z, size, gsd, 0, 8, [0, size, 0, size], r, center, cam),
+      });
+    posted.length = 0;
+    await globalThis.onmessage({
+      data: {
+        kind: 'band',
+        rows: [0, size],
+        width: size,
+        left: 0,
+        top: 8,
+        gsd,
+        scale: 1,
+        base: [size, size],
+        factor: 1,
+        demWidth: size,
+        z,
+        zRow: 0,
+        cam,
+        views: views.map(([r, center], order) => ({ order, r, center, box: [0, size, 0, size] })),
+        labels,
+        block: 3,
+        columns: 27,
+        across: 1,
+        done: new Uint8Array(1),
+        last: new Int32Array([views.length - 1]),
+        checkpoint: false,
+        ports: [port1],
+      },
+    });
+    port1.close();
+    const out = posted.find((m) => m.band).band;
+    // [R, alpha] of each cell.
+    return Array.from({ length: size * size }, (_, i) => [out[4 * i], out[4 * i + 3]]);
+  };
+  const flat = new Float32Array(size * size);
+  const west = new Uint16Array(27 * 27).map((_, b) => (b % 27 < 13 ? 1 : 2));
+  // Two nadir photos 20 m up, both grey 100: every cell is 100, whatever the two weights.
+  const left = [nadir, [2, 4, 20]],
+    right = [nadir, [6, 4, 20]];
+  const same = await band(flat, [[...left, [100, 100, 100]], [...right, [100, 100, 100]]], west);
+  assert.ok(same.every(([red, alpha]) => red === 100 && alpha === 255));
+  // Grey 100 west of the seam between block columns 12 and 13 (x 3.9 m), 160 east: the 3 × 3 shares of the
+  // second photo, 0, 1/3, 2/3 and 1 at block columns 11 to 14, ramp from cell 34 to 43, so the largest step
+  // between neighbouring cells is a ninth of the 60 a hard seam shows.
+  const seam = (await band(flat, [[...left, [100, 100, 100]], [...right, [160, 160, 160]]], west)).slice(40 * size, 41 * size);
+  assert.deepEqual(seam.slice(33, 45).map(([red]) => red), [100, 100, 107, 113, 120, 127, 133, 140, 147, 153, 160, 160]);
+  assert.ok(seam.every(([red], i) => !i || (red >= seam[i - 1][0] && red - seam[i - 1][0] <= 7)));
+  // A box 1 m wide and 4 m high at x, y 3.5-4.5 m. Photo A (red) looks east 20° from the vertical from (0, 4,
+  // 10 m) and labels every block; the box hides the ground east of it, x 4.5 to about 7.5 m, from A. Photo B
+  // (blue), straight down from 30 m, sees it.
+  const box = flat.map((_, i) => (i % size >= 35 && i % size < 45 && Math.floor(i / size) >= 35 && Math.floor(i / size) < 45 ? 4 : 0));
+  const s = Math.sin((20 * Math.PI) / 180),
+    c = Math.cos((20 * Math.PI) / 180);
+  const a = [[c, 0, s, 0, -1, 0, s, 0, -c], [0, 4, 10], [255, 0, 0]],
+    b = [nadir, [4, 4, 30], [0, 0, 255]],
+    all = new Uint16Array(27 * 27).fill(1);
+  const both = await band(box, [a, b], all),
+    alone = await band(box, [a], all);
+  // [column, row]: x = (column + 0.5) / 10 m, y = 8 - (row + 0.5) / 10 m. West of the box, south of its
+  // shadow, its top and the far corner are A's; x 5, 6 and 7 m east of it are B's. Without B no photo sees them:
+  // A, the only photo covering them, fills them as Agisoft does (FR-1184, owner 19/12/2026), not empty.
+  for (const [col, row] of [
+    [20, 40],
+    [60, 70],
+    [40, 40],
+    [78, 2],
+  ])
+    assert.deepEqual([both[row * size + col], alone[row * size + col]], [[255, 255], [255, 255]], String([col, row]));
+  for (const col of [50, 60, 70]) {
+    assert.deepEqual(both[40 * size + col], [0, 255], String(col));
+    assert.deepEqual(alone[40 * size + col], [255, 255], String(col));
+  }
+  assert.ok(alone.every(([red, alpha]) => red === 255 && alpha === 255));
+  // Photo C straight down from 10 m over x = -3 m frames x -8 to 2 m only: on the box scene with every block
+  // its label, cells west of x 2 m take its grey 7, cells east of it stay empty, hidden fill or not.
+  const edge = await band(box, [[nadir, [-3, 4, 10], [7, 7, 7]]], all);
+  assert.ok(edge.every(([red, alpha], i) => (i % size < 20 ? red === 7 && alpha === 255 : red === 0 && alpha === 0)));
+  // A ray test hides x 4.55-7.45 m (columns 45-74) from A. The 3 × 3 farthest step shrinks the box by one map
+  // pixel, about 0.3 m of ground here: A still colours the far end of the shadow, columns 72-74, and no more.
+  assert.deepEqual(both.slice(40 * size + 45, 40 * size + 75).map(([red]) => red), [...Array(27).fill(0), 255, 255, 255]);
+  assert.ok(both.slice(40 * size + 75, 41 * size).every(([red, alpha]) => red === 255 && alpha === 255));
+  // A wall rising 20 m over x 3.5-4.5 m faces a camera 30 m above x 4 m: its depth changes by metres within
+  // one map pixel, yet no cell of it is hidden (880 were with each pixel's nearest depth alone).
+  const wall = flat.map((_, i) => Math.min(20, Math.max(0, ((i % size) + 0.5) / 10 - 3.5) * 20)),
+    map = depthMap(wall, size, gsd, 0, 8, [0, size, 0, size], nadir, [4, 4, 30], cam);
+  for (let i = 0; i < size * size; i++) {
+    const dx = ((i % size) + 0.5) * gsd - 4,
+      dy = 8 - (Math.floor(i / size) + 0.5) * gsd - 4,
+      d = 30 - wall[i];
+    const u = cam.cx + (dx * cam.focal) / d,
+      v = cam.cy - (dy * cam.focal) / d;
+    assert.ok(!hidden(d, map[Math.floor(v / 8) * 50 + Math.floor(u / 8)]), String(i));
+  }
+});
+
+test('SPEC 118 FR-1185: block labels come out the same every time, every seen block has one, each photo keeps one connected region holding its own nadir point; blocks no photo sees take the best photo covering them', async () => {
+  const { orthoLabels } = await import('../apps/web/src/flycam/quality.ts');
+  // 36 m × 24 m: surface at 20 cm with bumps of ±0.3 m, Ortho at 10 cm, blocks of 3 cells (120 × 80).
+  const width = 180,
+    height = 120,
+    z = Float32Array.from({ length: width * height }, (_, i) => 0.3 * Math.sin((i % width) * 0.2) * Math.cos(Math.floor(i / width) * 0.14));
+  const ortho = { width: 360, height: 240, gsd: 0.1 },
+    cam = { width: 400, height: 300, cx: 200, cy: 150, focal: 400 };
+  // Six nadir photos 12 m apart, 19.6-20.4 m up, turned -3° to 3°: 20 × 15 m footprints that overlap.
+  const views = Array.from({ length: 6 }, (_, k) => {
+    const t = (((k * 7) % 6) - 2.5) * (Math.PI / 450);
+    return {
+      r: [Math.cos(t), Math.sin(t), 0, Math.sin(t), -Math.cos(t), 0, 0, 0, -1],
+      center: [6 + 12 * (k % 3) + 0.3 * (k % 2), 6 + 12 * Math.floor(k / 3) - 0.2 * (k % 3), 20 + 0.4 * ((k % 3) - 1)],
+      box: [0, ortho.width, 0, ortho.height],
+      dem: [0, width, 0, height],
+    };
+  });
+  const labels = orthoLabels(z, width, 0.2, 0, 24, ortho, 3, views, cam);
+  assert.deepEqual(orthoLabels(z, width, 0.2, 0, 24, ortho, 3, views, cam), labels);
+  assert.equal(labels.length, 120 * 80);
+  assert.ok(labels.every((l) => l >= 1 && l <= 6));
+  for (const [k, { center }] of views.entries()) {
+    const own = Math.floor((24 - center[1]) / 0.3) * 120 + Math.floor(center[0] / 0.3);
+    assert.equal(labels[own], k + 1, 'nadir of photo ' + k);
+    // One 4-connected region: a flood fill from the nadir block reaches every block of the label.
+    const seen = new Set([own]);
+    for (const b of seen)
+      for (const n of [b % 120 ? b - 1 : -1, (b + 1) % 120 ? b + 1 : -1, b - 120, b + 120])
+        if (n >= 0 && n < labels.length && labels[n] === k + 1) seen.add(n);
+    assert.equal(seen.size, labels.filter((l) => l === k + 1).length, 'region of photo ' + k);
+  }
+  // FR-1184 (owner 19/12/2026): 8 m × 8 m at 10 cm, a box 1 m wide and 4 m high at x, y 3.5-4.5 m. Photo A looks
+  // east 20° from (0, 4, 10 m) and frames it all; the box hides x 4.5 to about 7.5 m behind it from A. Photo B,
+  // straight down from 10 m over x = -1 m, frames x < 4 m only. No photo sees the shadow: its blocks take A, the
+  // only photo covering them, instead of none. Same labels every time, every block has one, one region each.
+  const size = 80,
+    tall = Float32Array.from({ length: size * size }, (_, i) => (i % size >= 35 && i % size < 45 && Math.floor(i / size) >= 35 && Math.floor(i / size) < 45 ? 4 : 0));
+  const s = Math.sin((20 * Math.PI) / 180),
+    c = Math.cos((20 * Math.PI) / 180),
+    square = { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    grid = { width: size, height: size, gsd: 0.1 };
+  const pair = [
+    { r: [c, 0, s, 0, -1, 0, s, 0, -c], center: [0, 4, 10], box: [0, size, 0, size], dem: [0, size, 0, size] },
+    { r: [1, 0, 0, 0, -1, 0, 0, 0, -1], center: [-1, 4, 10], box: [0, 40, 0, size], dem: [0, 40, 0, size] },
+  ];
+  const shadowed = orthoLabels(tall, size, 0.1, 0, 8, grid, 3, pair, square);
+  assert.deepEqual(orthoLabels(tall, size, 0.1, 0, 8, grid, 3, pair, square), shadowed);
+  // Block (column, row) of x 6 m, y 4 m: in the shadow.
+  assert.equal(shadowed[Math.floor(4 / 0.3) * 27 + Math.floor(6 / 0.3)], 1);
+  assert.ok(shadowed.every((l) => l === 1 || l === 2), JSON.stringify([...new Set(shadowed)]));
+  for (const label of [1, 2]) {
+    const start = shadowed.indexOf(label),
+      seen = new Set([start]);
+    assert.ok(start >= 0, 'label ' + label);
+    for (const b of seen)
+      for (const n of [b % 27 ? b - 1 : -1, (b + 1) % 27 ? b + 1 : -1, b - 27, b + 27])
+        if (n >= 0 && n < shadowed.length && shadowed[n] === label) seen.add(n);
+    assert.equal(seen.size, shadowed.filter((l) => l === label).length, 'region of label ' + label);
+  }
 });
 
 test('SPEC 118 FR-1181: ortho.tif tiles are Deflate (zlib) of the SPEC 116 tiles; readTiff reads Deflate and raw', async () => {
@@ -818,8 +1068,8 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   // helenenschacht as measured in research.md section 3: 5472×3648 photos, native cell, DEM grid.
   const native = 0.010990946763240115,
     base = { left: 610798.3088560272, top: 5277785.852577451, gsd: 0.03323062601876885, width: 3967, height: 4646 };
-  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames) => {
-    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames);
+  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames, surface) => {
+    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames, surface);
     return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
   };
   const low = ortho(2048, 2);
@@ -855,4 +1105,107 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
   assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
   assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
+  // T037: every decoder holds a projection surface copy, the last one the page's: one at Tiết kiệm, where the
+  // helenenschacht cell widens from 1.94 to 2.05 cm; two at 8 threads, where the grid stays native; 5 with a
+  // 10k × 10k DEM at 16 threads, and the cells make room for them.
+  const dem = base.width * base.height;
+  const saving = ortho(2048, 2, undefined, native, 1, dem);
+  assert.deepEqual([saving.held - low.held, saving.grid.width, saving.grid.height, saving.grid.gsd], [4 * dem, 6443, 7546, 0.020460577680313986]);
+  assert.ok(Math.abs((low.cells - saving.cells) * 14 - 4 * dem) < 1, JSON.stringify([low.cells, saving.cells]));
+  assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 8 * dem]);
+  const [plain, heavy] = [0, 1e8].map((surface) => ortho(8192, 16, undefined, native, 1, surface));
+  assert.deepEqual([heavy.decoders, heavy.held - plain.held], [5, 20e8]);
+  assert.ok(Math.abs((plain.cells - heavy.cells) * 14 - 20e8) < 1, JSON.stringify([plain.cells, heavy.cells]));
+  // The 8-thread runs (6 on the i7, so at most 4 frames) on their own DEM, 3671 × 4392 at 3.52 cm, stay native.
+  const n8 = 0.011354111381600038,
+    b8 = { left: 610800.2478043571, top: 5277786.788214405, gsd: 0.03521516959170764, width: 3671, height: 4392 };
+  const eight = orthoBudget(8192, 6, { width: 5472, height: 3648 }, n8, n8, b8, 4, b8.width * b8.height),
+    g8 = scaledGrid(b8, eight.gsd / b8.gsd);
+  assert.deepEqual([eight.gsd, g8.width, g8.height], [n8, 11386, 13622]);
+});
+
+test('SPEC 118 T037: a result that lets its Ortho go keeps a report.json listing only the files left, which opens again', async () => {
+  const { dropOrtho, parseResult } = await import('../apps/web/src/flycam/results.ts');
+  const { createHash } = await import('node:crypto');
+  const sum = async (f) => createHash('sha256').update(Buffer.from(await f.arrayBuffer())).digest('hex');
+  const files = new Map(['sparse.zip', 'dsm.tif', 'dsm.png', 'ortho.png', 'ortho.tif'].map((name) => [name, new File([name], name)]));
+  const grid = { left: 500000, top: 1200000, gsd: 0.05, width: 4, height: 4 };
+  const report = {
+    version: 1,
+    id: 'run',
+    project: 'p',
+    source: 's',
+    status: 'complete',
+    colmap: '4.2.1-wasm',
+    ties: 100,
+    error: 0.5,
+    registered: 2,
+    total: 2,
+    unregistered: [],
+    seconds: 1,
+    config: { mode: 'web', memoryMiB: 2048, side: 960, threads: 2, stage: 'ortho', pairs: 'auto', orthoPixels: 5472 },
+    fit: { mode: 'gps', epsg: 32648 },
+    grid,
+    orthoGrid: { ...grid, gsd: 0.01, width: 20, height: 20 },
+    warnings: [],
+    points: [],
+    cameras: [],
+    files: Object.fromEntries(await Promise.all([...files].map(async ([name, f]) => [name, await sum(f)]))),
+  };
+  files.set('report.json', new File([JSON.stringify(report)], 'report.json'));
+  const kept = dropOrtho({ report, files, local: false, webOrtho: true });
+  // The Blobs leave the Map itself, which web() still holds while the new Ortho runs.
+  assert.equal(kept.files, files);
+  assert.deepEqual([...files.keys()].sort(), ['dsm.png', 'dsm.tif', 'report.json', 'sparse.zip']);
+  assert.equal(kept.webOrtho, false);
+  // Xuất… downloads this report.json; Mở kết quả (load() in HostedFlycam.tsx) parses it and checks every file it lists.
+  const exported = parseResult(await files.get('report.json').text(), { id: 'p', source: 's' });
+  assert.deepEqual(exported, JSON.parse(JSON.stringify(kept.report)));
+  assert.deepEqual(Object.keys(exported.files).sort(), ['dsm.png', 'dsm.tif', 'sparse.zip']);
+  for (const [name, expected] of Object.entries(exported.files)) assert.equal(await sum(files.get(name)), expected, name);
+  assert.equal(exported.orthoGrid, undefined);
+  assert.equal(exported.config.orthoPixels, undefined);
+  // The report the run started from is left whole: a DEM reuse reads it.
+  assert.ok(report.orthoGrid && report.files['ortho.tif'] && report.config.orthoPixels);
+});
+
+test('SPEC 118 FR-1184, T037: Tạo Ortho transfers every decoder its projection surface copy, so the page keeps none', async () => {
+  const { surface } = await import('../apps/web/src/flycam/surface.ts');
+  // Stand-in workers: a transferred buffer is detached, as postMessage does; each answer carries what surface() reads.
+  const decoded = [];
+  globalThis.Worker = class {
+    postMessage(m, transfer) {
+      for (const b of transfer) if (b instanceof ArrayBuffer) structuredClone(b, { transfer: [b] });
+      if (m.kind === 'decode') decoded.push(m.z.byteLength);
+      const data = {
+        raster: () => ({ png: new File([], 'x.png'), tif: new File([], 'x.tif'), low: -1, high: 1, valid: 1 }),
+        surface: () => ({ z: new Float32Array(m.width * m.height), labels: new Uint16Array(1) }),
+        band: () => ({ band: new Uint8ClampedArray(4 * m.width * (m.rows[1] - m.rows[0])) }),
+        decode: () => ({}),
+      }[m.kind]();
+      setTimeout(() => this.onmessage({ data }));
+    }
+    terminate() {}
+  };
+  // 20 m × 20 m of flat ground under one nadir photo from 10 m; 6 threads give 2 decoders.
+  const grid = { left: 0, top: 20, gsd: 0.5, width: 40, height: 40 },
+    z = new Float32Array(1600);
+  const model = {
+    dense: { grid, z, ground: z },
+    geo: { views: [{ index: 0, center: [10, 10, 10], r: { to1DArray: () => [1, 0, 0, 0, -1, 0, 0, 0, -1] } }] },
+    camera: { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    originalSide: 400,
+    points: [[10, 10, 0]],
+    summary: { config: { threads: 6 } },
+  };
+  const report = { fit: { epsg: 32648 }, warnings: [], config: { memoryMiB: 8192 } },
+    files = new Map();
+  try {
+    await surface(model, [{ file: new File([], 'a.jpg') }], true, new AbortController().signal, () => {}, report, files, undefined, { dense: 0, dem: 1, ortho: 4 }, () => {});
+  } finally {
+    delete globalThis.Worker;
+  }
+  // On bff5687 the first decoder's copy went as a clone and stayed on the page: [6400, 0].
+  assert.deepEqual(decoded, [0, 0]);
+  assert.ok(files.has('ortho.tif'));
 });
