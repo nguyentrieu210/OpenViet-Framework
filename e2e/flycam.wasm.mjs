@@ -171,6 +171,9 @@ try {
   assert.ok(full.coverage > 0.3);
   assert.ok(full.dsmRange[0] > 48 && full.dsmRange[1] < 57 && full.dtmRange[0] > 48);
   assert.equal(full.status, 'complete');
+  // SPEC 118 FR-1181: Ortho options scale the native photo cell, not the DEM cell.
+  const native = (r, k) => Math.abs(r.orthoGrid.gsd - k * r.config.nativeGsd) < 1e-9 * r.orthoGrid.gsd;
+  assert.ok(native(full, 1), JSON.stringify([full.grid, full.orthoGrid, full.config.nativeGsd]));
   execFileSync(
     'python',
     [
@@ -193,14 +196,16 @@ try {
         '  i,j=dsm.index(500000+x,1200000+y); win=b[i-4:i+5,j-4:j+5]',
         '  assert win.count()>15 and abs(np.ma.median(win)-z)<0.6,(x,y,z,win.count(),np.ma.median(win))',
         'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
-        ' assert a.crs.to_epsg()==b.crs.to_epsg()==32648 and a.transform==b.transform',
+        ' assert a.crs.to_epsg()==b.crs.to_epsg()==32648 and (a.transform.c,a.transform.f)==(b.transform.c,b.transform.f)',
+        ' assert abs(b.transform.a-' + full.orthoGrid.gsd + ')<1e-9 and b.transform.e==-b.transform.a and b.width==' + full.orthoGrid.width,
         ' assert a.nodata==-9999 and a.read(1,masked=True).count()>100 and np.std(b.read(1))>1 and b.count==4',
         // SPEC 116 FR-1168: 256 px tiles, overviews down to 512 px, same pixels as the PNG.
         ' for f in (a,b):',
         '  n,w,h=0,f.width,f.height',
         '  while max(w,h)>512: n,w,h=n+1,(w+1)//2,(h+1)//2',
         '  assert set(f.block_shapes)=={(256,256)} and len(f.overviews(1))==n>0,(f.block_shapes,f.overviews(1))',
-        '  assert f.profile["tiled"] and f.compression is None',
+        // SPEC 118 FR-1181: the ortho is Deflate compressed, the DSM stays raw.
+        '  assert f.profile["tiled"] and f.compression == (None if f is a else rasterio.enums.Compression.deflate), f.compression',
         ' from PIL import Image',
         ' png=np.asarray(Image.open("ortho.png").convert("RGBA")).transpose(2,0,1); tif=b.read(); seen=tif[3]>0',
         ' assert (tif[3]==png[3]).all() and (tif[:3,seen]==png[:3,seen]).all()',
@@ -300,7 +305,7 @@ try {
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 90000 });
   const coarse = await readReport();
-  assert.equal(coarse.orthoGrid.gsd, gps.grid.gsd * 4);
+  assert.ok(native(coarse, 4) && coarse.config.orthoPixels === 800, JSON.stringify([coarse.orthoGrid, coarse.config]));
   assert.equal(coarse.files['dsm.tif'], half.files['dsm.tif']);
   assert.ok(coarse.demResumed);
   await download('dsm.tif');
@@ -313,7 +318,7 @@ try {
         'import rasterio',
         'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
         ' assert a.crs == b.crs and a.transform.c == b.transform.c and a.transform.f == b.transform.f',
-        ' assert b.transform.a == 2*a.transform.a and b.width == (a.width+1)//2',
+        ' assert abs(b.transform.a - ' + coarse.orthoGrid.gsd + ') < 1e-9 and b.width == ' + coarse.orthoGrid.width,
         ' assert b.read(4).max() == 255',
       ].join('\n'),
     ],
@@ -334,7 +339,7 @@ try {
   const fine = await readReport();
   assert.ok(fine.demResumed && fine.denseResumed && fine.resumed);
   assert.equal(fine.files['dsm.tif'], half.files['dsm.tif']);
-  assert.equal(fine.orthoGrid.gsd, gps.grid.gsd);
+  assert.ok(native(fine, 1));
   assert.notEqual(fine.files['ortho.tif'], coarse.files['ortho.tif']);
   await button('Dựng điểm dày…').click();
   await page.getByLabel('Chất lượng điểm dày').selectOption('640');
@@ -350,11 +355,13 @@ try {
   await step('Tạo DEM');
   await expect(button('Tạo Ortho…')).toBeEnabled({ timeout: 60000 });
   await button('Tạo Ortho…').click();
-  await page.getByLabel('Độ phân giải Ortho').selectOption('0');
+  // SPEC 118 FR-1181: no source-photo option any more; Cao samples the 800 px originals over a 640 px cloud.
+  await expect(page.getByLabel('Độ phân giải Ortho').locator('option')).toHaveText([/^Cao · /, /^Cân bằng · /, /^Nhanh · /]);
+  await page.getByLabel('Độ phân giải Ortho').selectOption('1');
   await button('Tạo Ortho').click();
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   const sourceGrid = await readReport();
-  assert.equal(sourceGrid.config.quality.ortho, 0);
+  assert.ok(sourceGrid.config.quality.ortho === 1 && native(sourceGrid, 1));
   assert.equal(sourceGrid.config.orthoPixels, 800);
   assert.equal(sourceGrid.config.densePixels, 640);
   assert.ok(sourceGrid.orthoGrid.gsd < fast.denseGsd && sourceGrid.demResumed);

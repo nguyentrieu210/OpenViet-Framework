@@ -119,6 +119,27 @@ const unmark = (page) =>
       }),
   );
 
+// SPEC 118 SC-1186: an Ortho tile part as SPEC 117 saved it (no `algo`) in the newest autosave, magenta,
+// on the grid of `width` × `height` cells: the code before SPEC 118 would restore it into the result.
+const oldTiles = (page, width, height) =>
+  page.evaluate(
+    ([width, height]) =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('openviet-flycam-resume-v1');
+        open.onsuccess = () => {
+          const tx = open.result.transaction(['jobs', 'parts'], 'readwrite');
+          tx.objectStore('jobs').getAll().onsuccess = ({ target }) => {
+            const job = target.result.sort((a, b) => b.date - a.date)[0];
+            const data = new Uint8Array(4 * Math.min(256, width) * Math.min(256, height)).map((_, i) => (i % 4 === 1 ? 0 : 255));
+            tx.objectStore('parts').put({ width, height, tiles: [0], data: new Blob([data]) }, [job.id, 'ortho:tiles:0']);
+          };
+          tx.oncomplete = () => (open.result.close(), resolve());
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    [width, height],
+  );
+
 export async function checkResume(origin, root, src, reference) {
   const profile = join(root, 'recovery-browser');
   // SPEC 117: the survey as a web project version 3 (project.json only), its photos in an OPFS folder.
@@ -248,13 +269,15 @@ export async function checkResume(origin, root, src, reference) {
         dense.every((t) => !/(Tìm điểm|Ghép điểm|bình sai)/.test(t)),
       JSON.stringify(dense),
     );
+    await oldTiles(page, reference.orthoGrid.width, reference.orthoGrid.height);
     await listen();
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
-    // Only final Ortho tiles are saved (SPEC 116 FR-1166); the hashes below prove the same product.
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166); the hashes below prove the same product,
+    // so the old tile was dropped and the Ortho computed again (SPEC 118 SC-1186) on the saved DEM.
     assert.ok(
-      ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)),
+      ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)) && ortho.some((t) => t.startsWith('Ortho tính lại theo cách mới')),
       JSON.stringify(ortho),
     );
     await ctx.close();
@@ -281,6 +304,7 @@ export async function checkResume(origin, root, src, reference) {
     const got = JSON.parse(await readFile(await (await wait).path(), 'utf8'));
     const aligned = (r) => JSON.stringify([r.registered, r.total, r.ties, r.cameras, r.fit]);
     assert.equal(aligned(got), aligned(reference));
+    assert.ok(got.demResumed);
     // A photo changed (same size, other bytes) or deleted is named before anything runs; a folder
     // with other bytes is refused; the right folder opens the result again.
     const names = manifest.photos.map((p) => p.name),

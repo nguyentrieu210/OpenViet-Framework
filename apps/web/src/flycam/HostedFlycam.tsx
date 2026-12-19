@@ -189,7 +189,8 @@ function QualityStep({
 }) {
   const [choice, choose] = useState(quality);
   const r = run.report;
-  const spacing = r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
+  // SPEC 118 FR-1181: Ortho options scale the native photo cell, absent before SPEC 118.
+  const spacing = field === 'ortho' ? r.config.nativeGsd : r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
   const title = { dense: 'Dựng điểm dày', dem: 'Tạo DEM', ortho: 'Tạo Ortho' }[field];
   const info = {
     dense: 'Dùng ảnh gốc và vị trí máy ảnh đã căn.',

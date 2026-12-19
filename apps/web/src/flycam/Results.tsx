@@ -269,7 +269,8 @@ export function Report({ run }: { run: Run }) {
           <>
             <dt>Ortho</dt>
             <dd>
-              {r.orthoGrid.width} × {r.orthoGrid.height} · {r.orthoGrid.gsd.toFixed(3)} m/px
+              {r.orthoGrid.width} × {r.orthoGrid.height} ·{' '}
+              {(r.orthoGrid.gsd * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} cm/px
             </dd>
           </>
         )}

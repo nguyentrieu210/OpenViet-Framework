@@ -124,7 +124,7 @@ test('Flycam independent dense intrinsics, grid alignment, partial edges and che
   const cam = { width: 800, height: 600, cx: 400, cy: 300, focal: 720 };
   assert.deepEqual(cameraFor(cam, 3200, 1600), { width: 1600, height: 1200, cx: 800, cy: 600, focal: 1440 });
   assert.equal(cameraFor(cam, 0, 2000), cam);
-  assert.deepEqual(standard, { dense: 1800, dem: 1, ortho: 0 });
+  assert.deepEqual(standard, { dense: 1800, dem: 1, ortho: 1 });
   const low = { width: 960, height: 640, cx: 480, cy: 320, focal: 900 };
   assert.equal(cameraFor(low, 3200, 5472).focal, 3000);
   const texture = new Uint8ClampedArray([
@@ -259,7 +259,7 @@ test('Flycam GeoTIFF is tiled with overviews and reads back, also from a single 
   const { tiff, readTiff } = await import('../src/flycam/quality.ts');
   const grid = { left: 500000, top: 1200000, width: 700, height: 300, gsd: 0.05 };
   const z = Float32Array.from({ length: 700 * 300 }, (_, i) => (i % 7 === 3 ? -9999 : 40 + (i % 1013) / 10));
-  const file = tiff(grid, 32648, z, 'dsm.tif');
+  const file = await tiff(grid, 32648, z, 'dsm.tif');
   const d = new DataView(await file.arrayBuffer());
   const levels = [];
   for (let ifd = d.getUint32(4, true); ifd; ifd = d.getUint32(ifd + 2 + 12 * d.getUint16(ifd, true), true)) {
@@ -287,7 +287,7 @@ test('Flycam GeoTIFF is tiled with overviews and reads back, also from a single 
   assert.deepEqual([3, 703].map((i) => z[i]), [-9999, -9999]);
   assert.ok(Math.abs(second - (z[2] + z[702]) / 2) < 1e-4);
   // A colour ortho below 512 px has no overview.
-  const rgba = tiff({ ...grid, width: 300, height: 20 }, 32648, new Uint8ClampedArray(300 * 20 * 4).fill(9), 'o.tif');
+  const rgba = await tiff({ ...grid, width: 300, height: 20 }, 32648, new Uint8ClampedArray(300 * 20 * 4).fill(9), 'o.tif');
   const o = new DataView(await rgba.arrayBuffer());
   assert.equal(o.getUint32(o.getUint32(4, true) + 2 + 12 * o.getUint16(o.getUint32(4, true), true), true), 0);
   // GeoTIFF of a project saved before SPEC 116: one strip at byte 512.
