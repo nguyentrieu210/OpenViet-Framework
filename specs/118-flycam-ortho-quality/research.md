@@ -206,6 +206,9 @@ Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <lo
 - e2e dừng nếu không thấy tiến trình renderer nào của trình duyệt trong `/proc` sau khi mở trang, hoặc nếu một RSS ghi ra không phải số dương. Trước T014, không có renderer thì `Math.max()` ra −Infinity, JSON ghi null mà e2e vẫn in PASS.
 - **Nạp ảnh** qua ô "Thư mục ảnh" của trang (`setInputFiles` thư mục). Trang đọc ảnh tại chỗ, không chép vào OPFS: chép 2,4 GB vào OPFS sẽ nhân đôi RAM của `/dev/shm` trên i7. Ảnh phải là tệp thật, Playwright bỏ qua liên kết mềm.
 - **Tắt "Tự lưu trên máy"**, để Căn ảnh, điểm dày và DEM ở lại trong trang. Chạy tự động một lần, chất lượng mặc định.
+- **Chuỗi đầy đủ** được đo từ lúc bấm Chạy tự động đến khi trang hết bận. Thời gian là `wall`. RSS đỉnh là VmHWM, đặt lại qua `clear_refs` ngay trước khi bấm. Lượt chờ nút Bình đồ và lượt tải report.json nằm ngoài phép đo.
+  - Trước T016, RSS đỉnh của chuỗi gồm cả lúc mở trang và nạp thư mục ảnh 2,4 GB, còn thời gian gồm cả lượt chờ và lượt tải đó.
+  - Mỗi lần Tạo Ortho cũng đọc RSS đỉnh trước khi tải report.json.
 - **Tạo Ortho… chạy lại 3 lần.** Mỗi lần ghi thời gian bước ortho, RSS đỉnh của tiến trình trang (VmHWM, đặt lại qua `clear_refs` trước mỗi lần), tải 1 phút, `orthoGrid`, `config`, ortho.tif và report.json.
   - Trước mỗi lần, e2e nghỉ 60 giây rồi mới đọc tải 1 phút. Nhờ vậy tải ghi kèm phản ánh phần còn lại của máy, không phải bước vừa chạy của chính e2e.
   - ortho_quality.py chạy sau cả 3 lần, không xen giữa các lần đo giờ. Bản đầu gọi bộ đo (khoảng 1,5 phút, 1–2 lõi) ngay trước lần kế tiếp, nên tải 1,8–2,0 ở cấu hình Tiết kiệm chủ yếu là của chính bộ đo.
@@ -237,6 +240,10 @@ Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <lo
 | ortho_quality (T011–T013) | Độ nét trung vị 0,89, phần còn lại như trên | Độ nét trung vị 0,74, phần còn lại như trên |
 
 Ghi chú về tải, số mảng và lượt đo sáng:
+- **Đo lại chuỗi Tiết kiệm bằng e2e của T016** (19/12 lúc 17:16, qua `flock`, tải lúc bắt đầu 0,62, một lần Tạo Ortho). App 85178bb được dựng lại từ nhánh, vì nhánh không đổi `apps/`, `packages/` hay `crates/`.
+  - Chuỗi 372,1 s (report 372,0 s), RSS đỉnh 3997 MiB. Lượt gốc: 371,9 s (report 371,3 s), 4005 MiB.
+  - Một bản chép tạm của e2e in thêm RSS đỉnh trước lúc đặt lại: mở trang và nạp thư mục ảnh chỉ lên 764 MiB. Ở main, con số 4005 MiB vì vậy đúng là đỉnh của chính chuỗi. Lỗi chỉ làm sai số ở nhánh nào có lúc nạp ảnh cao hơn chuỗi.
+  - Lưới DEM và độ phủ bằng lượt gốc (e2e chạy với `like.json`). ortho.tif giống từng byte lượt gốc, ortho_quality ra đúng số của tệp gốc T015. Tạo Ortho mất 35,16 s, RSS đỉnh 1267 MiB.
 - Tải 2,46 ở lần đầu của 8 luồng vẫn còn một phần của chuỗi đầy đủ 6 luồng ngay trước nó: 60 giây nghỉ chỉ xóa khoảng 63% tải trung bình 1 phút.
 - Cửa sổ phẳng ở Tiết kiệm: 3 cửa sổ trên đường (10,23, 0,68 và 7,72 m²), 2 trên đường hoặc cỏ cắt (0,22 và 0 m²). Ở 8 luồng, ảnh được chọn khác, chỉ 2 cửa sổ phẳng nên số mảng ít.
 - **Đo lại bằng bộ đo T014.** Ảnh, cửa sổ, cửa sổ bị bỏ, cờ phẳng, diện tích và số mảng giống hệt bản T013 ở cả hai cấu hình:

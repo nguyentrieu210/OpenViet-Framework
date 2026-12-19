@@ -130,12 +130,16 @@ try {
   for (const [i, label] of ['Cạnh ảnh (px)', 'Luồng CPU', 'RAM dự kiến (GiB)', 'Cạnh ô xử lý (px)'].entries())
     await dialog.getByLabel(label).fill(String(settings[i]));
   await dialog.getByLabel('Sản phẩm khi chạy tự động').selectOption('gps');
+  // The chain alone: the photo import and page load before it, the checks and download after it, are not part of it.
+  resetPeak();
   const start = Date.now();
   await inDialog('Chạy tự động').click();
   await finished();
+  const wall = (Date.now() - start) / 1000;
+  const fullPeak = peak();
   await expect(button('Bình đồ')).toBeEnabled();
   let report = JSON.parse(await readFile(await download('report.json', profile + '-full.json'), 'utf8'));
-  result.full = { wall: (Date.now() - start) / 1000, rssPeakMiB: peak(), ...pick(report) };
+  result.full = { wall, rssPeakMiB: fullPeak, ...pick(report) };
   console.log('Full', JSON.stringify(result.full));
   const tifs = [];
   for (let i = 1; i <= +runs; i++) {
@@ -147,8 +151,8 @@ try {
     await button('Tạo Ortho…').click();
     await inDialog('Tạo Ortho').click();
     await finished();
-    const next = JSON.parse(await readFile(await download('report.json', profile + '-' + i + '.json'), 'utf8'));
     const rssPeakMiB = peak();
+    const next = JSON.parse(await readFile(await download('report.json', profile + '-' + i + '.json'), 'utf8'));
     // Only Ortho ran again: the DEM is reused and this is a new result.
     assert.ok(next.id !== report.id && next.demResumed && next.status === 'complete', JSON.stringify(next.stages));
     report = next;
