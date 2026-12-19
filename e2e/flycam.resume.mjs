@@ -119,9 +119,9 @@ const unmark = (page) =>
       }),
   );
 
-// SPEC 118 SC-1186: an Ortho tile part as SPEC 118 T030 saved it (`algo: 3`, before the FR-1184 occlusion and
-// FR-1185 block labels; T021 saved 2 and SPEC 117 no `algo`, which take the same path) in the newest autosave,
-// magenta, on the grid of `width` × `height` cells: the code of T030 would restore it into the result.
+// SPEC 118 SC-1186: an Ortho tile part as SPEC 118 T031 saved it (`algo: 4`, before T035 filled the cells no
+// photo sees; T030 saved 3, T021 2 and SPEC 117 no `algo`, which take the same path) in the newest autosave,
+// magenta, on the grid of `width` × `height` cells: the code of T031 would restore it into the result.
 const oldTiles = (page, width, height) =>
   page.evaluate(
     ([width, height]) =>
@@ -132,7 +132,7 @@ const oldTiles = (page, width, height) =>
           tx.objectStore('jobs').getAll().onsuccess = ({ target }) => {
             const job = target.result.sort((a, b) => b.date - a.date)[0];
             const data = new Uint8Array(4 * Math.min(256, width) * Math.min(256, height)).map((_, i) => (i % 4 === 1 ? 0 : 255));
-            tx.objectStore('parts').put({ width, height, algo: 3, tiles: [0], data: new Blob([data]) }, [job.id, 'ortho:tiles:0']);
+            tx.objectStore('parts').put({ width, height, algo: 4, tiles: [0], data: new Blob([data]) }, [job.id, 'ortho:tiles:0']);
           };
           tx.oncomplete = () => (open.result.close(), resolve());
           tx.onabort = () => reject(tx.error);
@@ -322,7 +322,7 @@ export async function checkResume(origin, root, src, reference) {
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
-    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 4 tiles come back, and the hashes
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 5 tiles come back, and the hashes
     // below prove the same product.
     assert.ok(
       ortho.some((t) => t.startsWith('Khôi phục Ortho · ')) && ortho.every((t) => !/(Ortho tính lại|Dựng điểm dày)/.test(t)),
@@ -502,7 +502,7 @@ export async function checkResume(origin, root, src, reference) {
     assert.deepEqual(errors, []);
     assert.deepEqual(uploads, []);
     console.log(
-      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (algo 3 tiles redone, algo 4 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif (refused for another ortho.png), changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
+      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (algo 4 tiles redone, algo 5 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif (refused for another ortho.png), changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
     );
   } catch (e) {
     if (!page.isClosed()) console.log((await page.locator('body').innerText()).slice(0, 700), errors);

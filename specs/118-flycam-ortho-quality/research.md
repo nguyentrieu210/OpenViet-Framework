@@ -789,3 +789,37 @@ Rà PR #93 nêu hai lỗi quan trọng và bốn nit. Cả sáu đều đúng kh
 - **Bình đồ cũ khi Tạo Ortho lại bị dừng:** không còn trong phiên (hệ quả của sửa NotReadableError). Giữ được nó thì phải để bình đồ ra đĩa (OPFS) thay vì Blob trong bộ nhớ; chưa làm.
 - **Rừng:** như T031.
 - **Chờ chủ dự án** (từ T030): lệch FR-1183 và cách đọc vế Tiết kiệm của SC-1182.
+
+### Quyết định của chủ dự án (19/12/2026)
+Chủ dự án duyệt bốn điểm còn chờ từ T030–T032. spec.md và plan.md ghi lại ở T035.
+1. **SC-1184:** giữ ≤ 3/255 ở Tiết kiệm. Ở 8 luồng, mức đo sau T032 (3,29) được nhận cho đợt phát hành này. Làm mượt đường nối thêm (bù sáng theo từng ảnh, dải trộn rộng hơn) để một spec sau: dòng T036 trong tasks.md, chưa đánh dấu.
+2. **SC-1182 viết lại:** trung vị độ nét trên các cửa sổ chung với main 6c5a747 không thấp hơn của main quá 10%, ở cả hai cấu hình (Tiết kiệm và 8 luồng), đo bằng ortho_quality METHOD 4 trên ≥ 12 cửa sổ. Bỏ hai vế "≥ 0,8" và "≥ 2 lần main".
+3. **FR-1184 đổi:** ô mà mọi ảnh phủ nó đều thấy bị che, hoặc đáy hố của bề mặt chiếu không ảnh nào thấy, không để trống nữa. Ô đó lấy màu từ ảnh phủ nó có điểm cao nhất, bỏ qua che khuất, như Agisoft, để rừng hết lỗ trống. Ô ngoài mọi khung ảnh vẫn để trống. Làm ở T035.
+4. **Lệch FR-1183** (bỏ cả cửa sổ 1 m có MAD > 0,5 m) được nhận.
+
+### Đã đổi (T035)
+- **Nhãn khối** (`orthoLabels`):
+  - Khối mà có ảnh thấy tâm khối thì chọn như T031.
+  - Khối mà các ảnh khung có chứa tâm khối đều bị che ở đó thì nhận ảnh có `viewScore` cao nhất trong số đó, bỏ qua che khuất. Bằng điểm thì ảnh đứng trước theo thứ tự máy ảnh thắng.
+  - Khối này giữ nhãn qua bốn lượt làm mượt. Luật 0,9 so với điểm của ảnh thấy khối, mà ở khối này không ảnh nào thấy.
+  - Khối nằm ngoài mọi khung ảnh, hoặc bề mặt chiếu không có cao độ ở tâm, vẫn mang nhãn 0.
+- **Màu** (dải chiếu trong ortho.worker.ts): mỗi ô lấy màu theo ba bậc.
+  1. Các ảnh có nhãn quanh ô và thấy ô: trộn như T031, trọng số tổng 1.
+  2. Không ảnh có nhãn nào thấy ô: ảnh thấy ô có điểm cao nhất, như T031.
+  3. Không ảnh nào thấy ô: ảnh có khung chứa ô có điểm cao nhất, bỏ qua che khuất. Ở T031, ô này để trống.
+  - Bậc 2 và 3 dùng chung mảng `weights` như trước: một ảnh thấy ô xếp hạng 2 + điểm, một ảnh chỉ có khung chứa ô xếp hạng bằng điểm. Không thêm byte mỗi ô.
+  - Ô ngoài mọi khung ảnh, hoặc nơi bề mặt chiếu trống, vẫn để trống.
+  - Thứ tự máy ảnh và tiêu chí bằng điểm giữ như cũ, nên kết quả vẫn xác định. Ô khôi phục từ phần đã lưu không đổi được màu của ô khác.
+- **`algo: 5`.** Ô Ortho lưu mới ghi `algo: 5`. Phần `algo: 4` (T031, T032) hoặc cũ hơn bị bỏ, Ortho tính lại trên DEM đã lưu, Nhật ký ghi "Ortho tính lại theo cách mới". e2e resume nay tiêm một phần `algo: 4`.
+- **Unit** (scripts/flycam.test.mjs):
+  - Hộp cao 4 m, chỉ có ảnh A nghiêng 20°: phía sau hộp nay lấy màu A (đỏ), không còn trống. Trên bản trước T035, ô x 5, 6, 7 m ra `[0, 0]`.
+  - Ảnh C nhìn thẳng chỉ có khung tới x = 2 m: ô phía tây có màu C, ô phía đông để trống. Phép kiểm này là chốt chặn, đạt cả trên bản trước T035.
+  - Nhãn trên cảnh hộp: ảnh A nghiêng phủ cả lưới, ảnh B nhìn thẳng chỉ có khung tới x = 4 m. Khối trong bóng hộp nhận nhãn A. Mọi khối có nhãn, hai lần chạy ra cùng nhãn, mỗi nhãn là một vùng liền (4 hướng). Trên bản trước T035, các khối trong bóng mang nhãn 0.
+  - Trọng số tổng 1 và dải chuyển ở đường nối: giữ nguyên ca của T031 (hai ảnh cùng xám 100, đường nối 100 | 160), vẫn đạt.
+
+### Xuất nhãn cho bộ đo (T033)
+- e2e `flycam.ortho.mjs` mở trang với `?orthoLabels`. Sau mỗi lần Tạo Ortho, nếu trang có `window.flycamOrthoLabels`, e2e lưu mảng nhãn thành `<profile>-<lần>-labels.json`.
+- Khi đo, một đoạn Python trong e2e (rasterio) đổi mảng đó thành GeoTIFF nhãn trên lưới ortho.tif: mỗi nhãn khối lặp trên B × B ô, cùng phép biến đổi và hệ tọa độ, 0 là trống. Tệp này đi vào `ortho_quality.py --labels`.
+- Bản dựng không có nhãn (main) được đo không có `--labels`, như trước.
+- Thử trên mảng nhãn Tiết kiệm của T032 (240.090 khối, B = 15) với một GeoTIFF rỗng cùng lưới: tệp nhãn cùng lưới và cùng phép biến đổi, mỗi khối mang đúng nhãn của mảng.
+- Dòng PASS của e2e in thêm bậc sáng đường nối trung vị.

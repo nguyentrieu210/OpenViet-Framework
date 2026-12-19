@@ -20,10 +20,11 @@ Lệnh trên của SPEC 116 dùng chung cho mọi cụm Flycam.
 |---|---|---|
 | do | T010 | `tools/flycam/ortho_quality.py` (mới), `tools/flycam/test_ortho_quality.py` (mới), `e2e/flycam.ortho.mjs` (mới), research.md mục Cụm do |
 | mau | T020–T021 | `apps/web/src/flycam/surface.ts`, `ortho.worker.ts`, `quality.ts`, `browser.ts`, `Settings.tsx`, `Results.tsx`, `HostedFlycam.tsx` (chỉ chỗ đọc chất lượng cũ), `viewer/RasterView.tsx` (nếu cần đọc tệp nén), `scripts/flycam.test.mjs`, `e2e/flycam.resume.mjs`, research.md mục Cụm mau |
-| ghep | T030–T031 | `apps/web/src/flycam/quality.ts`, `surface.ts`, `ortho.worker.ts`, `scripts/flycam.test.mjs`, `e2e/flycam.ortho.mjs` (chỉ thêm chỉ số nếu cần), research.md mục Cụm ghep |
+| ghep | T030–T035 | `apps/web/src/flycam/quality.ts`, `surface.ts`, `ortho.worker.ts`, `HostedFlycam.tsx` (T032), `scripts/flycam.test.mjs`, `e2e/flycam.ortho.mjs` (xuất nhãn khối cho bộ đo, T033), `e2e/flycam.resume.mjs`, `e2e/flycam.wasm.mjs` (T032), research.md mục Cụm ghep |
 
 - Mỗi cụm chỉ sửa dòng task của mình trong tasks.md và mục của mình trong research.md.
 - Không sửa spec.md hay plan.md. Khoảng trống mới thì ghi thành task riêng.
+  - Ngoại lệ: quyết định của chủ dự án ngày 19/12/2026 (SC-1182, SC-1184, FR-1183, FR-1184) được ghi vào spec.md và plan.md ở T035.
 
 ## Thiết kế gợi ý cho cụm do
 - **Cách chọn ảnh mẫu:**
@@ -78,11 +79,13 @@ Lệnh trên của SPEC 116 dùng chung cho mọi cụm Flycam.
 - **Che khuất:**
   - Mỗi ảnh chiếu các ô của bề mặt (ở lưới DEM) vào một bộ đệm chiều sâu cỡ 1/8 ảnh, giữ chiều sâu nhỏ nhất.
   - Ô Ortho bị che khi chiều sâu của nó > chiều sâu đệm × 1,02 + 0,1 m.
+  - Ô không ảnh nào thấy (bị che với mọi ảnh phủ nó, hoặc đáy hố của bề mặt) lấy màu ảnh phủ có điểm cao nhất, bỏ qua che khuất. Ô ngoài mọi khung ảnh để trống (chủ dự án duyệt 19/12/2026, T035).
   - Kiểm thử: hộp cao trên mặt phẳng, camera nghiêng, phía sau hộp không lấy màu từ camera đó.
 - **Nhãn theo khối:**
   - Khối B×B ô, với B sao cho khoảng 30 cm.
   - Điểm của ảnh tại tâm khối = cos góc tia so với phương đứng × (1 − khoảng cách tới tâm ảnh / nửa đường chéo), bằng 0 nếu bị che hoặc ra ngoài ảnh.
   - Làm mượt nhãn vài lượt: một khối nhận nhãn phổ biến nhất trong 3×3 nếu điểm của nhãn đó ≥ 0,9 × điểm cao nhất của khối.
+  - Khối không ảnh nào thấy nhận ảnh phủ có điểm cao nhất, bỏ qua che khuất, và giữ nhãn đó qua các lượt làm mượt (T035).
   - Kiểm thử: nhãn xác định, và vùng liền sau khi làm mượt.
 - **Trọng số màu:**
   - Trường trọng số mỗi ảnh ở mức khối: 1 nếu đúng nhãn, 0 nếu không. Làm mờ 3×3 khối rồi nội suy song tuyến về ô.
@@ -91,7 +94,7 @@ Lệnh trên của SPEC 116 dùng chung cho mọi cụm Flycam.
 - **Chạy tiếp:**
   - Nhãn tính xong trước bước màu.
   - Ô vẫn "xong" sau camera cuối cùng chạm tới, như SPEC 116.
-  - Phần ô lưu ghi `algo: 3`.
+  - Phần ô lưu ghi phiên bản thuật toán: `algo: 3` (T030), 4 (T031), 5 (T035). Phần khác phiên bản khiến Ortho tính lại.
 
 ## Đo
 - **Máy:** mọi số đo trên i7 dùng `nice -n 10` và `withchrome`.

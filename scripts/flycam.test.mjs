@@ -847,7 +847,7 @@ test('SPEC 118 FR-1183: the Ortho projection surface keeps an inclined plane and
   assert.deepEqual(dropped(rows), dropped(columns, true));
 });
 
-test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing to 1 across a seam; a tall box hides the ground behind it from an oblique photo, another photo fills it, and with none it stays empty; a steep wall facing a photo does not hide itself', async () => {
+test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing to 1 across a seam; a tall box hides the ground behind it from an oblique photo, another photo fills it, and with none the oblique photo fills it; cells outside every frame stay empty; a steep wall facing a photo does not hide itself', async () => {
   const { depthMap, hidden } = await import('../apps/web/src/flycam/quality.ts');
   const posted = (globalThis.workerPosted = []);
   globalThis.self = globalThis;
@@ -925,7 +925,8 @@ test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing
   const both = await band(box, [a, b], all),
     alone = await band(box, [a], all);
   // [column, row]: x = (column + 0.5) / 10 m, y = 8 - (row + 0.5) / 10 m. West of the box, south of its
-  // shadow, its top and the far corner are A's; x 5, 6 and 7 m east of it are B's, or empty without B.
+  // shadow, its top and the far corner are A's; x 5, 6 and 7 m east of it are B's. Without B no photo sees them:
+  // A, the only photo covering them, fills them as Agisoft does (FR-1184, owner 19/12/2026), not empty.
   for (const [col, row] of [
     [20, 40],
     [60, 70],
@@ -935,8 +936,13 @@ test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing
     assert.deepEqual([both[row * size + col], alone[row * size + col]], [[255, 255], [255, 255]], String([col, row]));
   for (const col of [50, 60, 70]) {
     assert.deepEqual(both[40 * size + col], [0, 255], String(col));
-    assert.deepEqual(alone[40 * size + col], [0, 0], String(col));
+    assert.deepEqual(alone[40 * size + col], [255, 255], String(col));
   }
+  assert.ok(alone.every(([red, alpha]) => red === 255 && alpha === 255));
+  // Photo C straight down from 10 m over x = -3 m frames x -8 to 2 m only: on the box scene with every block
+  // its label, cells west of x 2 m take its grey 7, cells east of it stay empty, hidden fill or not.
+  const edge = await band(box, [[nadir, [-3, 4, 10], [7, 7, 7]]], all);
+  assert.ok(edge.every(([red, alpha], i) => (i % size < 20 ? red === 7 && alpha === 255 : red === 0 && alpha === 0)));
   // A ray test hides x 4.55-7.45 m (columns 45-74) from A. The 3 × 3 farthest step shrinks the box by one map
   // pixel, about 0.3 m of ground here: A still colours the far end of the shadow, columns 72-74, and no more.
   assert.deepEqual(both.slice(40 * size + 45, 40 * size + 75).map(([red]) => red), [...Array(27).fill(0), 255, 255, 255]);
@@ -955,7 +961,7 @@ test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing
   }
 });
 
-test('SPEC 118 FR-1185: block labels come out the same every time, every seen block has one, each photo keeps one connected region holding its own nadir point', async () => {
+test('SPEC 118 FR-1185: block labels come out the same every time, every seen block has one, each photo keeps one connected region holding its own nadir point; blocks no photo sees take the best photo covering them', async () => {
   const { orthoLabels } = await import('../apps/web/src/flycam/quality.ts');
   // 36 m × 24 m: surface at 20 cm with bumps of ±0.3 m, Ortho at 10 cm, blocks of 3 cells (120 × 80).
   const width = 180,
@@ -986,6 +992,34 @@ test('SPEC 118 FR-1185: block labels come out the same every time, every seen bl
       for (const n of [b % 120 ? b - 1 : -1, (b + 1) % 120 ? b + 1 : -1, b - 120, b + 120])
         if (n >= 0 && n < labels.length && labels[n] === k + 1) seen.add(n);
     assert.equal(seen.size, labels.filter((l) => l === k + 1).length, 'region of photo ' + k);
+  }
+  // FR-1184 (owner 19/12/2026): 8 m × 8 m at 10 cm, a box 1 m wide and 4 m high at x, y 3.5-4.5 m. Photo A looks
+  // east 20° from (0, 4, 10 m) and frames it all; the box hides x 4.5 to about 7.5 m behind it from A. Photo B,
+  // straight down from 10 m over x = -1 m, frames x < 4 m only. No photo sees the shadow: its blocks take A, the
+  // only photo covering them, instead of none. Same labels every time, every block has one, one region each.
+  const size = 80,
+    tall = Float32Array.from({ length: size * size }, (_, i) => (i % size >= 35 && i % size < 45 && Math.floor(i / size) >= 35 && Math.floor(i / size) < 45 ? 4 : 0));
+  const s = Math.sin((20 * Math.PI) / 180),
+    c = Math.cos((20 * Math.PI) / 180),
+    square = { width: 400, height: 400, cx: 200, cy: 200, focal: 400 },
+    grid = { width: size, height: size, gsd: 0.1 };
+  const pair = [
+    { r: [c, 0, s, 0, -1, 0, s, 0, -c], center: [0, 4, 10], box: [0, size, 0, size], dem: [0, size, 0, size] },
+    { r: [1, 0, 0, 0, -1, 0, 0, 0, -1], center: [-1, 4, 10], box: [0, 40, 0, size], dem: [0, 40, 0, size] },
+  ];
+  const shadowed = orthoLabels(tall, size, 0.1, 0, 8, grid, 3, pair, square);
+  assert.deepEqual(orthoLabels(tall, size, 0.1, 0, 8, grid, 3, pair, square), shadowed);
+  // Block (column, row) of x 6 m, y 4 m: in the shadow.
+  assert.equal(shadowed[Math.floor(4 / 0.3) * 27 + Math.floor(6 / 0.3)], 1);
+  assert.ok(shadowed.every((l) => l === 1 || l === 2), JSON.stringify([...new Set(shadowed)]));
+  for (const label of [1, 2]) {
+    const start = shadowed.indexOf(label),
+      seen = new Set([start]);
+    assert.ok(start >= 0, 'label ' + label);
+    for (const b of seen)
+      for (const n of [b % 27 ? b - 1 : -1, (b + 1) % 27 ? b + 1 : -1, b - 27, b + 27])
+        if (n >= 0 && n < shadowed.length && shadowed[n] === label) seen.add(n);
+    assert.equal(seen.size, shadowed.filter((l) => l === label).length, 'region of label ' + label);
   }
 });
 

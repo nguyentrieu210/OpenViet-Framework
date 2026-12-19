@@ -178,9 +178,11 @@ export function viewScore(dx: number, dy: number, dz: number, u: number, v: numb
  * SPEC 118 FR-1185: the photo each block of `block` × `block` Ortho cells takes its colour from, as camera
  * order + 1 (0: none), by rows of ceil(ortho width / block). A photo scores viewScore at the block centre on
  * the surface, 0 when hidden there (FR-1184) or outside its frame; the best wins, the first in camera order on
- * a tie. Four passes then give each block the most common label of its 3 × 3 (the first in camera order on a
- * tie) when that photo scores at least 0.9 × the block's best, so regions stay whole. A pure function of the
- * surface and the cameras: resumed tiles cannot change it. `views[i].box` in Ortho cells, `.dem` in surface cells.
+ * a tie. A block no photo sees takes the best-scoring photo that frames it, hidden or not, and keeps it (FR-1184,
+ * owner 19/12/2026). Four passes then give each seen block the most common label of its 3 × 3 (the first in
+ * camera order on a tie) when that photo scores at least 0.9 × the block's best, so regions stay whole. A pure
+ * function of the surface and the cameras: resumed tiles cannot change it. `views[i].box` in Ortho cells, `.dem`
+ * in surface cells.
  */
 export function orthoLabels(
   z: Float32Array,
@@ -202,6 +204,7 @@ export function orthoLabels(
     for (let bx = 0; bx < columns; bx++)
       heights[by * columns + bx] = heightAt(z, width, z.length / width, (bx + 0.5) * block * k, (by + 0.5) * block * k);
   const best = new Float32Array(columns * rows),
+    covered = new Float32Array(columns * rows),
     labels = new Uint16Array(columns * rows),
     scores: { x: number; y: number; w: number; s: Float32Array }[] = [];
   const dw = Math.ceil(cam.width / DEPTH_STEP);
@@ -228,8 +231,15 @@ export function orthoLabels(
       const u = cam.cx + ((dx * r00 + dy * r01 + dz * r02) * cam.focal) / d,
         t = cam.cy + ((dx * r10 + dy * r11 + dz * r12) * cam.focal) / d;
       if (!(u >= 0 && u < cam.width && t >= 0 && t < cam.height)) continue;
-      if (hidden(d, map[Math.floor(t / DEPTH_STEP) * dw + Math.floor(u / DEPTH_STEP)])) continue;
-      s[i] = viewScore(dx, dy, dz, u, t, cam.width, cam.height);
+      const score = viewScore(dx, dy, dz, u, t, cam.width, cam.height);
+      if (hidden(d, map[Math.floor(t / DEPTH_STEP) * dw + Math.floor(u / DEPTH_STEP)])) {
+        if (!best[b] && score > covered[b]) {
+          covered[b] = score;
+          labels[b] = order + 1;
+        }
+        continue;
+      }
+      s[i] = score;
       if (s[i] > best[b]) {
         best[b] = s[i];
         labels[b] = order + 1;
@@ -247,7 +257,7 @@ export function orthoLabels(
     for (let by = 0; by < rows; by++)
       for (let bx = 0; bx < columns; bx++) {
         const b = by * columns + bx;
-        if (!now[b]) continue;
+        if (!best[b]) continue;
         const count = new Map<number, number>();
         for (let j = Math.max(0, by - 1); j <= Math.min(rows - 1, by + 1); j++)
           for (let i = Math.max(0, bx - 1); i <= Math.min(columns - 1, bx + 1); i++)

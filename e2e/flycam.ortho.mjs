@@ -1,7 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { loadavg } from 'node:os';
@@ -18,7 +18,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // the timed runs tools/flycam/ortho_quality.py measures them (on the windows of like.json if given,
 // else of the first run). With like.json the base's <profile>.json must sit next to it: the DEM grid
 // and coverage must match it, or main and branch orthos would rest on different alignments. Writes
-// <out>/<profile>.json and prints it.
+// <out>/<profile>.json and prints it. The page opens with ?orthoLabels: a build that labels blocks (SPEC 118
+// FR-1185) leaves them on window.flycamOrthoLabels, saved as <profile>-<run>-labels.json and measured as a
+// label GeoTIFF with --labels for the seam step (SC-1184); a build without them is measured without.
 const [dist, photos, out, profile, runs = '3', like] = process.argv.slice(2);
 // SPEC 116 measured 8 threads as custom 1800 px, 8 threads, 8 GiB, tile 768; the user's run was Tiết kiệm with 2 GiB.
 // colmap-wasm defaultWorkers() caps the pool at 6, so the high report reads 6 threads.
@@ -115,8 +117,23 @@ const pick = (r) => ({
   warnings: r.warnings,
 });
 const result = { profile, settings, photos: count, load: loadavg()[0], runs: [] };
+// SC-1184: block labels as a label GeoTIFF on the ortho.tif grid, each label over its block × block cells, 0 none.
+const LABELS = `
+import json, sys
+import numpy as np, rasterio
+tif, js, out = sys.argv[1:]
+d = json.load(open(js))
+with rasterio.open(tif) as src:
+    prof = dict(driver='GTiff', width=src.width, height=src.height, count=1, dtype='uint16', crs=src.crs,
+                transform=src.transform, compress='deflate', tiled=True, blockxsize=256, blockysize=256)
+assert (d['width'], d['height']) == (prof['width'], prof['height']), 'labels do not match the ortho grid'
+b = d['block']
+lab = np.array(d['labels'], np.uint16).reshape(-1, d['columns'])
+with rasterio.open(out, 'w', **prof) as dst:
+    dst.write(np.repeat(np.repeat(lab, b, 0), b, 1)[: prof['height'], : prof['width']], 1)
+`;
 try {
-  await page.goto(origin + '/flycam.html');
+  await page.goto(origin + '/flycam.html?orthoLabels');
   // Math.max() over no renderer is -Infinity, which JSON writes as null.
   assert.ok(renderers().length > 0, 'no renderer process of this browser in /proc');
   await page.getByLabel('Thư mục ảnh', { exact: true }).setInputFiles(photos);
@@ -157,6 +174,11 @@ try {
     assert.ok(next.id !== report.id && next.demResumed && next.status === 'complete', JSON.stringify(next.stages));
     report = next;
     tifs.push(await download('ortho.tif', profile + '-' + i + '.tif'));
+    const labels = await page.evaluate(() => {
+      const l = window.flycamOrthoLabels;
+      return l && { ...l, labels: Array.from(l.labels) };
+    });
+    if (labels) writeFileSync(join(out, profile + '-' + i + '-labels.json'), JSON.stringify(labels));
     const run = { load, orthoSeconds: report.stages.find((s) => s.name === 'ortho')?.seconds, rssBeforeMiB: before, rssPeakMiB, ...pick(report) };
     result.runs.push(run);
     console.log('Ortho', i, JSON.stringify({ load, orthoSeconds: run.orthoSeconds, rssPeakMiB, orthoGrid: report.orthoGrid }));
@@ -165,9 +187,13 @@ try {
   for (const [n, run] of result.runs.entries()) {
     const q = join(out, profile + '-' + (n + 1) + '-quality.json');
     const base = like ?? (n ? join(out, profile + '-1-quality.json') : undefined);
+    const labels = join(out, profile + '-' + (n + 1) + '-labels.json'),
+      raster = labels.replace(/json$/, 'tif');
     // A failed measurement must not lose the timed runs: it is kept and fails the check at the end.
     try {
-      execFileSync('python', ['tools/flycam/ortho_quality.py', tifs[n], photos, '--out', q, '--crops', join(out, profile + '-' + (n + 1) + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
+      const seams = existsSync(labels);
+      if (seams) execFileSync('python', ['-c', LABELS, tifs[n], labels, raster], { stdio: 'inherit' });
+      execFileSync('python', ['tools/flycam/ortho_quality.py', tifs[n], photos, '--out', q, '--crops', join(out, profile + '-' + (n + 1) + '-crops'), ...(base ? ['--like', base] : []), ...(seams ? ['--labels', raster] : [])], { stdio: 'inherit' });
       const measured = JSON.parse(await readFile(q, 'utf8'));
       const was = base ? JSON.parse(await readFile(base, 'utf8')) : { photos: [], crops: [] };
       run.quality = measured.summary;
@@ -199,7 +225,7 @@ try {
   assert.ok(result.runs.every((r) => r.quality.windows >= MIN_WINDOWS && !r.quality.missing?.length), 'ortho_quality measured fewer than ' + MIN_WINDOWS + ' windows (SC-1182), or lost windows the base measured: ' + JSON.stringify(result.runs.map((r) => [r.quality.windows, r.quality.missing?.length ?? 0])));
   assert.ok(result.runs.every((r) => !r.failed.length && !r.changed.length), 'photos whose measurement failed, or unreadable unlike the base: ' + JSON.stringify(result.runs.map((r) => [r.failed, r.changed])));
   assert.ok(result.runs.every((r) => !r.unwritten.length), 'crop PNGs not written: ' + JSON.stringify(result.runs.map((r) => r.unwritten)));
-  console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
+  console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2, r.quality.seam_step_median])));
 } catch (e) {
   console.log(await status.innerText().catch(() => ''), errors);
   throw e;

@@ -133,8 +133,9 @@ async function band(m: Band) {
     demRows = z.length / demWidth,
     blockRows = labels.length / columns,
     mapWidth = Math.ceil(camWidth / DEPTH_STEP);
-  // SPEC 118 FR-1185: weights > 0 sum the label photos blended into a cell so far; < 0 is minus the score of
-  // the best other photo, whose colour stands where no label photo sees the cell (FR-1184).
+  // SPEC 118 FR-1185: weights > 0 sum the label photos blended into a cell so far; < 0 is minus the rank of the
+  // best other photo, whose colour stands where no label photo sees the cell: 2 + its score where it sees the
+  // cell, its score where it only frames it (FR-1184, owner 19/12/2026: no cell inside a frame stays empty).
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
     weights = new Float32Array(width * (r1 - r0)),
     color = new Uint8ClampedArray(4);
@@ -211,8 +212,8 @@ async function band(m: Band) {
           const y = v0 + ((dx * r10 + dy * r11 + dz * r12) * focal) / depth;
           if (!(u >= 0 && u < camWidth && y >= 0 && y < camHeight)) continue;
           // SPEC 118 FR-1184: a nearer part of the surface hides the cell from this photo.
-          if (hidden(depth, map[Math.floor(y / DEPTH_STEP) * mapWidth + Math.floor(u / DEPTH_STEP)])) continue;
-          if (f) {
+          const seen = !hidden(depth, map[Math.floor(y / DEPTH_STEP) * mapWidth + Math.floor(u / DEPTH_STEP)]);
+          if (f && seen) {
             // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
             sampleColor(colors, sw, sh, u - sx, y - sy, color, 0);
             // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
@@ -221,9 +222,9 @@ async function band(m: Band) {
               out[4 * j + c] = before ? out[4 * j + c] + ((color[c] - out[4 * j + c]) * f) / (before + f) : color[c];
             weights[j] = before + f;
           } else {
-            const score = viewScore(dx, dy, dz, u, y, camWidth, camHeight);
-            if (score <= -weights[j]) continue;
-            weights[j] = -score;
+            const rank = viewScore(dx, dy, dz, u, y, camWidth, camHeight) + (seen ? 2 : 0);
+            if (weights[j] > 0 || rank <= -weights[j]) continue;
+            weights[j] = -rank;
             sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
           }
           out[4 * j + 3] = 255;

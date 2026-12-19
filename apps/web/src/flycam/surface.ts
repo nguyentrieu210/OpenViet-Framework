@@ -282,8 +282,9 @@ export async function surface(
       'ortho:tiles:',
     );
     // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface; 4: FR-1184 occlusion
-    // and FR-1185 block labels and blending) are dropped and Ortho starts over on the same DEM.
-    const fresh = saved.every((part) => part.algo === 4);
+    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035) are dropped and Ortho starts
+    // over on the same DEM.
+    const fresh = saved.every((part) => part.algo === 5);
     if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });
     for (const part of fresh ? saved : []) {
       const ok =
@@ -420,7 +421,7 @@ export async function surface(
                   return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, algo: 4, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    { width, height, algo: 5, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
                     false,
