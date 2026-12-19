@@ -88,6 +88,8 @@ const rss = () => Math.max(...renderers().map((pid) => mib(pid, 'VmRSS')));
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
+// SPEC 118 T039: with Tự lưu off, Tạo Ortho over the shown Ortho asks first; the measured runs go on.
+page.on('dialog', (d) => d.accept());
 const button = (name) => page.getByRole('button', { name, exact: true });
 const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
 const status = page.locator('.fly-status');

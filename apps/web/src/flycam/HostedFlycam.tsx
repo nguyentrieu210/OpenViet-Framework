@@ -35,7 +35,7 @@ import { native, type Progress } from './desktop';
 import { defaults, filesByName, openProject, saveProject, type Params, type Profile, type Snapshot } from './project';
 import { QualitySelect, Settings, type Stage } from './Settings';
 import { quickOff } from './quick';
-import { original, type Quality } from './quality';
+import { changedParts, original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
 import { dropOrtho, parseResult, type Run } from './results';
@@ -237,6 +237,8 @@ type Log = { time: string; text: string };
 function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string }) {
   const workbench = useContext(WorkbenchContext);
   const checkpoint = useRef<Job | undefined>(undefined);
+  // SPEC 118 T039: the report id of the run whose result the checkpoint's autosave holds.
+  const stored = useRef<string | undefined>(undefined);
   const [autoSave, setAutoSave] = useState(!native);
   // SPEC 117 FR-1172, FR-1174: photo bytes are copied only when asked.
   const [copy, setCopy] = useState(false),
@@ -542,6 +544,27 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   }
   async function web(launch: Phase, restore?: Job, choice?: Quality, chosen?: Found[]) {
     if (busy) return;
+    // SPEC 118 T039: a run that builds a new Ortho lets the shown one go (T032, T038), so a stop or failure loses it.
+    // Not asked where the autosave holds the shown run at the same quality: neither begin() nor surface() replaces
+    // that result, and Chạy tiếp builds the same Ortho again from the saved DEM and tiles.
+    const shown = run?.files.has('ortho.png') ? run : undefined;
+    const ortho =
+      launch === 'ortho' || (launch === 'auto' && params.profile.stage === 'full' && params.profile.outputs.includes('ortho'));
+    const kept = (r: Run) =>
+      !restore &&
+      autoSave &&
+      !!checkpoint.current &&
+      stored.current === r.report.id &&
+      !changedParts(r.report.config.quality ?? original, choice ?? params.profile.quality ?? original).length;
+    if (
+      shown &&
+      ortho &&
+      !restore?.complete &&
+      !kept(shown) &&
+      !confirm('Tạo Ortho mới sẽ bỏ bình đồ đang hiện để đủ bộ nhớ. Nếu dừng hoặc lỗi giữa chừng thì bình đồ cũ mất. Xuất bình đồ trước nếu cần giữ. Tiếp tục?')
+    )
+      return progress(undefined);
+    stored.current = undefined;
     start();
     const target = launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2;
     setWorking(target);
@@ -645,6 +668,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       abort.signal.throwIfAborted();
       browserModel.current = built.model;
       result(built.run);
+      // processBrowser saved this result last (a finished autosave: read it).
+      stored.current = job && built.run.report.id;
       setPending(undefined);
       reveal(built.run);
       done(

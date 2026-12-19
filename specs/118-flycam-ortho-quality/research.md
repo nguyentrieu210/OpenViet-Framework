@@ -1021,3 +1021,52 @@ Rà PR #93 sau d58ba71 nêu ba lỗi quan trọng. Cả ba đều đúng khi đ�
 - **Unit:** surface() với worker giả thả bình đồ đúng một lần, sau hai lớp DEM và trước bề mặt chiếu, và không thả khi chỉ làm DEM; processBrowser Chạy tự động chỉ căn ảnh không thả. Ngân sách: ví dụ trên vừa nửa bộ nhớ với nguồn thu nhỏ; DEM 110 triệu ô còn dưới 1 triệu ô thì nới ô (lưới hẹp dưới 1000 ô); DEM 200 triệu ô báo lỗi; 16 luồng với DEM 10⁸ ô cho ảnh đúng nửa phần còn lại. Trên d58ba71, unit ngân sách và unit surface() hỏng; unit chỉ căn ảnh đạt cả trên d58ba71, vì khi đó việc thả nằm trong HostedFlycam.
 - **e2e wasm:** sau lần Tạo Ortho lại của T032, tắt rồi bật Tự lưu, Tạo Ortho (cả chuỗi chạy lại), Dừng lúc Tìm điểm: Bình đồ không đóng, Xuất… còn ↓ ortho.png. Tắt bật Tự lưu lần nữa, Tạo Ortho: khi Bình đồ đóng, trang bấm Dừng ngay (bước Ortho của bộ ảnh e2e chỉ khoảng 0,8 s), rồi kiểm Xuất… và SHA-256 như T037. Trên d58ba71 e2e hỏng ở "Bình đồ closed for a run stopped before its Ortho"; trên bản sửa đạt cả e2e.
 - **Còn lại:** mở bản tự lưu đã xong khi đang hiện bình đồ khó tới được trên giao diện (danh sách bản tự lưu chỉ hiện ở trang đầu, khi chưa có ảnh), nên không có e2e; mã trả về trước surface(). SC-1184 Tiết kiệm (4,29) vẫn chờ chủ dự án, như mục T037.
+
+### Sửa theo rà PR #93 lượt bốn (T039) và đo lại byte mỗi ô Ortho (T034)
+Rà PR #93 sau 68940d4 nêu hai lỗi quan trọng. Điểm thứ ba (cửa sổ có MAD > 0,5 m bị bỏ rồi lấp lại) là lệch FR-1183 chủ dự án đã nhận (mục T035), không đổi mã.
+
+- **Hỏi trước khi Tạo Ortho mới bỏ bình đồ đang hiện (T039).**
+  - Từ T032, T038, lượt dựng Ortho mới thả bình đồ đang hiện ngay trước bề mặt chiếu, để không vượt 2 GiB Blob của Chrome. Dừng hoặc lỗi trong bước Ortho thì bình đồ cũ mất, mà trước khi chạy không có gì báo.
+  - Sửa: `web()` trong HostedFlycam.tsx hỏi một lần lúc bấm, bằng `confirm()` như "Đóng bộ ảnh chưa lưu?": "Tạo Ortho mới sẽ bỏ bình đồ đang hiện để đủ bộ nhớ. Nếu dừng hoặc lỗi giữa chừng thì bình đồ cũ mất. Xuất bình đồ trước nếu cần giữ. Tiếp tục?". Hủy thì không chạy, không thả gì. Việc thả của T032, T038 và ngân sách bộ nhớ không đổi.
+  - Hỏi khi kết quả đang hiện có ortho.png và lượt chạy có thể làm Ortho: Tạo Ortho…, hoặc Chạy tự động với `stage: 'full'` và sản phẩm có Ortho (cùng điều kiện processBrowser dùng để gọi surface() làm Ortho).
+  - Không hỏi khi:
+    - Lượt chạy không làm Ortho: Căn ảnh, Dựng điểm dày, Tạo DEM, Chạy tự động chỉ căn ảnh hoặc sản phẩm không có Ortho. Mở bản tự lưu đã xong cũng không hỏi.
+    - Bản tự lưu đang nối giữ đúng kết quả đang hiện, và lượt chạy cùng chất lượng. Tức là Tự lưu bật, kết quả đang hiện là của lượt đã lưu xong vào bản tự lưu đó (HostedFlycam ghi mã báo cáo của nó, kể cả khi mở bản đã xong; lượt mới nào cũng xoá), và `changedParts` rỗng. Khi đó begin() không xoá phần nào; DEM dùng lại nên surface() không ghi đè phần `result`; Chạy tiếp dựng lại đúng Ortho đó từ DEM và các ô đã lưu (kết quả xác định, SC-1186). Đổi chất lượng thì begin() xoá `ortho:` (và `result` khi đổi DEM), nên hỏi.
+  - Giới hạn:
+    - Bản tự lưu đó, khi lượt chạy đã bắt đầu, chỉ còn mở lại bằng Chạy tiếp (begin() đánh dấu chưa xong), không bằng "Mở kết quả đã lưu".
+    - Sau khi tắt rồi bật Tự lưu, bản tự lưu cũ có thể vẫn còn, nhưng trang không nối với nó nữa, nên vẫn hỏi.
+    - Lượt dừng trước bước Ortho thì bình đồ còn, lượt sau vẫn hỏi lại. Hỏi dư thay vì hỏi thiếu.
+- **e2e wasm (T039):**
+  - Sau "Mở kết quả đã lưu", Tạo Ortho lại cùng chất lượng (bước T032): không có hộp thoại nào.
+  - Tắt rồi bật Tự lưu, Tạo Ortho: hỏi đúng câu trên. Hủy: không có thanh tiến độ, Bình đồ còn mở, bình đồ không bị thả, số bản tự lưu không đổi.
+  - Bấm lại và Đồng ý: chạy như T038 (Dừng lúc Tìm điểm, Bình đồ còn). Lượt Tạo Ortho sau đó của T037, T038 cũng Đồng ý. Các lượt sau nữa không còn bình đồ đang hiện, nên cả e2e hỏi đúng 3 lần.
+  - Trên 68940d4 e2e mới hỏng ở "Tạo Ortho over the shown Ortho did not ask" (0 hộp thoại thay cho 1). Trên bản sửa đạt cả e2e.
+- **e2e flycam.ortho.mjs** chạy với Tự lưu tắt, nên từ lần Tạo Ortho thứ nhất đã hỏi: e2e nay đồng ý mọi hộp thoại. Một lượt Tiết kiệm (Chạy tự động rồi 1 lần Tạo Ortho) trên bản sửa đạt: Ortho 126,9 s, đỉnh 1.669 MiB, lưới 6443 × 7546.
+- **Các e2e khác không đổi:** flycam.local.mjs đã đồng ý mọi hộp thoại. quick, resume, workbench, viewer, S3 không Tạo Ortho khi đang hiện bình đồ (quick nạp lại trang hoặc thêm ảnh trước mỗi Chạy tự động).
+
+- **Đo lại byte mỗi ô Ortho (T034), 20/12 04:58–05:42.**
+  - Cách đo như mục "Đo byte mỗi ô Ortho", bản dựng 68940d4. Script đo riêng không commit (`~/ov/wt/flycam-118-ghep-t034` trên i7). Tắt Tự lưu, Tùy chỉnh, Chạy tự động sản phẩm GPS, rồi Tạo Ortho nhiều lần trên cùng DEM với Độ phân giải Ortho khác nhau, nghỉ 60 s trước mỗi lần. Trước mỗi lần đặt lại VmHWM của renderer. Tăng = VmHWM − VmRSS lúc trước.
+  - i7, helenenschacht trong `/dev/shm`, Chromium headless `--disable-gpu`, `nice -n 10`, `flock`. 8 luồng: trang chạy 6 luồng, 2 bộ giải mã, DEM 3671 × 4392. Tiết kiệm: 2 luồng, 1 bộ giải mã, DEM 3967 × 4646.
+
+| Cấu hình | Độ phân giải | Lưới (ô) | Ô Ortho | Trước, MiB | Đỉnh, MiB | Tăng, MiB | Ortho, giây |
+|---|---|---|---|---|---|---|---|
+| 8 luồng | Nhanh | 2847 × 3406 (9,70 triệu) | 4,54 cm | 492 | 1.196 | 704 | 59,5 |
+| 8 luồng | Cân bằng | 5693 × 6811 (38,78 triệu) | 2,27 cm | 531 / 491 | 1.566 / 1.505 | 1.035 / 1.014 | 77,9 / 78,8 |
+| 8 luồng | Cao | 11386 × 13622 (155,10 triệu) | 1,135 cm | 754 / 756 | 4.203 / 4.152 | 3.449 / 3.396 | 185,1 / 184,3 |
+| Tiết kiệm | Nhanh | 2999 × 3512 (10,53 triệu) | 4,40 cm | 475 / 483 | 824 / 835 | 349 / 352 | 89,8 / 90,1 |
+| Tiết kiệm | Cao (nới theo bộ nhớ) | 6443 × 7546 (48,62 triệu) | 2,05 cm | 480 / 482 | 1.469 / 1.547 | 989 / 1.065 | 126,4 / 126,5 |
+
+  - **Độ dốc 8 luồng,** Cân bằng tới Cao như lượt đo của main: (3.422,5 − 1.024,5) MiB / 116,3 triệu ô = **21,6 byte mỗi ô** (main 13,06). Phần cố định khoảng 225 MiB. Nhanh tới Cân bằng chỉ 11,6 byte mỗi ô: phần tăng không thẳng theo số ô.
+  - **Độ dốc Tiết kiệm,** Nhanh tới Cao: **18,6 byte mỗi ô**, phần cố định khoảng 163 MiB.
+  - **Phần cố định** đo được nhỏ hơn `held` của ngân sách (Tiết kiệm 375 MiB; 8 luồng 1.646 MiB với 4 khung). Một phần độ dốc là khung ảnh: khung vẽ và phần ảnh nhỏ theo `cam` khi ô thô hơn ô gốc, nên lớn dần theo số ô, trong khi `held` đã tính khung đủ cỡ. Lượt đo của main cũng có phần này.
+  - **Nửa bộ nhớ ở lưới hiện tại:** 8 luồng tăng 3.396–3.449 MiB ≤ 4.096 MiB. Tiết kiệm tăng 989 và 1.065 MiB so với 1.024 MiB: một lần vượt. Ở các lượt này Tạo Ortho đổi Độ phân giải, nên trang bỏ cả kết quả đang hiện lúc bấm, và phần nhả ra trong lúc chạy làm số tăng nhỏ đi. Lượt Tạo Ortho cùng chất lượng của e2e flycam.ortho trên bản sửa (trang giữ mô hình và DEM đang hiện): trước 475, đỉnh 1.669 MiB, tăng 1.194 MiB, như T037.
+  - **Dừng, ORTHO_CELL_BYTES giữ 14.** Làm tròn lên độ dốc 8 luồng ra 22 byte. Với 22 byte, Tiết kiệm còn 30,94 triệu ô, ô Ortho khoảng 2,56 cm/px (lưới khoảng 5139 × 6019), vượt 2,5 cm/px của SC-1181. Từ 21 byte (2,51 cm) đã vượt; tối đa 20 byte (2,45 cm). Rà yêu cầu: lưới mới làm hỏng SC khác thì dừng và báo, không lách. Vì vậy lưới, unit ngân sách và số SC không đổi.
+  - **Chủ dự án chọn một trong ba:**
+    - 22 byte, nhận Tiết kiệm khoảng 2,56 cm/px (đổi SC-1181).
+    - 19 byte theo độ dốc Tiết kiệm. Tiết kiệm khoảng 2,38 cm/px. 8 luồng nới từ 1,135 lên khoảng 1,22 cm/px nếu có 4 khung, vẫn ≤ 1,5. Phải đo lại SC-1181 tới SC-1185 ở cả hai cấu hình.
+    - Giảm bộ nhớ mỗi ô của bước Ortho trước, rồi đo lại. Ví dụ trang nhả phần ảnh của các dải trước bước raster.
+- **Còn lại sau T039:**
+  - **T034:** chờ chủ dự án chọn (mục trên).
+  - **SC-1184 Tiết kiệm (4,29):** vẫn chờ chủ dự án, như mục T037.
+  - **Cửa sổ có MAD > 0,5 m** bị bỏ rồi lấp lại (lệch FR-1183 đã nhận). Mép mái và tán cây có thể lệch chỗ. Các cửa sổ chỉ nhánh không đo được còn MAX_0085 ("scale off") và MAX_0164 (ECC 0,44). Để cho spec sau.
+  - **Tệp đo T034** ở `~/ov/wt/flycam-118-ghep-t034` trên i7, không commit.

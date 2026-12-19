@@ -332,6 +332,14 @@ try {
     .getByRole('button', { name: 'Mở kết quả đã lưu' })
     .click();
   await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+  // SPEC 118 T039: a run that builds a new Ortho over the shown one asks first, unless its autosave holds the shown
+  // run at the same quality. Answers are queued; any other dialog is dismissed, as Playwright does by default.
+  const asked = [],
+    answers = [];
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    return answers.shift() ? d.accept() : d.dismiss();
+  });
   // SPEC 118 T032: Tạo Ortho again at the same quality lets the shown Ortho go first, so Bình đồ closes while it
   // runs. Kept, old and new can pass the 2 GiB of Blobs Chrome holds in memory where it cannot page them to disk.
   await page.evaluate(() => {
@@ -349,6 +357,7 @@ try {
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   await expect(button('Bình đồ')).toBeEnabled();
   assert.ok(await page.evaluate(() => globalThis.orthoLetGo), 'Bình đồ stayed open while Tạo Ortho ran again');
+  assert.deepEqual(asked, [], 'asked although the autosave holds the shown Ortho at the same quality');
   // SPEC 118 T037, T038: Tự lưu turned off and on drops the checkpoint, so Tạo Ortho reuses nothing shown and runs the
   // whole chain. Stopped while it aligns, the shown Ortho stays: it goes only as the new one starts.
   const autosaveAgain = async () => {
@@ -357,6 +366,17 @@ try {
   };
   await autosaveAgain();
   await page.evaluate(() => (globalThis.orthoLetGo = false));
+  // T039: the new autosave holds nothing shown, so Tạo Ortho asks; Hủy starts nothing and keeps Bình đồ.
+  const jobs = (await savedIds()).length;
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect.poll(() => asked.length, { message: 'Tạo Ortho over the shown Ortho did not ask' }).toBe(1);
+  assert.match(asked[0], /bỏ bình đồ đang hiện/);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.fly-status progress')).toHaveCount(0);
+  await expect(button('Bình đồ')).toBeEnabled();
+  assert.deepEqual([await page.evaluate(() => globalThis.orthoLetGo), (await savedIds()).length], [false, jobs], 'a run started after Hủy');
+  answers.push(true);
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
   await expect(page.locator('.fly-status')).toContainText('Tìm điểm', { timeout: 30000 });
@@ -369,6 +389,7 @@ try {
   // SHA-256 (Mở kết quả).
   await autosaveAgain();
   await page.evaluate(() => (globalThis.stopOnLetGo = true));
+  answers.push(true);
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
   await expect
@@ -428,6 +449,8 @@ try {
     half.grid,
     coarse.orthoGrid,
   );
+  // Asked three times, Hủy then the two runs after Tự lưu off and on: the later runs start with no Ortho shown.
+  assert.equal(asked.length, 3, JSON.stringify(asked));
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);
   console.log('PASS Flycam WASM, CPU, cancel/retry, 5m rejection, no uploads');
