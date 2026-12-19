@@ -426,7 +426,15 @@ export async function processBrowser(
           epsg: run.report.fit.epsg!,
           deflate: !!run.report.config.nativeGsd,
         };
-        run.files.set('ortho.tif', (await call<{ tif: File }>(worker, retiff, signal)).tif);
+        const { tif } = await call<{ tif: File }>(worker, retiff, signal);
+        run.files.set('ortho.tif', tif);
+        // Deflate bytes follow this browser's zlib: report.json takes the rebuilt file's SHA-256.
+        const sum = retiff.deflate && (await digests(new Map([['ortho.tif', tif]]), undefined, signal))['ortho.tif'];
+        if (sum && sum !== run.report.files['ortho.tif']) {
+          run.report.files['ortho.tif'] = sum;
+          run.report.warnings.push('ortho.tif được dựng lại trong trình duyệt này, khác từng byte bản đã lưu. report.json ghi SHA-256 mới.');
+          run.files.set('report.json', new File([JSON.stringify(run.report)], 'report.json', { type: 'application/json' }));
+        }
       } finally {
         worker.terminate();
       }

@@ -139,6 +139,30 @@ const oldTiles = (page, width, height) =>
       }),
     [width, height],
   );
+// SPEC 118 FR-1181: the finished autosave as another browser's zlib leaves it: the ortho.tif SHA-256
+// in its report and report.json no longer matches the ortho.tif this browser rebuilds from ortho.png.
+const otherZlib = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('openviet-flycam-resume-v1');
+        open.onsuccess = () => {
+          const tx = open.result.transaction(['jobs', 'parts'], 'readwrite'),
+            parts = tx.objectStore('parts');
+          tx.objectStore('jobs').getAll().onsuccess = ({ target }) => {
+            const key = [target.result.sort((a, b) => b.date - a.date)[0].id, 'result'];
+            parts.get(key).onsuccess = ({ target: read }) => {
+              const { report, files } = read.result;
+              report.files['ortho.tif'] = '0'.repeat(64);
+              files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
+              parts.put(read.result, key);
+            };
+          };
+          tx.oncomplete = () => (open.result.close(), resolve());
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+  );
 
 export async function checkResume(origin, root, src, reference) {
   const profile = join(root, 'recovery-browser');
@@ -271,15 +295,34 @@ export async function checkResume(origin, root, src, reference) {
     );
     await oldTiles(page, reference.orthoGrid.width, reference.orthoGrid.height);
     await listen();
+    // Stopped after its tiles are saved and before the result: the result write fails once.
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key?.[1] === 'result') throw Error('Dừng trước khi lưu kết quả');
+        return put.call(this, value, key);
+      };
+    });
+    await button('Chạy tiếp').click();
+    await expect(status()).toContainText('Dừng trước khi lưu kết quả', { timeout: 120000 });
+    const redone = await page.evaluate(() => window.stages);
+    // SPEC 118 SC-1186: the old tile is dropped and the Ortho computed again on the saved DEM.
+    assert.ok(
+      redone.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)) && redone.some((t) => t.startsWith('Ortho tính lại theo cách mới')),
+      JSON.stringify(redone),
+    );
+    await page.reload();
+    await listen();
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
-    // Only final Ortho tiles are saved (SPEC 116 FR-1166); the hashes below prove the same product,
-    // so the old tile was dropped and the Ortho computed again (SPEC 118 SC-1186) on the saved DEM.
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 2 tiles come back, and the hashes
+    // below prove the same product.
     assert.ok(
-      ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)) && ortho.some((t) => t.startsWith('Ortho tính lại theo cách mới')),
+      ortho.some((t) => t.startsWith('Khôi phục Ortho · ')) && ortho.every((t) => !/(Ortho tính lại|Dựng điểm dày)/.test(t)),
       JSON.stringify(ortho),
     );
+    await otherZlib(page);
     await ctx.close();
     await boot();
     await button('Mở kết quả đã lưu').click();
@@ -305,6 +348,11 @@ export async function checkResume(origin, root, src, reference) {
     const aligned = (r) => JSON.stringify([r.registered, r.total, r.ties, r.cameras, r.fit]);
     assert.equal(aligned(got), aligned(reference));
     assert.ok(got.demResumed);
+    // SPEC 118 FR-1181: report.json names the ortho.tif rebuilt here, the one checked above.
+    assert.ok(
+      got.files['ortho.tif'] === reference.files['ortho.tif'] && got.warnings.some((w) => w.startsWith('ortho.tif được dựng lại')),
+      JSON.stringify(got.warnings),
+    );
     // A photo changed (same size, other bytes) or deleted is named before anything runs; a folder
     // with other bytes is refused; the right folder opens the result again.
     const names = manifest.photos.map((p) => p.name),
@@ -442,7 +490,7 @@ export async function checkResume(origin, root, src, reference) {
     assert.deepEqual(errors, []);
     assert.deepEqual(uploads, []);
     console.log(
-      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho, 4 identical hashes and alignment, reopen, changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
+      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (old tiles redone, algo 2 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif, changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
     );
   } catch (e) {
     if (!page.isClosed()) console.log((await page.locator('body').innerText()).slice(0, 700), errors);

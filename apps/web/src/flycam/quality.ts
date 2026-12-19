@@ -78,6 +78,33 @@ export function scaledGrid(grid: Grid, factor: number): Grid {
   };
 }
 
+// SPEC 118 FR-1181: peak bytes per Ortho cell measured on helenenschacht (research.md section 3).
+const ORTHO_CELL_BYTES = 14;
+/**
+ * SPEC 118 FR-1181: the Ortho cell (metres) within half of memoryMiB. Per decoder the decoded
+ * original stays full size; its canvas and two sets of band parts follow the source, the part of
+ * the original side that colour is sampled from. Photos take at most half of that half: beyond it
+ * the source shrinks instead of the cells, and the cell is no finer than the source's own pixel.
+ */
+export function orthoBudget(
+  memoryMiB: number,
+  threads: number,
+  photo: { width: number; height: number },
+  native: number,
+  requested: number,
+  base: Grid,
+) {
+  const decoders = Math.max(1, Math.floor(threads / 3)),
+    half = (memoryMiB * 1048576) / 2,
+    pixels = photo.width * photo.height;
+  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / 3) / pixels));
+  const held = 4 * decoders * pixels * (1 + 3 * source * source);
+  const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
+  const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
+    edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
+  return { decoders, source, held, cells, memory, edge, gsd: Math.max(requested, native / source, memory, edge) };
+}
+
 // Keep the north-west edge fixed and never include NoData in the mean.
 export function elevations(src: Float32Array, grid: Grid, factor: number) {
   if (factor === 1) return src;

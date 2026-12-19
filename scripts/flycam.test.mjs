@@ -812,3 +812,34 @@ test('SPEC 118 FR-1181: ortho.tif tiles are Deflate (zlib) of the SPEC 116 tiles
   const z = Float32Array.from({ length: 700 * 300 }, (_, i) => (i % 7 === 3 ? -9999 : 40 + (i % 1013) / 10));
   for (const deflate of [false, true]) assert.deepEqual((await readTiff(await tiff(grid, 32648, z, 'dsm.tif', deflate))).z, z);
 });
+
+test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shrinks the colour source of large photos, not the cells', async () => {
+  const { orthoBudget, scaledGrid } = await import('../apps/web/src/flycam/quality.ts');
+  // helenenschacht as measured in research.md section 3: 5472×3648 photos, native cell, DEM grid.
+  const native = 0.010990946763240115,
+    base = { left: 610798.3088560272, top: 5277785.852577451, gsd: 0.03323062601876885, width: 3967, height: 4646 };
+  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native) => {
+    const b = orthoBudget(memoryMiB, threads, photo, own, own, base);
+    return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
+  };
+  const low = ortho(2048, 2);
+  assert.deepEqual([low.decoders, low.source, low.grid.width, low.grid.height, low.grid.gsd], [1, 1, 6783, 7944, 0.01943507333752106]);
+  // 8 threads ran as 6 on the i7 (defaultWorkers): 2 decoders either way, the native cell not widened.
+  for (const threads of [6, 8]) {
+    const high = ortho(8192, threads);
+    assert.deepEqual([high.decoders, high.source, high.grid.width, high.grid.height, high.gsd], [2, 1, 11995, 14047, native]);
+  }
+  // 100 MP at Tiết kiệm and 45 MP at 1024 MiB: 16 bytes per original pixel exceeded the half, which
+  // left the old budget its 1e6-cell floor. Now the source shrinks and photos and cells share the half.
+  for (const [photo, memoryMiB] of [
+    [{ width: 12288, height: 8192 }, 2048],
+    [{ width: 8192, height: 5464 }, 1024],
+  ]) {
+    const own = (native * 5472) / photo.width,
+      b = ortho(memoryMiB, 2, photo, own);
+    assert.ok(16 * photo.width * photo.height > b.half && b.source < 1 && b.cells > 1e7, JSON.stringify(b));
+    assert.ok(b.held <= (b.half / 2) * 1.000001 && b.held + 14 * b.grid.width * b.grid.height <= b.half * 1.001, JSON.stringify(b));
+    assert.ok(b.gsd >= own / b.source, JSON.stringify(b));
+  }
+  assert.equal(Math.round(12288 * ortho(2048, 2, { width: 12288, height: 8192 }).source), 4096);
+});

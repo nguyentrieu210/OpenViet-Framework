@@ -3,7 +3,7 @@ import { readParts, writePart, type Key } from './recovery';
 import type { Model } from './browser';
 import type { Photo } from './photos';
 import type { Result, Run } from './results';
-import { cameraFor, scaledGrid, elevations, original, readTiff, type Quality } from './quality';
+import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
 import type { Band, Decode, Raster } from './ortho.worker';
 
@@ -36,8 +36,6 @@ export function call<T>(
   });
 }
 const T = 256;
-// SPEC 118 FR-1181: peak bytes per Ortho cell measured on helenenschacht (research.md section 3).
-const ORTHO_CELL_BYTES = 14;
 
 export async function surface(
   model: Model,
@@ -140,20 +138,24 @@ export async function surface(
     report.config.orthoPixels = model.originalSide;
     // Cao, Cân bằng, Nhanh: the native cell ×1, ×2, ×4; 0 is the source-photo option before SPEC 118.
     const requested = native * (quality.ortho || 1);
-    const threads = model.summary.config.threads,
-      decoders = Math.max(1, Math.floor(threads / 3));
-    // Half of memoryMiB holds the photos (per decoder a canvas, a decoded bitmap and two sets of
-    // band parts) and the measured peak bytes per Ortho cell (research.md section 3).
-    const held = decoders * 4 * 4 * full.width * full.height;
-    const cells = Math.max(1e6, ((report.config.memoryMiB * 1048576) / 2 - held) / ORTHO_CELL_BYTES);
-    const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
-      edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
-    const scale = Math.max(requested, memory, edge) / base.gsd;
+    const threads = model.summary.config.threads;
+    const { decoders, source, edge, gsd: cell } = orthoBudget(report.config.memoryMiB, threads, full, native, requested, base);
+    const scale = cell / base.gsd;
     const cm = (m: number) => (m * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' cm/px';
+    if (source < 1)
+      report.warnings.push(
+        'Đã thu nhỏ ảnh lấy màu Ortho theo bộ nhớ ' +
+          report.config.memoryMiB +
+          ' MiB: cạnh dài ' +
+          Math.round(source * model.originalSide!) +
+          ' px thay cho ' +
+          model.originalSide +
+          ' px.',
+      );
     if (scale * base.gsd > requested * 1.001)
       report.warnings.push(
         'Đã nới ô Ortho theo ' +
-          (memory >= edge ? 'bộ nhớ ' + report.config.memoryMiB + ' MiB' : 'giới hạn 16.000 ô mỗi cạnh') +
+          (cell > edge ? 'bộ nhớ ' + report.config.memoryMiB + ' MiB' : 'giới hạn 16.000 ô mỗi cạnh') +
           ': ' +
           cm(scale * base.gsd) +
           ' thay cho ' +
