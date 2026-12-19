@@ -57,6 +57,9 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
 ### Cách đo (FR-1186)
 1. **Chọn ảnh.** Ảnh có GPS, tiêu cự EXIF và `RelativeAltitude` trong XMP, gimbal lệch thẳng đứng ≤ 15°, điểm mặt đất dưới tâm ảnh nằm trên ô có dữ liệu của bình đồ. Xếp theo điểm xa nhất, bắt đầu từ ảnh gần trọng tâm. Khớp lần lượt đến khi đủ 12 ảnh.
    - Bộ helenenschacht: 166 ảnh gimbal −80°, 10 ảnh −45° (bị loại). Ảnh đặt lên bình đồ theo GPS, góc yaw và tỉ lệ độ cao / tiêu cự (4404 px, ô ảnh khoảng 1,14 cm).
+   - Tiêu cự theo điểm ảnh lấy từ FocalLength và FocalPlaneXResolution, đơn vị inch, cm, mm hoặc µm. Thiếu thẻ đơn vị thì tính là inch, như EXIF quy định. Đơn vị 1 (không có độ dài), đơn vị lạ, hoặc thiếu một trong hai thẻ đó thì dùng tiêu cự tương đương 35 mm.
+   - Bỏ ảnh có độ cao hoặc tiêu cự ≤ 0, và ảnh OpenCV không đọc được.
+   - Ô có dữ liệu theo mặt nạ của cả bình đồ: kênh alpha, hoặc ô có ít nhất một kênh khác nodata. Vì vậy bình đồ RGB nodata 0 (Agisoft, GDAL) vẫn giữ các ô có kênh đỏ bằng 0.
 2. **Khớp ảnh với bình đồ.** OpenCV ECC (`findTransformECC`, phép chiếu homography), từ thô đến mịn ở 0,4 / 0,2 / 0,1 m.
    - Lượt 1 trên cả vết ảnh. Lượt 2 ở 0,2 / 0,1 m chỉ quanh khối cửa sổ, vì ảnh nghiêng 10° trên cây cao không phẳng như một mặt.
    - Bỏ ảnh khi hệ số ECC < 0,5, hoặc tỉ lệ ở tâm lệch quá 0,8–1,25 lần tỉ lệ EXIF.
@@ -65,6 +68,8 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
 3. **Cửa sổ.** Mỗi ảnh 2 × 2 cửa sổ 256 × 256 ô quanh điểm tâm ảnh.
    - Dịch cục bộ bằng ECC tịnh tiến, thô đến mịn, tối đa 2 m.
    - Bỏ cửa sổ khi: dịch > 2 m, phần có dữ liệu < 50%, ra ngoài bình đồ hoặc ngoài ảnh.
+   - Cũng bỏ, với lý do `sharpness support`, khi không còn chỗ đo độ nét: sau khi trừ viền LoG không còn ô có dữ liệu, bình đồ đen, hoặc ảnh không có vân (năng lượng < 1e-12, cỡ nhiễu số thực). JSON không chứa NaN.
+   - Ảnh cắt (`--crop`, một cửa sổ mỗi ảnh) nằm hẳn ngoài bình đồ được ghi `skipped: outside the ortho`, không có png.
 4. **Độ nét tương đối.** Phương sai của Laplace của Gauss (LoG) chia bình phương độ sáng trung bình, của bình đồ chia cho của ảnh.
    - Một LoG chung theo mét: σ = 1,5 lần ô thô hơn trong hai ô (điểm ảnh gốc, ô bình đồ). Gọi λ là số ô bình đồ trên một điểm ảnh. Bên bình đồ dùng σ = 1,5 · max(1, λ) ô, bên ảnh dùng σ/λ điểm ảnh.
    - Mỗi bên tính trên lưới của chính nó, không thu nhỏ, không nắn ảnh. Nhân LoG lấy mẫu từ công thức và nhân σ², nên cùng một mặt đất cho cùng số trên mọi lưới.
@@ -125,7 +130,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Hệ tọa độ.** Bình đồ phải ở hệ phẳng, đơn vị mét. Hệ địa lý (EPSG:4326) hoặc khác hệ của bản gốc thì bộ đo dừng và báo lý do: tâm cửa sổ theo mét của bản gốc được dùng nguyên. Bình đồ Agisoft cần xuất ở EPSG:32633.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 10 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 15 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,375 lần).
@@ -136,9 +141,18 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Cấy 1 m² cỏ lên mặt đường:** đo được 1,0 ± 0,12 m². Cửa sổ và cờ phẳng giống lần gốc.
 - **Ô vuông 1 m², 0,25 m² và 0,04 m²:** 2 mảng, 1,25 ± 0,15 m². Đổi độ sáng 10% ra 0 m².
 - **Bậc sáng:** đường nối +12 đo được 12 ± 1, và cạnh thật mà ảnh cũng thấy không tính là bậc.
+- **Các ca của T012**, cả 6 ca đều hỏng trên bộ đo của T011:
+  - **Tiêu cự theo đơn vị.** 2,4 mm ghi theo inch, cm, mm, µm, hoặc không có thẻ đơn vị, đều ra 1000 px. Đơn vị 1 thì dùng tiêu cự 35 mm, không có thì bỏ ảnh. Bộ đo cũ ra 39,4 px với đơn vị mm.
+  - **Độ cao 0 hoặc âm, tiêu cự 0:** bỏ ảnh. Bộ đo cũ nhận ảnh có độ cao 0.
+  - **Ảnh không đọc được, ảnh cao 0,1 mm** (thu còn 0 điểm ảnh ở mức khớp đầu): chỉ bỏ ảnh đó. Bộ đo cũ dừng hẳn.
+  - **RGB nodata 0:** ô có kênh đỏ 0 là dữ liệu, ô 0 ở mọi kênh thì không. Bộ đo cũ chỉ thấy 1792 trong 3840 ô có dữ liệu.
+  - **Bình đồ lốm đốm** (một ô trống trong mỗi 8 × 8 ô): cửa sổ bị bỏ với lý do `sharpness support`, JSON không có NaN. Bộ đo cũ ra NaN.
+  - **Ảnh cắt nằm hẳn phía đông và phía bắc bình đồ:** ghi `outside the ortho`, không có png. Bộ đo cũ dừng với lỗi đọc của rasterio ở ảnh phía đông.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
+- **Số lần** phải là số nguyên ≥ 1, nếu không e2e dừng ngay, trước khi mở trình duyệt. Trước T012, `like.json` đặt nhầm vào chỗ số lần làm vòng lặp không chạy mà e2e vẫn in PASS.
+- Một tiến trình con Chromium thoát giữa lúc đọc `/proc` được bỏ qua khi đo RSS, không làm hỏng lượt chạy dài.
 - **Nạp ảnh** qua ô "Thư mục ảnh" của trang (`setInputFiles` thư mục). Trang đọc ảnh tại chỗ, không chép vào OPFS: chép 2,4 GB vào OPFS sẽ nhân đôi RAM của `/dev/shm` trên i7. Ảnh phải là tệp thật, Playwright bỏ qua liên kết mềm.
 - **Tắt "Tự lưu trên máy"**, để Căn ảnh, điểm dày và DEM ở lại trong trang. Chạy tự động một lần, chất lượng mặc định.
 - **Tạo Ortho… chạy lại 3 lần.** Mỗi lần ghi thời gian bước ortho, RSS đỉnh của tiến trình trang (VmHWM, đặt lại qua `clear_refs` trước mỗi lần), tải 1 phút, `orthoGrid`, `config`, ortho.tif và report.json.
@@ -210,6 +224,7 @@ Tâm (610848,0; 5277714,0) EPSG:32633, cạnh 16 m. Tên trong JSON là `road-ca
   ```
 
   Với 8 luồng thì đổi `low` thành `high`.
+  - Bộ đo của T012 chạy lại lệnh này, và chạy `--like` chính tệp gốc, ở cả hai cấu hình (19/12, 12:53–12:56): tóm tắt, cửa sổ, ảnh và 13 ảnh cắt giống hệt tệp gốc.
 - **Cụm sau đo nhánh:**
   - Chạy bộ đo trên một bình đồ: `python tools/flycam/ortho_quality.py <ortho.tif> /dev/shm/helenenschacht/images --out b.json --like /dev/shm/ov118-do/main-low/low-base.json --crops <thư mục>`. So `summary` với `summary.base` và xem `summary.missing`.
   - Hoặc chạy e2e: `node e2e/flycam.ortho.mjs <dist> /dev/shm/helenenschacht/images <ra> low 3 /dev/shm/ov118-do/main-low/low-base.json`.

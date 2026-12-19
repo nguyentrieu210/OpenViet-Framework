@@ -24,6 +24,7 @@ const [dist, photos, out, profile, runs = '3', like] = process.argv.slice(2);
 // colmap-wasm defaultWorkers() caps the pool at 6, so the high report reads 6 threads.
 const settings = { low: [960, 2, 2, 480], high: [1800, 8, 8, 768] }[profile];
 assert.ok(dist && photos && out && settings, 'usage: flycam.ortho.mjs <dist> <photos> <out> <low|high> [runs] [like.json]');
+assert.ok(Number.isInteger(+runs) && +runs >= 1, 'runs must be a whole number from 1, not ' + runs);
 const count = readdirSync(photos).filter((f) => /\.jpe?g$/i.test(f)).length;
 const baseRun = like && JSON.parse(readFileSync(join(dirname(like), profile + '.json'), 'utf8'));
 await mkdir(out, { recursive: true });
@@ -46,7 +47,18 @@ const origin = 'http://127.0.0.1:' + app.address().port;
 const browser = await chromium.launch({ args: ['--disable-gpu'], downloadsPath: join(out, 'downloads') });
 
 // Renderer processes of this browser, a child of this node process (dedicated workers run inside them).
-const proc = (pid, file) => readFileSync('/proc/' + pid + '/' + file, 'utf8');
+// A Chromium child can exit between listing /proc and reading it: skip it, fail on anything else.
+const gone = (e) => {
+  if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e;
+};
+const proc = (pid, file) => {
+  try {
+    return readFileSync('/proc/' + pid + '/' + file, 'utf8');
+  } catch (e) {
+    gone(e);
+    return '';
+  }
+};
 const renderers = () => {
   const parent = new Map();
   for (const d of readdirSync('/proc').filter((d) => /^\d+$/.test(d)))
@@ -57,9 +69,17 @@ const renderers = () => {
   const mine = (pid) => pid > 1 && (pid === process.pid || mine(parent.get(pid)));
   return [...parent.keys()].filter((pid) => mine(pid) && proc(pid, 'cmdline').includes('--type=renderer'));
 };
-const mib = (pid, key) => Math.round(+new RegExp(key + ':\\s+(\\d+)').exec(proc(pid, 'status'))[1] / 1024);
+// 0 for a gone pid or a zombie, which has no Vm* lines.
+const mib = (pid, key) => Math.round(+(new RegExp(key + ':\\s+(\\d+)').exec(proc(pid, 'status'))?.[1] ?? 0) / 1024);
 // SC-1181: the peak of a step, after resetting each renderer's high-water mark to its current RSS.
-const resetPeak = () => renderers().forEach((pid) => writeFileSync('/proc/' + pid + '/clear_refs', '5'));
+const resetPeak = () =>
+  renderers().forEach((pid) => {
+    try {
+      writeFileSync('/proc/' + pid + '/clear_refs', '5');
+    } catch (e) {
+      gone(e);
+    }
+  });
 const peak = () => Math.max(...renderers().map((pid) => mib(pid, 'VmHWM')));
 const rss = () => Math.max(...renderers().map((pid) => mib(pid, 'VmRSS')));
 
@@ -151,6 +171,7 @@ try {
   writeFileSync(join(out, profile + '.json'), JSON.stringify(result, null, 1));
   assert.deepEqual(errors, []);
   if (baseRun) assert.deepEqual([result.full.grid, result.full.coverage], [baseRun.full.grid, baseRun.full.coverage], 'the DEM differs from the base run');
+  assert.equal(result.runs.length, +runs);
   assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
 } catch (e) {

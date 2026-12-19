@@ -61,6 +61,52 @@ def shoot(ground, folder, name, cx, cy, angle):
     Image.fromarray(img).save(folder / name, exif=exif, xmp=xmp, quality=97)
 
 
+class Inputs(unittest.TestCase):
+    """What the tool reads from a photo's EXIF and XMP, and where an ortho has data."""
+
+    def meta(self, ex, alt="+10.00"):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "P.JPG"
+            exif = Image.Exif()
+            exif[0x8825] = {1: "N", 2: dms(47.6), 3: "E", 4: dms(13.5)}
+            exif[0x8769] = ex
+            xmp = '<x:xmpmeta><rdf:RDF><rdf:Description drone-dji:RelativeAltitude="%s"/></rdf:RDF></x:xmpmeta>' % alt
+            Image.new("RGB", (64, 48)).save(path, exif=exif, xmp=xmp.encode())
+            return oq.meta(path)
+
+    def test_focal_length_in_every_focal_plane_unit(self):
+        r = TiffImagePlugin.IFDRational
+        # 2.4 mm at 1000 / 2.4 px per mm, written per inch, cm, mm and um, and per inch with no unit tag.
+        for unit, mm in ((2, 25.4), (3, 10), (4, 1), (5, 0.001), (None, 25.4)):
+            ex = {0x920A: r(24, 10), 0xA20E: r(1000 / 2.4 * mm), **({0xA210: unit} if unit else {})}
+            self.assertAlmostEqual(self.meta(ex).get("focal"), 1000, delta=0.01, msg=unit)
+        # Unit 1 has no length: the 35 mm equivalent, else no focal length.
+        ex = {0x920A: r(24, 10), 0xA20E: r(1000), 0xA210: 1}
+        self.assertAlmostEqual(self.meta({**ex, 0xA405: 24})["focal"], 24 / 36 * 64)
+        self.assertEqual(self.meta(ex), {"reason": "no focal length"})
+
+    def test_a_photo_at_or_below_the_ground_or_without_focal_length_is_unusable(self):
+        r = TiffImagePlugin.IFDRational
+        ex = {0x920A: r(24, 10), 0xA20E: r(10583333, 1000), 0xA210: 2}
+        self.assertEqual(self.meta(ex)["height"], 10)
+        for alt in ("0", "-5.0"):
+            self.assertIn("reason", self.meta(ex, alt), alt)
+        self.assertIn("reason", self.meta({**ex, 0x920A: r(0, 1)}))
+
+    def test_ortho_data_is_the_dataset_mask(self):
+        # RGB with nodata 0 (Agisoft, GDAL): red 0 is data, only 0 in every band is not.
+        a = np.full((3, 64, 64), 120, np.uint8)
+        a[0, :, :32] = 0
+        a[:, 48:, 48:] = 0
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "rgb.tif"
+            with rasterio.open(path, "w", driver="GTiff", width=64, height=64, count=3, dtype="uint8", crs=CRS, transform=from_origin(LEFT, TOP, 0.02, 0.02), nodata=0) as f:
+                f.write(a)
+            with rasterio.open(path) as src:
+                self.assertEqual(int(oq.read(src, 0, 0, 64, 64)[1].sum()), 64 * 64 - 16 * 16)
+                self.assertEqual((oq.valid_at(src, 10, 10), oq.valid_at(src, 50, 50)), (True, False))
+
+
 class Windows(unittest.TestCase):
     """The window metrics on arrays, where the truth is exact."""
 
@@ -210,12 +256,38 @@ class Pipeline(unittest.TestCase):
         self.assertLess(blur["summary"]["sharpness_median"], 0.5 * clean["summary"]["sharpness_median"])
         grass = self.ortho.copy()
         grass[770:820, 665:715] = (80, 110, 50)  # 1 m^2 on the road at 13.3-14.3 x 15.4-16.4 m
-        found = self.run_on(grass, "grass", like=self.root / "base.json", crops=self.root / "crops", extra=[("road", LEFT + 13.8, TOP - 15.9, 4.0)])
+        # The ortho is 30 m square: crops east of it and north of it hold no ortho cell.
+        extra = [("road", LEFT + 13.8, TOP - 15.9, 4.0), ("east", LEFT + 40, TOP - 15, 4.0), ("north", LEFT + 15, TOP + 10, 4.0)]
+        found = self.run_on(grass, "grass", like=self.root / "base.json", crops=self.root / "crops", extra=extra)
         self.assertEqual([(w["x"], w["y"], w["flat"]) for w in found["windows"]], [(w["x"], w["y"], w["flat"]) for w in clean["windows"]])
         self.assertAlmostEqual(found["summary"]["patch_m2"], 1.0, delta=0.12)
-        road = next(c for c in found["crops"] if c["name"] == "road")
-        self.assertEqual(road["px"], [200, 200])
-        self.assertTrue(Path(road["png"]).is_file())
+        crops = {c["name"]: c for c in found["crops"]}
+        self.assertEqual(crops["road"]["px"], [200, 200])
+        self.assertTrue(Path(crops["road"]["png"]).is_file())
+        for name in ("east", "north"):
+            self.assertEqual(crops[name].get("skipped"), "outside the ortho", crops[name])
+            self.assertNotIn("png", crops[name])
+
+    def test_a_window_without_sharpness_support_is_skipped(self):
+        # One empty cell in every 8 x 8: 98% data, none left once the LoG border is eroded.
+        alpha = np.full(self.ortho.shape[:2], 255, np.uint8)
+        alpha[::8, ::8] = 0
+        self.assertIsNone(oq.energy(self.ortho[:256, :256], alpha[:256, :256] > 0, 1.5))
+        self.assertIsNone(oq.energy(self.ortho[:256, :256] * 0, alpha[:256, :256] >= 0, 1.5))
+        got = self.run_on(self.ortho, "speckled", alpha)
+        self.assertTrue(any(w.get("skipped") == "sharpness support" for w in got["windows"]), [w.get("skipped") for w in got["windows"]])
+        self.assertFalse(any("sharpness" in w for w in got["windows"]))
+        json.dumps(got, allow_nan=False)
+
+    def test_an_unreadable_photo_or_a_tiny_height_is_skipped(self):
+        with patch.object(cv2, "imread", return_value=None):
+            got = self.run_on(self.ortho, "unreadable")
+        self.assertEqual([p["reason"] for p in got["photos"]], ["photo unreadable"] * 5)
+        self.assertEqual(got["summary"]["windows"], 0)
+        # A photo 0.1 mm above the ground shrinks to no pixel at the first level.
+        with rasterio.open(self.root / "unreadable.tif") as src:
+            m = {**oq.meta(self.photos / "P0.JPG"), "height": 1e-4}
+            self.assertIsNone(oq.register(src, np.zeros((1200, 1600, 3), np.uint8), m, 0.02, 2.56)[0])
 
     def test_seam_step_with_labels(self):
         labels = np.ones(self.ortho.shape[:2], np.int32)

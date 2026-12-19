@@ -63,14 +63,18 @@ def meta(path):
     w, h = im.size
     if 2 not in gps or 4 not in gps:
         return {"reason": "no GPS"}
-    if 0x920A in ex and 0xA20E in ex:
-        focal = float(ex[0x920A]) * float(ex[0xA20E]) / (10 if ex.get(0xA210) == 3 else 25.4)
+    # mm per FocalPlaneResolutionUnit; EXIF reads a missing unit as inches, 1 has no length.
+    unit = {2: 25.4, 3: 10, 4: 1, 5: 0.001}.get(ex.get(0xA210, 2))
+    if 0x920A in ex and 0xA20E in ex and unit:
+        focal = float(ex[0x920A]) * float(ex[0xA20E]) / unit
     elif ex.get(0xA405):
         focal = float(ex[0xA405]) / 36 * max(w, h)
     else:
         return {"reason": "no focal length"}
     if "RelativeAltitude" not in drone:
         return {"reason": "no relative altitude"}
+    if not (focal > 0 and drone["RelativeAltitude"] > 0):
+        return {"reason": "height %g m, focal %g px" % (drone["RelativeAltitude"], focal)}
     return {
         "lat": dms(gps[2]) * (-1 if gps.get(1) == "S" else 1),
         "lon": dms(gps[4]) * (-1 if gps.get(3) == "W" else 1),
@@ -95,7 +99,7 @@ def ground(src, m):
 def valid_at(src, col, row):
     if not (0 <= col < src.width and 0 <= row < src.height):
         return False
-    return bool(src.read_masks(1, window=Window(int(col), int(row), 1, 1))[0, 0])
+    return bool(src.dataset_mask(window=Window(int(col), int(row), 1, 1))[0, 0])
 
 
 def pick(src, photos):
@@ -125,7 +129,8 @@ def read(src, col, row, w, h, out=None):
     win = Window(col, row, w, h)
     shape = out or (h, w)
     rgb = src.read([1, 2, 3], window=win, out_shape=(3, *shape), resampling=Resampling.average)
-    mask = src.read_masks(1, window=win, out_shape=shape, resampling=Resampling.nearest) > 0
+    # The alpha band, or data where any band is not nodata: band 1's own mask drops real pixels with red 0.
+    mask = src.dataset_mask(window=win, out_shape=shape, resampling=Resampling.nearest) > 0
     return np.ascontiguousarray(rgb.transpose(1, 2, 0)).astype(np.float32), mask
 
 
@@ -161,8 +166,8 @@ def register(src, photo, m, gsd, around):
             region, mask = read(src, c0, r0, c1 - c0, r1 - r0, out)
             P = np.diag([shot / lv, shot / lv, 1])
             R = np.array([[(c1 - c0) / out[1], 0, c0], [0, (r1 - r0) / out[0], r0], [0, 0, 1]])
-            tpl = cv2.resize(grey, None, fx=shot / lv, fy=shot / lv, interpolation=cv2.INTER_AREA).astype(np.float32)
             try:
+                tpl = cv2.resize(grey, None, fx=shot / lv, fy=shot / lv, interpolation=cv2.INTER_AREA).astype(np.float32)
                 cc, W = cv2.findTransformECC(tpl, gray(region), (np.linalg.inv(R) @ H @ np.linalg.inv(P)).astype(np.float32), cv2.MOTION_HOMOGRAPHY, ECC, mask.astype(np.uint8), 5)
             except cv2.error:
                 return None, "ECC did not converge at %.1f m" % lv
@@ -202,7 +207,9 @@ def energy(rgb, mask, sigma=0.0):
         lap, r = cv2.Laplacian(g, cv2.CV_32F), 2
     inner = cv2.erode(mask.astype(np.uint8), disk(r)) > 0
     inner[:r], inner[-r:], inner[:, :r], inner[:, -r:] = False, False, False, False
-    return float(lap[inner].var() / g[inner].mean() ** 2)
+    # None without data left inside the border, or on black.
+    mean = g[inner].mean() if inner.any() else 0
+    return float(lap[inner].var() / mean**2) if mean > 0 else None
 
 
 def flat(p, valid):
@@ -293,9 +300,13 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
             continue
         if "at" in p:
             m["at"] = p["at"]
-        img = cv2.cvtColor(cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION), cv2.COLOR_BGR2RGB)
+        img = cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         mine = [w for w in base["windows"] if w["photo"] == p["name"]] if base else []
-        found, got = register(src, img, m, gsd, max([w["side_m"] for w in mine], default=WINDOW * gsd))
+        if img is None:
+            found, got = None, "photo unreadable"
+        else:
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            found, got = register(src, img, m, gsd, max([w["side_m"] for w in mine], default=WINDOW * gsd))
         out["photos"].append({"name": p["name"], "used": found is not None, **({"ecc": got} if found else {"reason": got})})
         if found is None:
             out["windows"] += [{**{k: w[k] for k in ("photo", "x", "y", "side_m")}, "skipped": got} for w in mine]
@@ -415,15 +426,19 @@ def window(src, lab, img, small, H, w, gsd, lam):
     cover = np.zeros(om.shape, np.uint8)
     cover[inner] = valid
     seen = cv2.warpPerspective(cover, Tn @ np.array([[1, 0, a], [0, 1, b], [0, 0, 1.0]]), (c - a, d - b), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP) > 0
+    # One Laplacian of Gaussian in metres on both grids: shrinking either side to the other's cell blurs
+    # it unless the ratio is a whole number, which made the ratio jump 3x at lam = 1.
+    s = SIGMA * max(1.0, lam)
+    eo, ep = energy(o, valid, s), energy(img[b:d, a:c], seen, s / lam)
+    # A photo without texture (black, saturated) reads float noise, far below 1e-12.
+    if eo is None or ep is None or ep < 1e-12:
+        return {**res, "skipped": "sharpness support"}
     go, gp = gray(o)[valid], gray(p)[valid]
     ncc = float(np.corrcoef(go, gp)[0, 1]) if go.std() > 0 and gp.std() > 0 else 0.0
     res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3))
     res["edges"] = flat(p, valid)
     res.setdefault("flat", res["edges"] < EDGES)
-    # One Laplacian of Gaussian in metres on both grids: shrinking either side to the other's cell blurs
-    # it unless the ratio is a whole number, which made the ratio jump 3x at lam = 1.
-    s = SIGMA * max(1.0, lam)
-    res["sharpness"] = energy(o, valid, s) / energy(img[b:d, a:c], seen, s / lam)
+    res["sharpness"] = eo / ep
     res["patch_m2"], res["patches"] = patches(o, p, valid, gsd) if res["flat"] else (0.0, 0)
     if lab is not None:
         lw = lab.read(1, window=Window(x0, y0, side, side))
@@ -437,7 +452,9 @@ def crop(src, name, x, y, side, gsd, folder):
     col, row = ~src.transform * (x, y)
     c0, r0 = max(0, round(col - n / 2)), max(0, round(row - n / 2))
     c1, r1 = min(src.width, round(col + n / 2)), min(src.height, round(row + n / 2))
-    rgb, mask = read(src, c0, r0, max(1, c1 - c0), max(1, r1 - r0))
+    if c1 <= c0 or r1 <= r0:
+        return {"name": name, "x": x, "y": y, "side_m": side, "skipped": "outside the ortho"}
+    rgb, mask = read(src, c0, r0, c1 - c0, r1 - r0)
     img = (rgb * mask[..., None]).clip(0, 255).astype(np.uint8)
     if max(img.shape[:2]) > 1024:
         f = 1024 / max(img.shape[:2])
@@ -460,7 +477,7 @@ def main(argv=None):
     args = a.parse_args(argv)
     extra = [(c.split(",")[0], *map(float, c.split(",")[1:4])) for c in args.crop]
     result = measure(args.ortho, args.photos, args.n, args.labels, args.like, args.crops, extra)
-    Path(args.out).write_text(json.dumps(result, indent=1))
+    Path(args.out).write_text(json.dumps(result, indent=1, allow_nan=False))
     print(json.dumps(result["summary"]))
 
 
