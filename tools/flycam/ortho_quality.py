@@ -20,6 +20,7 @@ runs measured (base). Needs numpy, opencv, pillow, rasterio.
 import argparse
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -43,7 +44,7 @@ TAU = 0.08  # wrong colour: chromaticity difference after the window white balan
 MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
 SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
-METHOD = 2  # raise when a change moves the numbers, so a base measured the old way is refused
+METHOD = 3  # raise when a change moves the numbers, so a base measured the old way is refused
 
 
 def limits():
@@ -64,6 +65,8 @@ def meta(path):
             w, h = im.size
     except OSError:  # PIL.UnidentifiedImageError is one: empty, truncated or not an image
         return {"reason": "photo unreadable"}
+    except (SyntaxError, struct.error):  # an Exif block that is not TIFF, or cut in its header
+        return {"reason": "bad EXIF"}
     xmp = xmp.decode("utf8", "replace") if isinstance(xmp, bytes) else str(xmp)
     drone = {k: float(v) for k, v in re.findall(r'(\w+)(?:="|>)([-+]?\d+(?:\.\d+)?)', xmp)}
     if 2 not in gps or 4 not in gps:
@@ -204,8 +207,7 @@ def disk(r):
 
 def energy(rgb, mask, sigma):
     """Variance of a Laplacian of Gaussian (sampled from its formula and scaled by sigma^2, sigma in pixels,
-    so that one sigma in metres reads the same on any grid) inside the mask, away from its border, over
-    the variance there of the grey smoothed to 4 sigma."""
+    so that one sigma in metres reads the same on any grid) inside the mask, away from its border."""
     g = gray(rgb)
     x = np.arange(-np.ceil(4 * sigma), np.ceil(4 * sigma) + 1)
     g1 = np.exp(-(x**2) / (2 * sigma**2))
@@ -215,13 +217,22 @@ def energy(rgb, mask, sigma):
     lap, r = cv2.sepFilter2D(g, cv2.CV_32F, g2, g1) + cv2.sepFilter2D(g, cv2.CV_32F, g1, g2), len(x) // 2 + 1
     inner = cv2.erode(mask.astype(np.uint8), disk(r)) > 0
     inner[:r], inner[-r:], inner[:, :r], inner[:, -r:] = False, False, False, False
-    # Gain and offset of the grey cancel, and blur at the LoG scale barely moves the smoothed grey (the mean
-    # squared did not drop an offset: +20 grey read 0.73x). Smoothed over data cells only.
-    m = mask.astype(np.float32)
-    low = cv2.GaussianBlur(g * m, (0, 0), 4 * sigma) / np.maximum(cv2.GaussianBlur(m, (0, 0), 4 * sigma), 1e-6)
-    spread = low[inner].var() if inner.any() else 0
     # None without data left inside the border, or without texture (black, saturated; float noise ~1e-10).
-    return float(lap[inner].var() / spread) if spread > 1e-6 else None
+    v = lap[inner].var() if inner.any() else 0
+    return float(v) if v > 1e-6 else None
+
+
+def contrast(o, p, valid, sigma):
+    """Grey contrast of o over p (same grid) on the valid cells: the ratio of their deviations in the band
+    between smoothing at 2 and 3 sigma. Coarser than the LoG, so blur moves it less; finer than seam
+    levelling or colour balancing, which the 4-sigma smoothed grey of T014 read as sharpness (halved
+    low-pass: 3.9x). Deviations, not a least-squares slope: a slope shrinks with any misregistration."""
+    m = valid.astype(np.float32)
+    smooth = lambda g, k: cv2.GaussianBlur(g * m, (0, 0), k * sigma) / np.maximum(cv2.GaussianBlur(m, (0, 0), k * sigma), 1e-6)
+    # A band nearer the LoG loses blur (1.5-3 sigma: blur 1.5 cells read 0.50x), a wider one keeps more of a
+    # halved 4-sigma low-pass (2-4 sigma: 1.26x); research.md.
+    vo, vp = ((smooth(g, 2) - smooth(g, 3))[valid].var() for g in (gray(o), gray(p)))
+    return float(np.sqrt(vo / vp)) if min(vo, vp) > 1e-6 else None
 
 
 def flat(p, valid):
@@ -465,15 +476,16 @@ def window(src, lab, img, small, H, w, gsd, lam):
     # One Laplacian of Gaussian in metres on both grids: shrinking either side to the other's cell blurs
     # it unless the ratio is a whole number, which made the ratio jump 3x at lam = 1.
     s = SIGMA * max(1.0, lam)
-    eo, ep = energy(o, valid, s), energy(img[b:d, a:c], seen, s / lam)
-    if eo is None or not ep:
+    # Gain and offset between the two cancel through the contrast, measured on the ortho grid.
+    eo, ep, gain = energy(o, valid, s), energy(img[b:d, a:c], seen, s / lam), contrast(o, p, valid, s)
+    if eo is None or ep is None or gain is None:
         return {**res, "skipped": "sharpness support"}
     go, gp = gray(o)[valid], gray(p)[valid]
     ncc = float(np.corrcoef(go, gp)[0, 1]) if go.std() > 0 and gp.std() > 0 else 0.0
     res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3), coverage=round(float(valid.mean()), 4))
     res["edges"] = flat(p, valid)
     res.setdefault("flat", res["edges"] < EDGES)
-    res["sharpness"] = eo / ep
+    res["sharpness"] = eo / (gain * gain * ep)
     res["patch_m2"], res["patches"] = patches(o, p, valid, gsd) if res["flat"] else (0.0, 0)
     if lab is not None:
         lw = lab.read(1, window=Window(x0, y0, side, side))

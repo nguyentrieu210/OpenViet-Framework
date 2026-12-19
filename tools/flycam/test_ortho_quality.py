@@ -99,6 +99,14 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.meta(ex, gps={1: "N", 2: (r(47), r(36)), 3: "E", 4: dms(13.5)}), {"reason": "bad EXIF"})
         self.assertEqual(self.meta({**ex, 0x920A: (r(24, 10), r(1))}), {"reason": "bad EXIF"})
 
+    def test_an_exif_block_that_is_not_tiff_is_a_reason_not_a_crash(self):
+        # With JFIF dots per inch, Pillow leaves the Exif block unread until getexif().
+        with tempfile.TemporaryDirectory() as d:
+            for raw in (b"Exif\x00\x00" + bytes(range(7, 200)), b"Exif\x00\x00II*\x00\x08"):  # SyntaxError, struct.error
+                path = Path(d) / "P.JPG"
+                Image.new("RGB", (64, 48)).save(path, dpi=(72, 72), exif=raw)
+                self.assertEqual(oq.meta(path), {"reason": "bad EXIF"})
+
     def test_focal_length_of_a_photo_shrunk_with_its_exif(self):
         # 1000 px on the 128 px sensor width the EXIF names; the photo kept is 64 px wide.
         r = TiffImagePlugin.IFDRational
@@ -164,10 +172,15 @@ class Windows(unittest.TestCase):
         q[:, 128:] += 30
         self.assertLess(max(oq.seams(labels, q, q, self.valid, 0.02)), 1)
 
+    def sharp(self, o, p):
+        """window()'s sharpness with ortho and photo on one grid."""
+        s = oq.SIGMA
+        return oq.energy(o, self.valid, s) / (oq.contrast(o, p, self.valid, s) ** 2 * oq.energy(p, self.valid, s))
+
     def test_blur_lowers_sharpness(self):
         rng = np.random.default_rng(2)
         p = cv2.GaussianBlur(rng.uniform(40, 220, (256, 256, 3)).astype(np.float32), (0, 0), 0.7)
-        s = [oq.energy(cv2.GaussianBlur(p, (0, 0), b) if b else p, self.valid, oq.SIGMA) / oq.energy(p, self.valid, oq.SIGMA) for b in (0, 1, 2)]
+        s = [self.sharp(cv2.GaussianBlur(p, (0, 0), b) if b else p, p) for b in (0, 1, 2)]
         self.assertAlmostEqual(s[0], 1, delta=1e-6)
         self.assertGreater(s[0], s[1])
         self.assertGreater(s[1], s[2])
@@ -177,7 +190,15 @@ class Windows(unittest.TestCase):
         rng = np.random.default_rng(2)
         p = cv2.GaussianBlur(rng.uniform(40, 200, (256, 256, 3)).astype(np.float32), (0, 0), 3)
         for gain, offset in ((1, 20), (0.8, -10), (1.3, 15)):
-            self.assertAlmostEqual(oq.energy(p * gain + offset, self.valid, oq.SIGMA) / oq.energy(p, self.valid, oq.SIGMA), 1, delta=1e-3)
+            self.assertAlmostEqual(self.sharp(p * gain + offset, p), 1, delta=1e-3)
+
+    def test_sharpness_ignores_lost_low_pass_contrast(self):
+        # Detail at every scale, then half the deviation of the 4-sigma smoothed grey taken away, as seam
+        # levelling or colour balancing does: same fine detail, so about as sharp (1.19; T014 read 3.3x).
+        rng = np.random.default_rng(3)
+        p = 120 + sum(k * cv2.GaussianBlur(rng.normal(0, 40, (256, 256, 3)).astype(np.float32), (0, 0), k) for k in (1, 3, 9, 27))
+        o = p - 0.5 * (cv2.GaussianBlur(p, (0, 0), 4 * oq.SIGMA) - p.mean((0, 1)))
+        self.assertAlmostEqual(self.sharp(o, p), 1, delta=0.25)
 
 
 @patch.object(oq, "WINDOW", 128)

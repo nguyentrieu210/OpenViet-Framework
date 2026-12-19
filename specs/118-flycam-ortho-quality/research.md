@@ -61,6 +61,7 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
      - FocalPlaneXResolution là của cảm biến. Ảnh thu nhỏ mà giữ EXIF thì tiêu cự nhân thêm bề rộng ảnh / PixelXDimension (nếu có thẻ này). Bộ helenenschacht có PixelXDimension 5472, bằng bề rộng ảnh, nên số đo không đổi.
    - Bỏ ảnh có độ cao hoặc tiêu cự ≤ 0, và ảnh Pillow hoặc OpenCV không đọc được (tệp rỗng, cụt hay không phải ảnh). Chỉ ảnh đó bị bỏ, lượt đo vẫn chạy tiếp.
    - Thẻ GPS hoặc tiêu cự hỏng (thiếu phần, sai kiểu, chia cho 0) thì bỏ ảnh với lý do `bad EXIF`, không dừng lượt đo.
+   - Khối Exif không phải TIFF, hoặc cụt ngay ở phần đầu, cũng ra `bad EXIF`. Ở JPEG có mật độ JFIF, Pillow chỉ đọc khối này khi gọi `getexif()`, và khi đó ném SyntaxError hay struct.error (T015).
    - Ô có dữ liệu theo mặt nạ của cả bình đồ: kênh alpha, hoặc ô có ít nhất một kênh khác nodata. Vì vậy bình đồ RGB nodata 0 (Agisoft, GDAL) vẫn giữ các ô có kênh đỏ bằng 0.
 2. **Khớp ảnh với bình đồ.** OpenCV ECC (`findTransformECC`, phép chiếu homography), từ thô đến mịn ở 0,4 / 0,2 / 0,1 m.
    - Lượt 1 trên cả vết ảnh. Lượt 2 ở 0,2 / 0,1 m chỉ quanh khối cửa sổ, vì ảnh nghiêng 10° trên cây cao không phẳng như một mặt.
@@ -71,11 +72,29 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
    - Dịch cục bộ bằng ECC tịnh tiến, thô đến mịn, tối đa 2 m. Mức thô nào ECC không hội tụ thì giữ điểm xuất phát cũ. Mức cuối (ô bình đồ) phải hội tụ, nếu không cửa sổ bị bỏ với lý do `local shift did not converge`. Trước T014, ECC hỏng trả lại lặng lẽ điểm xuất phát, và cửa sổ được đo trên phép chiếu chung mà không ai kiểm.
    - Bỏ cửa sổ khi: dịch > 2 m, phần có dữ liệu < 50% (kiểm trước khi dịch, vì ECC hỏng trên cửa sổ gần trống), ra ngoài bình đồ hoặc ngoài ảnh.
    - **Không đặt sàn cho hệ số ECC cục bộ** (người duyệt đề xuất MIN_CC). Trên main, cửa sổ cỏ và cây đặt đúng chỗ chỉ ra ncc 0,01–0,26 (trung vị 0,20 ở Tiết kiệm, 0,17 ở 8 luồng), cửa sổ phẳng 0,37–0,86. Cửa sổ phẳng có ncc thấp nhất lại là cửa sổ nhiều mảng sai nhất (0,462 với 7,72 m² ở Tiết kiệm, 0,374 với 0,84 m² ở 8 luồng), vì mảng cỏ trên đường làm bình đồ khác ảnh. Sàn 0,5 sẽ bỏ phần lớn cửa sổ và giấu đúng chỗ tệ nhất. Còn hở: ECC hội tụ vào chỗ sai 0,5–2 m thì không bị bắt.
-   - Cũng bỏ, với lý do `sharpness support`, khi không còn chỗ đo độ nét: sau khi trừ viền LoG không còn ô có dữ liệu, bình đồ đen, hoặc không có vân (phương sai độ sáng làm mượt ≤ 1e-6). JSON không chứa NaN.
+   - Cũng bỏ, với lý do `sharpness support`, khi không còn chỗ đo độ nét: sau khi trừ viền LoG không còn ô có dữ liệu, bình đồ đen, hoặc không có vân (ở một bên, phương sai LoG hay phương sai dải đo độ tương phản ≤ 1e-6). JSON không chứa NaN.
    - Ảnh cắt (`--crop`, một cửa sổ mỗi ảnh) nằm hẳn ngoài bình đồ được ghi `skipped: outside the ortho`, không có png.
-4. **Độ nét tương đối.** Phương sai của Laplace của Gauss (LoG) chia phương sai của độ sáng làm mượt Gauss 4σ, của bình đồ chia cho của ảnh.
-   - Cả hai phương sai tính trên các ô có dữ liệu sau khi trừ viền. Độ sáng làm mượt chỉ lấy ô có dữ liệu (tích chập chuẩn hóa theo mặt nạ).
-   - **Vì sao đổi (T014, nhận xét PR #91).** Bản T011–T013 chia bình phương độ sáng trung bình: bỏ được hệ số nhân của độ sáng nhưng không bỏ được độ lệch. Bình đồ sáng hơn ảnh 20 mức xám ra độ nét 0,73 lần. Phương sai độ sáng làm mượt bỏ cả hai. Ở 4σ, phần mờ cỡ σ của LoG gần như không đổi mẫu số, nên ca làm mờ vẫn hạ độ nét.
+4. **Độ nét tương đối.** Phương sai của Laplace của Gauss (LoG) của bình đồ, chia cho a² lần phương sai LoG của ảnh.
+   - a là độ tương phản của bình đồ so với ảnh: tỉ số độ lệch chuẩn độ xám của hai bên trong dải giữa làm mượt Gauss 2σ và 3σ. Đo trên lưới bình đồ, ở các ô cả hai bên có dữ liệu (tích chập chuẩn hóa theo mặt nạ).
+   - Hệ số nhân và độ lệch sáng triệt tiêu qua a. Dải nằm trên σ của LoG nên làm mờ cỡ σ đổi nó ít. Dải nằm dưới 4σ nên tương phản tần thấp (san bậc đường nối, cân màu) gần như không đổi nó.
+   - Phương sai LoG tính trên các ô có dữ liệu sau khi trừ viền.
+   - **Vì sao đổi lần nữa (T015, nhận xét PR #91).**
+     - Bản T014 chia phương sai LoG cho phương sai độ sáng làm mượt 4σ của chính mỗi bên. Bình đồ mất tương phản tần thấp vì vậy đọc thành nét hơn.
+     - Thử: lấy bản Lanczos hoàn hảo của MAX_0045 rồi bỏ nửa độ lệch của phần làm mượt 4σ. Bộ đo T014 ra 3,93 lần bản chưa đổi ở λ 0,98 và 3,90 lần ở λ 0,44. Bộ đo T015 ra 1,11 và 1,16 lần.
+     - Bản T011–T013 chia bình phương độ sáng trung bình: không bỏ được độ lệch sáng (+20 mức xám ra 0,73 lần).
+   - **Không dùng đúng cách người duyệt đề xuất** (khớp o ≈ a·p + b bằng bình phương nhỏ nhất trên độ xám làm mượt 4σ). Ở ca bỏ nửa tần thấp, a vẫn khoảng 0,5, nên độ nét vẫn ra 3,90–3,93 lần. Khớp bình phương nhỏ nhất trong một dải giữa thì hệ số góc nhỏ đi khi hai bên lệch nhau 1 ô (độ nét tăng 7–16%). Tỉ số độ lệch không phụ thuộc vị trí.
+   - **Chọn dải.** Dải gần LoG thì mất độ nhạy với làm mờ, dải rộng xuống 4σ thì giữ lại một phần tần thấp đã bỏ:
+
+     | Dải | Bỏ nửa tần thấp 4σ: MAX_0045 λ 0,44 / cảnh tổng hợp | Làm mờ 1 / 2 ô (cửa sổ) | Làm mờ 1,5 ô (Pipeline) |
+     |---|---|---|---|
+     | 1,5σ–3σ | 1,10 / 1,14 | 0,53 / 0,18 | 0,500 |
+     | **2σ–3σ** | **1,16 / 1,19** | **0,49 / 0,14** | **0,473** |
+     | 2σ–3,5σ | 1,21 / 1,24 | 0,48 / 0,13 | 0,459 |
+     | 2σ–4σ | 1,26 / 1,29 | 0,47 / 0,12 | 0,448 |
+     | 2,5σ–4σ | 1,34 / 1,37 | 0,45 / 0,11 | 0,436 |
+     | T014 | 3,90 / 3,31 | 0,40 / 0,07 | 0,379 |
+
+     Ca Pipeline "làm mờ 1,5 ô dưới 0,5 lần" (T011) chỉ còn đạt từ dải 2σ trở đi. Dải 2σ–3σ giữ ca đó với 5% dư, và là dải đọc ca bỏ nửa tần thấp gần bản gốc nhất trong các dải đó.
    - Một LoG chung theo mét: σ = 1,5 lần ô thô hơn trong hai ô (điểm ảnh gốc, ô bình đồ). Gọi λ là số ô bình đồ trên một điểm ảnh. Bên bình đồ dùng σ = 1,5 · max(1, λ) ô, bên ảnh dùng σ/λ điểm ảnh.
    - Mỗi bên tính trên lưới của chính nó, không thu nhỏ, không nắn ảnh. Nhân LoG lấy mẫu từ công thức và nhân σ², nên cùng một mặt đất cho cùng số trên mọi lưới.
    - Chỉ tính trên phần cửa sổ mà bình đồ có dữ liệu: mặt nạ có dữ liệu được chiếu ngược vào ảnh gốc đủ cỡ.
@@ -91,7 +110,13 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
      | INTER_AREA | cũ | 1,00 | 1,00 | 1,00 | 0,33 | 0,34 | 0,61 |
      | | mới | 0,89 | 0,85 | 0,84 | 0,84 | 0,85 | 0,90 |
 
-     Hàng "mới" đo bằng bộ đo T011. Bộ đo T014 (mẫu số mới) ra đúng các số đó đến hai chữ số, vì nội suy lại chính ảnh không đổi độ sáng trung bình hay phương sai độ sáng làm mượt.
+     Hàng "mới" đo bằng bộ đo T011. Bộ đo T014 ra đúng các số đó đến hai chữ số, vì nội suy lại chính ảnh không đổi độ sáng trung bình hay phương sai độ sáng làm mượt. Bộ đo T015 đo a so với ảnh nắn về lưới bình đồ, nên có lệch nhỏ:
+
+     | Cách nội suy | λ = 0,44 | 0,95 | 0,98 | 1,02 | 1,05 | 1,5 |
+     |---|---|---|---|---|---|---|
+     | Song tuyến, T015 | 1,00 | 0,85 | 0,85 | 0,87 | 0,87 | 0,86 |
+     | Lanczos, T015 | 1,08 | 0,96 | 0,96 | 0,99 | 0,99 | 0,99 |
+     | INTER_AREA, T015 | 0,89 | 0,85 | 0,84 | 0,87 | 0,88 | 0,92 |
 
    - Cách thu nhỏ cả hai về cùng một ô thô hơn hai lần cũng chưa đủ: ở cảnh tổng hợp vẫn ra 0,98 ở λ = 0,97 và 0,52 ở λ = 1,03, vì bên nào được thu đúng 2:1 sẽ nét hơn bên thu 2,06:1.
    - **Chọn σ = 1,5.** Nhân của σ không đổi một ngưỡng nào của SC. Trên cảnh tổng hợp, đo với mẫu số của T011 (bình phương độ sáng trung bình):
@@ -99,6 +124,7 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
      - với σ = 2, ca kiểm "làm mờ σ = 1,5 ô hạ độ nét dưới 0,5 lần" không đạt (0,53);
      - với σ = 1,5: song tuyến ra 0,88–0,90 ở λ 0,95–1,05, Lanczos 0,98–1,0, làm mờ còn 0,375 lần.
      - Với mẫu số của T014, σ = 1,5: song tuyến ra 0,891 và 0,902 ở λ 0,97 và 1,03, làm mờ còn 0,379 lần.
+     - Với cách so của T015 (dải 2σ–3σ), σ = 1,5: song tuyến ra 0,892 và 0,895 ở λ 0,97 và 1,03, làm mờ còn 0,473 lần.
 5. **Cửa sổ phẳng.** Tỉ lệ điểm Canny (50/150, sau Gauss σ = 1 ô) trên ảnh < 0,05.
 6. **Mảng sai màu**, chỉ đếm trên cửa sổ phẳng:
    - Sắc độ r, g, b = RGB / (R + G + B) sau Gauss σ = 3 cm. Sắc độ của ảnh cân bằng theo trung vị cửa sổ.
@@ -122,7 +148,7 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
 | REACH | 0,5 m | dung sai vị trí khi so màu |
 | MIN_PATCH | 0,1 m² | mảng nhỏ nhất |
 | SIGMA | 1,5 | σ của LoG, theo ô thô hơn |
-| METHOD | 2 | số hiệu cách đo, tăng khi một thay đổi làm số đo khác (2 từ T014) |
+| METHOD | 3 | số hiệu cách đo, tăng khi một thay đổi làm số đo khác (2 từ T014, 3 từ T015) |
 
 Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **EDGES.** Cửa sổ có đường hoặc cỏ cắt ngắn: 0,010–0,046. Cỏ cao và cây: 0,054–0,30.
@@ -140,12 +166,12 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **Cửa sổ phẳng mất dữ liệu (T014).** Mảng chỉ đếm trên ô có dữ liệu của lần này. Cửa sổ phẳng vẫn đủ 50% dữ liệu nhưng mất ít nhất MIN_PATCH (0,1 m²) ô có dữ liệu so với lần gốc cũng vào `missing`, lý do `coverage x, base y`. Có thể có mảng ở chỗ để trống đó.
   - Đây là so tỉ lệ phủ, không so từng ô: bình đồ dời chỗ trống sang chỗ khác mà giữ nguyên tỉ lệ thì không bị bắt. Lần gốc vì vậy lưu thêm `coverage` của mỗi cửa sổ.
 - **Hệ tọa độ.** Bình đồ phải ở hệ phẳng, đơn vị mét. Hệ địa lý (EPSG:4326) hoặc khác hệ của bản gốc thì bộ đo dừng và báo lý do: tâm cửa sổ theo mét của bản gốc được dùng nguyên. Bình đồ Agisoft cần xuất ở EPSG:32633.
-- **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T014, không dùng được nữa, và số gốc dưới đây đã đo lại.
+- **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 21 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 23 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
-- **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,379 lần, T011 là 0,375).
+- **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
 - **Bình đồ song tuyến ô 1,03 cm và 0,97 cm (λ 0,97 và 1,03):** độ nét lệch nhau ≤ 0,1 và cả hai > 0,8. Bộ đo cũ ra 1,004 và 0,141.
 - **Ảnh đổi ở chỗ bình đồ để trống** (ô bàn cờ 8 cm trên ảnh P0, bình đồ trống 1,2 × 1,2 m quanh đó): độ nét cửa sổ lệch ≤ 2%. Bộ đo cũ ra 1,158 và 0,046.
 - **Cửa sổ mất ở lần so:** bình đồ có mảng cỏ 1 m², phần còn lại của cửa sổ đó để trống. `missing` ghi đúng cửa sổ đó với lý do "coverage", và `summary.base` cộng trên cùng các cửa sổ. Bộ đo cũ không có `missing`.
@@ -168,6 +194,10 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **Độ sáng nhân 0,8–1,3 và cộng −10 đến +20:** độ nét đổi < 0,1%. Bộ đo cũ ra 0,735 lần với +20.
   - **ECC cục bộ không hội tụ** ở mức cuối: mọi cửa sổ bị bỏ với lý do `local shift did not converge`. Bộ đo cũ đo tiếp trên điểm xuất phát.
   - **Cửa sổ phẳng mất 1,44 m² dữ liệu** (đúng chỗ mảng cỏ 1 m²), vẫn trên 50%: vào `missing` với lý do `coverage …, base …`. Bộ đo cũ để `missing` rỗng.
+- **Các ca của T015**, cả 2 ca đều hỏng trên bộ đo của T014:
+  - **Bỏ nửa tần thấp.** Trường độ xám có vân ở mọi cỡ (1, 3, 9, 27 ô), bỏ nửa độ lệch của phần làm mượt 4σ: độ nét 1,19, trong 0,25 của bản gốc. Bộ đo T014 ra 3,31.
+  - **Khối Exif không phải TIFF** ("Exif\0\0" rồi rác, hoặc đầu TIFF cụt), trong JPEG có mật độ JFIF 72 dpi: ghi `bad EXIF`. Bộ đo cũ dừng với SyntaxError hay struct.error.
+  - Ca làm mờ và ca độ sáng của cửa sổ nay dùng đúng công thức của window() (a tính từ hai bên). Làm mờ 1 và 2 ô ra 0,49 và 0,14 (T014: 0,40 và 0,07).
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
@@ -191,7 +221,7 @@ Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <lo
 - **Chất lượng mặc định của trang web mới trên main** là `standard` (Điểm dày 1800 px, Nguồn Ortho 3200 px, không vào nhánh lấy màu cũ). Lượt phản hồi (960 / 960 / 960 px, 6,6 cm) dùng `original`. Trên giao diện main không chọn lại được Điểm dày "Theo ảnh đã căn": tùy chọn này chỉ hiện khi đang là 0. Chưa kiểm vì sao lượt của người dùng ra `original`, có thể bản live cũ hơn d20677d hoặc dự án mang hồ sơ cũ.
 
 ### Số gốc main 85178bb
-Đo lại ngày 19/12 lúc 11:16–11:45, bằng e2e và bộ đo đã commit (T011). Dòng ortho_quality đo lại bằng bộ đo của T014 lúc 14:23–14:42, trên cùng `low-1.tif` và `high-1.tif`. Hai cấu hình chạy liền nhau, mỗi cấu hình một lượt e2e, qua `flock` và `nice -n 10`. Không có lượt trình duyệt nặng nào khác giữ khóa.
+Đo lại ngày 19/12 lúc 11:16–11:45, bằng e2e và bộ đo đã commit (T011). Dòng ortho_quality đo lại bằng bộ đo của T014 lúc 14:23–14:42, rồi bằng bộ đo của T015 lúc 16:28–16:45, trên cùng `low-1.tif` và `high-1.tif`. Hai cấu hình chạy liền nhau, mỗi cấu hình một lượt e2e, qua `flock` và `nice -n 10`. Không có lượt trình duyệt nặng nào khác giữ khóa.
 
 | | Tiết kiệm (2 luồng, 2048 MiB) | 8 luồng yêu cầu (chạy 6), 8192 MiB |
 |---|---|---|
@@ -202,7 +232,8 @@ Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <lo
 | Tạo Ortho lại, 3 lần | 35,26 / 35,29 / 35,16 s, **trung vị 35,3 s**. Tải 1,08 / 0,78 / 0,74 | 24,97 / 24,99 / 24,93 s, **trung vị 25,0 s**. Tải 2,46 / 1,67 / 1,07 |
 | RSS đỉnh trang khi Tạo Ortho | 1258 / 1231 / 1234 MiB | 2128 / 1884 / 1868 MiB |
 | ortho.tif | 168.564.752 byte, 3 lần giống từng byte | 267.658.208 byte, 3 lần giống từng byte |
-| ortho_quality (T014) | 12 ảnh, 39 cửa sổ (bỏ 9). Độ nét trung vị **1,24**. 5 cửa sổ phẳng, **18,85 m²**, 33 mảng | 12 ảnh, 41 cửa sổ (bỏ 7). Độ nét trung vị **1,22**. 2 cửa sổ phẳng, **0,84 m²**, 4 mảng |
+| ortho_quality (T015) | 12 ảnh, 39 cửa sổ (bỏ 9). Độ nét trung vị **0,95**. 5 cửa sổ phẳng, **18,85 m²**, 33 mảng | 12 ảnh, 41 cửa sổ (bỏ 7). Độ nét trung vị **0,83**. 2 cửa sổ phẳng, **0,84 m²**, 4 mảng |
+| ortho_quality (T014) | Độ nét trung vị 1,24, phần còn lại như trên | Độ nét trung vị 1,22, phần còn lại như trên |
 | ortho_quality (T011–T013) | Độ nét trung vị 0,89, phần còn lại như trên | Độ nét trung vị 0,74, phần còn lại như trên |
 
 Ghi chú về tải, số mảng và lượt đo sáng:
@@ -213,22 +244,28 @@ Ghi chú về tải, số mảng và lượt đo sáng:
   - phép so sắc độ chính xác không thêm ô sai nào còn lại sau phép mở và ngưỡng 0,1 m²;
   - tiêu cự không đổi (PixelXDimension 5472 bằng bề rộng ảnh).
 - Chỉ độ nét đổi, do mẫu số mới.
+- **Đo lại bằng bộ đo T015.** Ảnh, cửa sổ, cửa sổ bị bỏ, cờ phẳng, diện tích và số mảng lại giống hệt; chỉ độ nét đổi, do cách so mới.
 - **Lượt đo sáng (bản đầu của e2e và bộ đo).**
   - Tạo Ortho: 37,8 s ở tải 1,8–2,0 và 32,4 s ở tải 3,3–6,4. Tải đó gồm cả bộ đo của chính e2e và một việc nice 19 của cụm này.
   - Độ nét theo bộ đo cũ: 1,22 và 1,05.
   - Diện tích mảng, cửa sổ và ortho.tif giống lượt đo lại.
   - Bộ đo cũ cũng không dùng làm gốc được nữa (xem mục Ngưỡng ở trên).
 
-**Độ nét và SC-1182 theo bộ đo T014.** main ra 1,24 ở Tiết kiệm và 1,22 ở 8 luồng (bộ đo T011–T013: 0,89 và 0,74). Bình đồ nội suy hoàn hảo từ chính ảnh vẫn ra 0,84–0,85 (song tuyến) và 0,99 (Lanczos) trên MAX_0045.
-- **Vì sao số main tăng.** Tách từng cửa sổ Tiết kiệm (39 cửa sổ, tỉ số bình đồ / ảnh, trung vị):
-  - độ sáng trung bình bằng nhau (1,00), nên không phải do lệch độ sáng;
-  - độ lệch chuẩn của độ sáng làm mượt 4σ chỉ 0,84 lần (phương sai 0,70 lần, p10–p90 0,49–1,17): bình đồ main kém tương phản hơn ảnh;
-  - phương sai LoG 0,91 lần.
-  - Mẫu số cũ không thấy độ tương phản thấp hơn và tính nó là mờ: trung vị 0,89. Mẫu số mới bỏ hệ số nhân của độ sáng: trung vị 1,24.
-  - Ở 8 luồng chưa tách từng phần. Độ nét tăng 1,65 lần, cùng chiều với Tiết kiệm (1,40 lần).
-- **Độ nét > 1 không có nghĩa bình đồ nét hơn ảnh.** Bình đồ hoàn hảo chỉ ra 0,84–0,99. Phần vượt lên có thể là năng lượng của nhiễu: ô vuông, mảng lốm đốm và mép răng cưa (phần 1) cũng làm tăng LoG. Bộ đo không tách được chi tiết thật với nhiễu, nên độ nét phải đọc cùng diện tích mảng và ảnh cắt.
-- **Vế 8 luồng, ≥ 0,8:** main đã đạt (1,22), nên vế này không còn phân biệt được main. Con số 0,74 trước T014 có lẽ cũng đến từ độ tương phản, không phải độ mờ (chưa tách ở cấu hình này).
-- **Vế Tiết kiệm, "≥ 2 lần main":** cần ≥ 2,49. Không bình đồ nào đạt, kể cả bình đồ hoàn hảo, vì mỗi bình đồ được so với ảnh ở ô của chính nó.
+**Độ nét và SC-1182 theo bộ đo T015.** main ra 0,95 ở Tiết kiệm và 0,83 ở 8 luồng (T014: 1,24 và 1,22; T011–T013: 0,89 và 0,74). Bình đồ nội suy hoàn hảo từ chính ảnh ra 0,85–1,00 (song tuyến) và 0,96–1,08 (Lanczos) trên MAX_0045.
+- **Tách từng cửa sổ** (trung vị, p10–p90, bình đồ / ảnh):
+
+  | | Tiết kiệm, 39 cửa sổ | 8 luồng, 41 cửa sổ |
+  |---|---|---|
+  | Phương sai LoG | 0,91 (0,71–1,98) | 0,78 (0,64–1,45) |
+  | a, độ lệch trong dải 2σ–3σ | 0,99 (0,81–1,62) | 0,97 (0,84–1,59) |
+  | Độ nét | **0,95** (0,67–1,19) | **0,83** (0,62–1,13) |
+  | Cửa sổ trên 1 | 18 (T014: 28) | 6 (T014: 29) |
+
+- **Vì sao số main giảm so với T014.** Ở Tiết kiệm, độ lệch chuẩn của độ sáng làm mượt 4σ của bình đồ chỉ bằng 0,84 lần của ảnh (đo ở T014), trong khi độ sáng trung bình bằng nhau. Ngay trên LoG, ở dải 2σ–3σ, độ tương phản lại gần bằng nhau (a = 0,99). Phần tương phản bình đồ main thiếu nằm ở tần thấp, và T014 đã tính phần đó thành nét hơn.
+- **Cửa sổ phẳng trên đường** là nơi T014 sai nhiều nhất: mẫu số làm mượt 4σ gần 0, nên độ nét ra 3,97–11,04 ở Tiết kiệm và 8,38 ở 8 luồng. T015 ra 0,42–1,18 và 0,78–0,83.
+- **Độ nét vẫn > 1 ở một phần cửa sổ.** Bình đồ hoàn hảo ra 0,84–1,08. Phần vượt lên có thể là năng lượng của nhiễu: ô vuông, mảng lốm đốm và mép răng cưa (phần 1) cũng làm tăng LoG. Bộ đo không tách được chi tiết thật với nhiễu, nên độ nét phải đọc cùng diện tích mảng và ảnh cắt.
+- **Vế 8 luồng, ≥ 0,8:** main đạt sát ngưỡng (0,83), nên vế này gần như không phân biệt được main.
+- **Vế Tiết kiệm, "≥ 2 lần main":** cần ≥ 1,91. Không bình đồ nào đạt, kể cả bình đồ hoàn hảo, vì mỗi bình đồ được so với ảnh ở ô của chính nó.
 - SC này viết theo lượt phản hồi 6,6 cm, nhưng main với chất lượng mặc định đã ra 2,6 cm.
 - Cần quyết định lại cách so ở cả hai vế. Bộ đo không tự đổi SC.
 
@@ -247,7 +284,7 @@ Tâm (610848,0; 5277714,0) EPSG:32633, cạnh 16 m. Tên trong JSON là `road-ca
   - `low-1-quality.json`: bộ đo trên lần 1 do chính e2e gọi. Lần 2 và 3 đo với `--like` tệp này.
   - `low-base.json`: gốc để so `--like` ở Tiết kiệm. Cùng cửa sổ và cùng tóm tắt với `low-1-quality.json`, thêm ảnh cắt `road-car`.
   - `low-base-crops/`: road-car và một cửa sổ mỗi ảnh.
-  - **Tạm thời, đến khi PR #91 gộp.** Hai tên `low-1-quality.json` và `low-base.json` vẫn giữ bản đo bằng bộ đo T013 (7b85ec2): cụm ghep đang đo nhánh của nó bằng bộ đo đó, và bộ đo cũ từ chối tệp gốc có METHOD. Bản T014 nằm ở `low-1-quality-t014.json` và `low-base-t014.json`. Gộp xong thì chép bản T014 đè lên tên gốc.
+  - **Tạm thời, đến khi PR #91 gộp.** Hai tên `low-1-quality.json` và `low-base.json` vẫn giữ bản đo bằng bộ đo T013 (7b85ec2): cụm ghep đang đo nhánh của nó bằng bộ đo đó, và bộ đo cũ từ chối tệp gốc có METHOD. Bản của bộ đo hiện tại (T015, METHOD 3) nằm ở `low-1-quality-t015.json` và `low-base-t015.json`; bản `-t014` đã xóa. Gộp xong thì chép bản `-t015` đè lên tên gốc.
   - `low-full.json`, `low-{1,2,3}.json` (report.json của trang), `low-1.tif`.
 - `/dev/shm/ov118-do/main-high/`: tương tự với `high-…`.
 - **Lệnh dựng tệp gốc**, chạy sau e2e. Khi bộ đo đổi cách đo (METHOD), trước hết đo lại lần 1 như e2e đo, vì `--like` từ chối tệp đo bằng cách cũ:
@@ -263,8 +300,9 @@ Tâm (610848,0; 5277714,0) EPSG:32633, cạnh 16 m. Tên trong JSON là `road-ca
   Với 8 luồng thì đổi `low` thành `high`.
   - Bộ đo của T012 chạy lại lệnh này, và chạy `--like` chính tệp gốc, ở cả hai cấu hình (19/12, 12:53–12:56): tóm tắt, cửa sổ, ảnh và 13 ảnh cắt giống hệt tệp gốc.
   - T014 dựng lại cả hai tệp lần 1 và hai tệp gốc bằng hai lệnh trên (19/12, 14:23–14:42), rồi chạy `--like` chính tệp gốc: tóm tắt giống hệt, `missing` rỗng. Sau đó chép sang tên `-t014` và trả bản T013 về tên gốc (xem trên).
+  - T015 chạy hai lệnh trên với tên ra `-t015` (`--out …-1-quality-t015.json`, `--like …-1-quality-t015.json`, `--out …-base-t015.json`), qua `flock` và `nice -n 10` (19/12, 16:28–16:45). Ảnh cắt ghi vào thư mục tạm rồi xóa, để thư mục ảnh cắt chung giữ nguyên cho cụm ghep. `--like` chính tệp gốc: tóm tắt giống hệt, `missing` rỗng.
   - `low-2/3-quality.json` và `high-2/3-quality.json`, cùng phần chất lượng trong `low.json` và `high.json`, vẫn là số của bộ đo cũ.
-- **Cụm sau đo nhánh:**
+- **Cụm sau đo nhánh** (với bộ đo T015, trước khi PR #91 gộp, thay `low-base.json` bằng `low-base-t015.json`):
   - Chạy bộ đo trên một bình đồ: `python tools/flycam/ortho_quality.py <ortho.tif> /dev/shm/helenenschacht/images --out b.json --like /dev/shm/ov118-do/main-low/low-base.json --crops <thư mục>`. So `summary` với `summary.base` và xem `summary.missing`.
   - Hoặc chạy e2e: `node e2e/flycam.ortho.mjs <dist> /dev/shm/helenenschacht/images <ra> low 3 /dev/shm/ov118-do/main-low/low-base.json`.
 
