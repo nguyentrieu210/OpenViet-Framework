@@ -3,8 +3,7 @@ import { readParts, writePart, type Key } from './recovery';
 import type { Model } from './browser';
 import type { Photo } from './photos';
 import type { Result, Run } from './results';
-import { cameraFor, scaledGrid, elevations, original, readTiff, type Quality } from './quality';
-import type { Camera } from 'colmap-wasm';
+import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
 import type { Band, Decode, Raster } from './ortho.worker';
 
@@ -47,7 +46,6 @@ export async function surface(
   report: Result & { coverageBefore?: number },
   files: Map<string, File>,
   job: Key | undefined,
-  denseCam: Camera,
   quality: Quality,
   lap: (stage: string) => void,
   previous?: Run,
@@ -121,54 +119,148 @@ export async function surface(
       const maps = new Map(layers.map((name) => [name, files.get(name)!] as const));
       await writePart(job, 'result', { report, files: maps, local: false }, 'Đã tạo DEM');
     }
+    // SPEC 118 FR-1181: colour comes from the originals. Native cell = median depth of the scene
+    // (as dense.worker.ts plan()) / original focal; the Settings dialog shows it in cm/px.
+    const { views } = model.geo;
+    const full = cameraFor(model.camera, model.originalSide!, model.originalSide);
+    const median = (a: number[]) => a.sort((x, y) => x - y)[(a.length - 1) >> 1];
+    const sample = model.points.filter((_, i) => i % Math.ceil(model.points.length / 500) === 0);
+    const native =
+      median(
+        views.map(({ r, center: [cx, cy, cz] }) => {
+          const [, , , , , , a, b, c] = r.to1DArray();
+          return median(sample.map(([x, y, h]) => (x - cx) * a + (y - cy) * b + (h - cz) * c));
+        }),
+      ) / full.focal;
+    report.config.nativeGsd = native;
     lap('dem');
     if (!ortho) return;
-    // The source-photo option can project more colour pixels than there are elevation cells.
-    const cam = quality.ortho === 0 ? cameraFor(model.camera, 3200, model.originalSide) : denseCam;
-    report.config.orthoPixels = Math.max(cam.width, cam.height);
-    const requested = quality.ortho || denseCam.focal / cam.focal;
-    const cells = Math.min(48000000, (report.config.memoryMiB * 1048576) / 72);
-    const scale = Math.max(
-      requested,
-      Math.min(1, Math.sqrt((base.width * base.height) / cells)),
-      base.width / 16000,
-      base.height / 16000,
-    );
-    if (scale > requested * 1.001)
-      report.warnings.push('Đã giảm độ phân giải Ortho theo bộ nhớ và giới hạn trình duyệt.');
+    report.config.orthoPixels = model.originalSide;
+    // Cao, Cân bằng, Nhanh: the native cell ×1, ×2, ×4; 0 is the source-photo option before SPEC 118.
+    const requested = native * (quality.ortho || 1);
+    const threads = model.summary.config.threads;
+    const budget = (frames?: number) =>
+      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames);
+    const first = budget(),
+      { decoders } = first;
+    // The Ortho grid for a cell, the camera colour is sampled from, the footprints and the band rows.
+    const layout = (cell: number) => {
+      const grid = scaledGrid(base, cell / base.gsd);
+      const { width, height, left, top, gsd } = grid;
+      // Photos shrink, with the high-quality filter, only for cells coarser than their pixels.
+      const cam =
+        gsd > native * 1.001 ? cameraFor(full, Math.round((Math.max(full.width, full.height) * native) / gsd)) : full;
+      // Restrict back-projection to the footprint at both ends of the height range.
+      const boxes = views.map((v) => {
+        const r = v.r.to1DArray(),
+          [cx, cy, cz] = v.center;
+        const xs: number[] = [],
+          ys: number[] = [];
+        for (const height of report.dsmRange!)
+          for (const x of [-cam.cx, cam.width - cam.cx])
+            for (const y of [-cam.cy, cam.height - cam.cy]) {
+              const dx = r[0] * x + r[3] * y + r[6] * cam.focal,
+                dy = r[1] * x + r[4] * y + r[7] * cam.focal,
+                dz = r[2] * x + r[5] * y + r[8] * cam.focal;
+              const k = (height - cz) / dz;
+              if (!(k > 0 && Number.isFinite(k))) {
+                xs.push(0, width);
+                ys.push(0, grid.height);
+                continue;
+              }
+              xs.push((cx + k * dx - left) / gsd);
+              ys.push((top - cy - k * dy) / gsd);
+            }
+        return [
+          Math.max(0, Math.floor(Math.min(...xs))),
+          Math.min(width, Math.ceil(Math.max(...xs))),
+          Math.max(0, Math.floor(Math.min(...ys))),
+          Math.min(grid.height, Math.ceil(Math.max(...ys))),
+        ];
+      });
+      // SPEC 116 FR-1166: projection runs in row bands of whole tiles.
+      const down = Math.ceil(height / T),
+        lanes = Math.max(1, Math.min(down, threads - decoders));
+      const rows = Array.from({ length: lanes }, (_, k) => [
+        Math.floor((down * k) / lanes) * T,
+        Math.min(height, Math.floor((down * (k + 1)) / lanes) * T),
+      ]);
+      // SPEC 118 FR-1181: the photo part a band needs, from the corners of its footprint rows at both
+      // ends of the height range, two pixels wider for the bilinear neighbours.
+      const crop = (order: number, r0: number, r1: number) => {
+        const r = views[order].r.to1DArray(),
+          [cx, cy, cz] = views[order].center,
+          [x0, x1, y0, y1] = boxes[order];
+        const us: number[] = [],
+          vs: number[] = [];
+        for (const height of report.dsmRange!)
+          for (const col of [x0, x1])
+            for (const row of [Math.max(y0, r0), Math.min(y1, r1)]) {
+              const dx = left + col * gsd - cx,
+                dy = top - row * gsd - cy,
+                dz = height - cz;
+              const depth = dx * r[6] + dy * r[7] + dz * r[8];
+              if (!(depth > 0)) return [0, 0, cam.width, cam.height];
+              us.push(cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth);
+              vs.push(cam.cy + ((dx * r[3] + dy * r[4] + dz * r[5]) * cam.focal) / depth);
+            }
+        const u0 = Math.max(0, Math.floor(Math.min(...us)) - 2),
+          v0 = Math.max(0, Math.floor(Math.min(...vs)) - 2);
+        return [
+          u0,
+          v0,
+          Math.max(1, Math.min(cam.width, Math.ceil(Math.max(...us)) + 2) - u0),
+          Math.max(1, Math.min(cam.height, Math.ceil(Math.max(...vs)) + 2) - v0),
+        ];
+      };
+      // The most a photo's band parts add up to, in frames: a whole frame to every band for a footprint
+      // seen up to the horizon, more than one frame for a footprint turned across the bands.
+      const frames =
+        Math.max(
+          ...boxes.map(([x0, x1, y0, y1], order) =>
+            x1 > x0 && y1 > y0
+              ? rows.reduce((s, [r0, r1]) => {
+                  const [, , w, h] = Math.max(y0, r0) < Math.min(y1, r1) ? crop(order, r0, r1) : [0, 0, 0, 0];
+                  return s + w * h;
+                }, 0)
+              : 0,
+          ),
+        ) /
+        (cam.width * cam.height);
+      return { grid, cam, boxes, rows, crop, frames };
+    };
+    // The share of a frame does not depend on the source size: the first layout measures it for the
+    // budget, and the layout is redone for a cell that changed.
+    // shortcut: band edges move a little with the cell, so the share is approximate; measure again if Ortho runs over.
+    let plan = layout(first.gsd);
+    const { source, edge, gsd: cell } = budget(plan.frames);
+    if (cell !== first.gsd) plan = layout(cell);
+    const { grid, cam, boxes, rows, crop } = plan;
+    const scale = cell / base.gsd;
+    const cm = (m: number) => (m * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' cm/px';
+    if (source < 1)
+      report.warnings.push(
+        'Đã thu nhỏ ảnh lấy màu Ortho theo bộ nhớ ' +
+          report.config.memoryMiB +
+          ' MiB: cạnh dài ' +
+          Math.round(source * model.originalSide!) +
+          ' px thay cho ' +
+          model.originalSide +
+          ' px.',
+      );
+    if (scale * base.gsd > requested * 1.001)
+      report.warnings.push(
+        'Đã nới ô Ortho theo ' +
+          (cell > edge ? 'bộ nhớ ' + report.config.memoryMiB + ' MiB' : 'giới hạn 16.000 ô mỗi cạnh') +
+          ': ' +
+          cm(scale * base.gsd) +
+          ' thay cho ' +
+          cm(requested) +
+          '.',
+      );
     if (scale < quality.dem) report.warnings.push('Ortho có ô nhỏ hơn DEM. Độ chi tiết cao độ vẫn theo DEM.');
-    const grid = scaledGrid(base, scale);
     report.orthoGrid = grid;
     const { width, height, left, top, gsd } = grid;
-    const { views } = model.geo;
-    // Restrict back-projection to the footprint at both ends of the height range.
-    const boxes = views.map((v) => {
-      const r = v.r.to1DArray(),
-        [cx, cy, cz] = v.center;
-      const xs: number[] = [],
-        ys: number[] = [];
-      for (const height of report.dsmRange!)
-        for (const x of [-cam.cx, cam.width - cam.cx])
-          for (const y of [-cam.cy, cam.height - cam.cy]) {
-            const dx = r[0] * x + r[3] * y + r[6] * cam.focal,
-              dy = r[1] * x + r[4] * y + r[7] * cam.focal,
-              dz = r[2] * x + r[5] * y + r[8] * cam.focal;
-            const k = (height - cz) / dz;
-            if (!(k > 0 && Number.isFinite(k))) {
-              xs.push(0, width);
-              ys.push(0, grid.height);
-              continue;
-            }
-            xs.push((cx + k * dx - left) / gsd);
-            ys.push((top - cy - k * dy) / gsd);
-          }
-      return [
-        Math.max(0, Math.floor(Math.min(...xs))),
-        Math.min(width, Math.ceil(Math.max(...xs))),
-        Math.max(0, Math.floor(Math.min(...ys))),
-        Math.min(grid.height, Math.ceil(Math.max(...ys))),
-      ];
-    });
     // SPEC 116 FR-1166: 256-cell tiles. A tile is final after the last camera reaching it;
     // autosave keeps final tiles only and an interrupted run recomputes the others.
     const across = Math.ceil(width / T),
@@ -185,8 +277,14 @@ export async function surface(
       return [x, y, Math.min(T, width - x), Math.min(T, height - y)];
     };
     const restored: [number, Uint8Array][] = [];
-    const saved = await readParts<{ width: number; height: number; tiles: number[]; data: Blob }>(job, 'ortho:tiles:');
-    for (const part of saved) {
+    const saved = await readParts<{ width: number; height: number; tiles: number[]; data: Blob; algo?: number }>(
+      job,
+      'ortho:tiles:',
+    );
+    // SPEC 118 FR-1182: tiles of another algorithm are dropped and Ortho starts over on the same DEM.
+    const fresh = saved.every((part) => part.algo === 2);
+    if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });
+    for (const part of fresh ? saved : []) {
       const ok =
         part.width === width &&
         part.height === height &&
@@ -203,15 +301,10 @@ export async function surface(
     }
     if (restored.length)
       notify({ label: 'Khôi phục Ortho · ' + restored.length + '/' + done.length + ' ô', percent: 86 });
-    const legacy = !quality.dense && quality.ortho !== 0;
     // SPEC 116 FR-1166: projection runs in row bands of whole tiles; each band takes the photos
     // reaching an unfinished tile of its rows, in camera order. Decoders resize each photo once.
-    const threads = model.summary.config.threads,
-      decoders = Math.max(1, Math.floor(threads / 3)),
-      lanes = Math.max(1, Math.min(down, threads - decoders));
-    const bands = Array.from({ length: lanes }, (_, k) => {
-      const r0 = Math.floor((down * k) / lanes) * T,
-        r1 = Math.min(height, Math.floor((down * (k + 1)) / lanes) * T);
+    const lanes = rows.length;
+    const bands = rows.map(([r0, r1]) => {
       const list = views.flatMap((v, order) => {
         const [x0, x1, y0, y1] = boxes[order];
         let needed = false;
@@ -226,13 +319,14 @@ export async function surface(
     });
     const queue = views.flatMap((v, order) => {
       const wanted = bands.flatMap((b, k) => (b.list.some((u) => u.order === order) ? [k] : []));
-      return wanted.length ? [{ order, file: photos[v.index].file, bands: wanted }] : [];
+      const crops = wanted.map((k) => crop(order, bands[k].r0, bands[k].r1));
+      return wanted.length ? [{ order, file: photos[v.index].file, bands: wanted, crops }] : [];
     });
     const channels = Array.from({ length: decoders }, () => bands.map(() => new MessageChannel()));
     const total = bands.reduce((s, b) => s + b.list.length, 0);
     let steps = 0,
       flushed = 0,
-      sequence = saved.length,
+      sequence = fresh ? saved.length : 0,
       saving = Promise.resolve();
     const pending: [number, Uint8ClampedArray<ArrayBuffer>][] = [];
     // All at once and fail fast: a band waits for its photos from every decoder.
@@ -256,7 +350,6 @@ export async function surface(
             z: slice,
             zRow,
             cam,
-            legacy,
             views: list,
             across,
             done,
@@ -280,17 +373,19 @@ export async function surface(
               if (job && pending.length && steps - flushed >= 4 * lanes) {
                 flushed = steps;
                 const batch = pending.splice(0);
-                saving = saving.then(() =>
-                  writePart(
+                saving = saving.then(() => {
+                  // The first new part replaces the parts of another algorithm.
+                  const discard = fresh || sequence ? [] : ['ortho:'];
+                  return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    { width, height, algo: 2, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
-                    [],
+                    discard,
                     false,
                     'relaxed',
-                  ),
-                );
+                  );
+                });
               }
             },
           );
@@ -303,7 +398,6 @@ export async function surface(
           {
             kind: 'decode',
             cam,
-            legacy,
             ports,
             views: queue.filter((_, i) => i % decoders === d),
           } satisfies Decode,

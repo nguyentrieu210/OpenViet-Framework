@@ -76,15 +76,16 @@ export function QualitySelect({
           [2, 'Cân bằng'],
           [4, 'Nhanh'],
         ];
+  // SPEC 118 FR-1181: Ortho cells are the native photo cell ×1, ×2, ×4; the source-photo option (0)
+  // of older projects reads as Cao.
   return (
     <label className="fly-quality">
       {labels[field]}
       <select
         aria-label={labels[field]}
-        value={quality[field]}
+        value={field === 'ortho' ? quality.ortho || 1 : quality[field]}
         onChange={(e) => change({ ...quality, [field]: Number(e.target.value) })}
       >
-        {field === 'ortho' && <option value={0}>Theo ảnh gốc · tối đa 3.200 px</option>}
         {field === 'dense' && !quality.dense && <option value={0}>Theo ảnh đã căn (bản cũ)</option>}
         {options.map(([value, title]) => (
           <option key={value} value={value}>
@@ -93,7 +94,9 @@ export function QualitySelect({
               ' · ' +
                 (spacing
                   ? (spacing * value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' cm/px'
-                  : 'ô ' + value + '×')}
+                  : field === 'ortho'
+                    ? 'ô gốc ×' + value
+                    : 'ô ' + value + '×')}
           </option>
         ))}
       </select>
@@ -154,7 +157,8 @@ export function Settings({
             <QualitySelect key={field} field={field} quality={p.quality ?? original} change={qualityChange} />
           ))}
           <small>
-            Cạnh ảnh dựng dày giới hạn theo ảnh gốc. Ô 1× theo lưới điểm dày. Ô 2× và 4× cho tệp nhỏ hơn.
+            Cạnh ảnh dựng dày giới hạn theo ảnh gốc. DEM ô 1× theo lưới điểm dày. Ortho lấy màu từ ảnh gốc, ô gốc
+            ×1 bằng một điểm ảnh gốc trên mặt đất. Ô 2× và 4× cho tệp nhỏ hơn.
           </small>
           <h3>Chạy tự động</h3>
         </>

@@ -20,23 +20,22 @@ export type Band = {
   z: Float32Array;
   zRow: number;
   cam: Camera;
-  legacy: boolean;
   views: { order: number; r: number[]; center: number[]; file: File; box: number[] }[];
   // 256-cell tiles across the grid: restored ones and the last camera reaching each.
   across: number;
   done: Uint8Array;
   last: Int32Array;
   checkpoint: boolean;
-  // One port per decoder; each listed view arrives once as resized RGBA.
+  // One port per decoder; each listed view arrives once as the resized RGBA part `crop` the band needs.
   ports: MessagePort[];
 };
 export type Decode = {
   kind: 'decode';
   cam: Camera;
-  legacy: boolean;
-  // One port per band; each view lists the bands that project it.
+  // One port per band; each view lists the bands that project it and, per band, the photo part
+  // [x, y, width, height] in `cam` pixels that its footprint reaches.
   ports: MessagePort[];
-  views: { order: number; file: File; bands: number[] }[];
+  views: { order: number; file: File; bands: number[]; crops: number[][] }[];
 };
 export type Raster = {
   kind: 'raster';
@@ -45,7 +44,7 @@ export type Raster = {
   name: string;
   values: Float32Array | Uint8ClampedArray<ArrayBuffer>;
 };
-export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number };
+export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; deflate: boolean };
 const T = 256;
 const post =self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
 
@@ -65,13 +64,12 @@ async function shrink({ file, side }: { file: Blob; side: number }) {
   }
 }
 
-// Resize a photo exactly as the projection used to, then hand it over. At most one photo
-// per decoder waits in each band worker, which acknowledges each one after use.
-async function decode({ cam, legacy, ports, views }: Decode) {
+// Resize a photo to `cam` with the high-quality filter, then hand each band its part. At most one
+// photo per decoder waits in each band worker, which acknowledges each one after use.
+async function decode({ cam, ports, views }: Decode) {
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
-  // Reproduce interrupted legacy projections exactly, including their resize filter.
-  if (!legacy) source.imageSmoothingQuality = 'high';
+  source.imageSmoothingQuality = 'high';
   let waiting = 0,
     wake = () => {};
   for (const port of ports)
@@ -86,31 +84,30 @@ async function decode({ cam, legacy, ports, views }: Decode) {
     } finally {
       bitmap.close();
     }
-    const colors = source.getImageData(0, 0, cam.width, cam.height).data;
+    // SPEC 118 FR-1181: every band gets its own part, moved, so photo memory does not grow with bands.
+    const parts = v.crops.map(([x, y, w, h]) => source.getImageData(x, y, w, h).data);
     while (waiting) await new Promise<void>((r) => (wake = r));
     waiting = v.bands.length;
-    // Every band gets its own buffer, moved: one copy here instead of a clone in each band.
-    v.bands.forEach((b, i) => {
-      const own = i === v.bands.length - 1 ? colors : colors.slice();
-      ports[b].postMessage({ order: v.order, colors: own }, [own.buffer]);
-    });
+    v.bands.forEach((b, i) =>
+      ports[b].postMessage({ order: v.order, colors: parts[i], crop: v.crops[i] }, [parts[i].buffer]),
+    );
   }
   return { decoded: views.length };
 }
 
 async function band(m: Band) {
   const [r0, r1] = m.rows,
-    { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth, legacy } = m;
+    { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth } = m;
   // SPEC 116 T029: plain locals in the loop over every cell of every photo.
   const [baseWidth, baseHeight] = m.base,
     { focal, cx: u0, cy: v0, width: camWidth, height: camHeight } = cam;
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
     weights = new Float32Array(width * (r1 - r0));
-  const ready = new Map<number, { colors: Uint8ClampedArray; port: MessagePort }>();
+  const ready = new Map<number, { colors: Uint8ClampedArray; crop: number[]; port: MessagePort }>();
   let wake = () => {};
   for (const port of m.ports)
     port.onmessage = ({ data }) => {
-      ready.set(data.order, { colors: data.colors, port });
+      ready.set(data.order, { colors: data.colors, crop: data.crop, port });
       wake();
     };
   const rowsOfTiles = [Math.floor(r0 / T), Math.ceil(r1 / T)];
@@ -120,7 +117,11 @@ async function band(m: Band) {
       yb = Math.min(y1, r1);
     const columns = [Math.floor(x0 / T), Math.floor((x1 - 1) / T)];
     while (!ready.has(v.order)) await new Promise<void>((r) => (wake = r));
-    const { colors, port } = ready.get(v.order)!;
+    const {
+      colors,
+      crop: [sx, sy, sw, sh],
+      port,
+    } = ready.get(v.order)!;
     ready.delete(v.order);
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
       [cx, cy, cz] = v.center;
@@ -146,12 +147,8 @@ async function band(m: Band) {
           const w = Math.min(u, camWidth - u, y, camHeight - y) / depth;
           if (w <= weights[j]) continue;
           weights[j] = w;
-          if (legacy) {
-            const k = 4 * (Math.floor(y) * camWidth + Math.floor(u));
-            out[4 * j] = colors[k];
-            out[4 * j + 1] = colors[k + 1];
-            out[4 * j + 2] = colors[k + 2];
-          } else sampleColor(colors, camWidth, camHeight, u, y, out, 4 * j);
+          // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
+          sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
           out[4 * j + 3] = 255;
         }
       }
@@ -209,18 +206,20 @@ async function raster({ grid, epsg, name, values }: Raster) {
   const canvas = new OffscreenCanvas(grid.width, grid.height);
   canvas.getContext('2d')!.putImageData(new ImageData(rgba, grid.width, grid.height), 0, 0);
   const png = new File([await canvas.convertToBlob()], name + '.png', { type: 'image/png' });
-  return { png, tif: tiff(grid, epsg, values, name + '.tif'), low, high, valid };
+  // SPEC 118 FR-1181: the colour ortho is Deflate compressed; DSM and DTM stay as SPEC 116 wrote them.
+  return { png, tif: await tiff(grid, epsg, values, name + '.tif', !(values instanceof Float32Array)), low, high, valid };
 }
 
 // Saved results keep ortho.png only. Its pixels are opaque or fully transparent black, so
-// they survive the premultiplied canvas exactly and the GeoTIFF comes back byte for byte.
-async function retiff({ png, grid, epsg }: Retiff) {
+// they survive the premultiplied canvas exactly and the GeoTIFF comes back byte for byte,
+// uncompressed for results from before SPEC 118.
+async function retiff({ png, grid, epsg, deflate }: Retiff) {
   const bitmap = await createImageBitmap(png, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   try {
     if (bitmap.width !== grid.width || bitmap.height !== grid.height) throw Error('Ortho đã lưu không khớp lưới.');
     const ctx = new OffscreenCanvas(grid.width, grid.height).getContext('2d')!;
     ctx.drawImage(bitmap, 0, 0);
-    return { tif: tiff(grid, epsg, ctx.getImageData(0, 0, grid.width, grid.height).data, 'ortho.tif') };
+    return { tif: await tiff(grid, epsg, ctx.getImageData(0, 0, grid.width, grid.height).data, 'ortho.tif', deflate) };
   } finally {
     bitmap.close();
   }

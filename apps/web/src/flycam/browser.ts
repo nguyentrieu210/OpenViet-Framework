@@ -418,8 +418,26 @@ export async function processBrowser(
     if (run.webOrtho && !run.files.has('ortho.tif') && png && run.report.orthoGrid) {
       const worker = new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' });
       try {
-        const retiff: Retiff = { kind: 'retiff', png, grid: run.report.orthoGrid, epsg: run.report.fit.epsg! };
-        run.files.set('ortho.tif', (await call<{ tif: File }>(worker, retiff, signal)).tif);
+        // SPEC 118 FR-1181: Deflate for results that measured the native cell; earlier ones stay uncompressed.
+        const retiff: Retiff = {
+          kind: 'retiff',
+          png,
+          grid: run.report.orthoGrid,
+          epsg: run.report.fit.epsg!,
+          deflate: !!run.report.config.nativeGsd,
+        };
+        const { tif } = await call<{ tif: File }>(worker, retiff, signal);
+        run.files.set('ortho.tif', tif);
+        // Deflate bytes follow this browser's zlib: report.json takes the rebuilt file's SHA-256.
+        const sum = retiff.deflate && (await digests(new Map([['ortho.tif', tif]]), undefined, signal))['ortho.tif'];
+        if (sum && sum !== run.report.files['ortho.tif']) {
+          // Only a rebuild from the ortho.png bytes the report names is certified (FR-1181: a finished result stays).
+          if ((await digests(new Map([['ortho.png', png]]), undefined, signal))['ortho.png'] !== run.report.files['ortho.png'])
+            throw Error('ortho.png đã lưu khác mã SHA-256 trong báo cáo nên không dựng lại được ortho.tif. Chạy lại Tạo Ortho.');
+          run.report.files['ortho.tif'] = sum;
+          run.report.warnings.push('ortho.tif được dựng lại trong trình duyệt này, khác từng byte bản đã lưu. report.json ghi SHA-256 mới.');
+          run.files.set('report.json', new File([JSON.stringify(run.report)], 'report.json', { type: 'application/json' }));
+        }
       } finally {
         worker.terminate();
       }
@@ -447,7 +465,8 @@ export async function processBrowser(
   const quality = params.profile.quality ?? original;
   // Earlier saves only recorded the reduced alignment camera. Recover the true
   // image extent before rescaling intrinsics, even after opening a completed job.
-  if (!model.originalSide && (quality.dense || quality.ortho === 0) && geo.views.length) {
+  // SPEC 118 FR-1181: Ortho always samples the originals.
+  if (!model.originalSide && geo.views.length) {
     const source = await createImageBitmap(photos[geo.views[0].index].file);
     model.originalSide = Math.max(source.width, source.height);
     source.close();
@@ -530,7 +549,6 @@ export async function processBrowser(
         report,
         files,
         job,
-        cam,
         quality,
         lap,
         reuse,

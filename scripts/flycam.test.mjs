@@ -7,7 +7,7 @@ import { photoPoints, readPhoto } from '../apps/web/src/flycam/photos.ts';
 // loads a second copy of a module and its siblings, without the Windows bridge.
 registerHooks({
   resolve: (s, c, next) => {
-    const parent = /\/flycam\/[\w-]+\.ts(\?web)?$/.exec(c.parentURL ?? '');
+    const parent = /\/flycam\/[\w.-]+\.ts(\?web)?$/.exec(c.parentURL ?? '');
     return next(parent && /^\.\/[\w-]+$/.test(s) ? s + '.ts' + (parent[1] ?? '') : s, c);
   },
 });
@@ -721,4 +721,138 @@ test('SPEC 117 FR-1176: Sau khi thêm ảnh is off by default, kept in project.j
   }
   for (const after of ['dense', '', null, 1])
     await assert.rejects(open({ ...defaults.profile, after }), { message: 'Dự án không hợp lệ hoặc sai phiên bản.' });
+});
+
+test('SPEC 118 FR-1181, FR-1182: an Ortho band samples bilinearly from the photo part it was sent', async () => {
+  const { sampleColor } = await import('../apps/web/src/flycam/quality.ts');
+  // ortho.worker.ts as a worker sees it: `self`, postMessage and onmessage on the global.
+  const posted = [];
+  globalThis.self = globalThis;
+  globalThis.postMessage = (message) => posted.push(message);
+  await import('../apps/web/src/flycam/ortho.worker.ts');
+  // Nadir camera 10 m above flat ground at 0 m: 1 m per pixel, so 0.5 m cells fall between pixel centres.
+  const cam = { width: 4, height: 4, cx: 2, cy: 2, focal: 10 };
+  const photo = Uint8ClampedArray.from({ length: 64 }, (_, i) => [((i >> 2) % 2) * 200, (i >> 4) * 10, 7, 255][i % 4]);
+  // The part from column 1: three columns, all rows.
+  const part = Uint8ClampedArray.from({ length: 48 }, (_, i) => photo[16 * Math.floor(i / 12) + 4 + (i % 12)]);
+  const { port1, port2 } = new MessageChannel();
+  port2.postMessage({ order: 0, colors: part, crop: [1, 0, 3, 4] });
+  await globalThis.onmessage({
+    data: {
+      kind: 'band',
+      rows: [0, 8],
+      width: 8,
+      left: -2,
+      top: 2,
+      gsd: 0.5,
+      scale: 1,
+      base: [8, 8],
+      factor: 1,
+      demWidth: 8,
+      z: new Float32Array(64),
+      zRow: 0,
+      cam,
+      views: [{ order: 0, r: [1, 0, 0, 0, -1, 0, 0, 0, -1], center: [0, 0, 10], box: [3, 8, 0, 8] }],
+      across: 1,
+      done: new Uint8Array(1),
+      last: new Int32Array([0]),
+      checkpoint: false,
+      ports: [port1],
+    },
+  });
+  port1.close();
+  const out = posted.find((m) => m.band).band;
+  const expected = new Uint8ClampedArray(256);
+  for (let row = 0; row < 8; row++)
+    for (let col = 3; col < 8; col++) {
+      sampleColor(photo, 4, 4, (col + 0.5) / 2, (row + 0.5) / 2, expected, 4 * (row * 8 + col));
+      expected[4 * (row * 8 + col) + 3] = 255;
+    }
+  assert.deepEqual([...out], [...expected]);
+  // Cell (3, 0) lies a quarter of the way from column 1 (200) to column 2 (0): 150, not the nearest 200.
+  assert.equal(out[4 * 3], 150);
+});
+
+test('SPEC 118 FR-1181: ortho.tif tiles are Deflate (zlib) of the SPEC 116 tiles; readTiff reads Deflate and raw', async () => {
+  const { tiff, readTiff } = await import('../apps/web/src/flycam/quality.ts');
+  const { inflateSync } = await import('node:zlib');
+  const grid = { left: 500000, top: 1200000, width: 700, height: 300, gsd: 0.02 };
+  const rgba = Uint8ClampedArray.from({ length: 700 * 300 * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 7) % 251));
+  // [tag]: values of every IFD (level), for the tags read here.
+  const ifds = async (file) => {
+    const d = new DataView(await file.arrayBuffer()),
+      out = [];
+    for (let ifd = d.getUint32(4, true); ifd; ifd = d.getUint32(ifd + 2 + 12 * d.getUint16(ifd, true), true)) {
+      const tags = {};
+      for (let k = 0; k < d.getUint16(ifd, true); k++) {
+        const e = ifd + 2 + 12 * k,
+          type = d.getUint16(e + 2, true),
+          n = d.getUint32(e + 4, true),
+          size = { 2: 1, 3: 2, 4: 4, 12: 8 }[type];
+        const at = n * size > 4 ? d.getUint32(e + 8, true) : e + 8;
+        tags[d.getUint16(e, true)] = type === 3 || type === 4 ? Array.from({ length: n }, (_, i) => (type === 3 ? d.getUint16(at + 2 * i, true) : d.getUint32(at + 4 * i, true))) : [n];
+      }
+      out.push(tags);
+    }
+    return { d, out };
+  };
+  const raw = await ifds(await tiff(grid, 32648, rgba, 'ortho.tif'));
+  const packed = await ifds(await tiff(grid, 32648, rgba, 'ortho.tif', true));
+  assert.deepEqual(packed.out.map((t) => t[259][0]), [8, 8]);
+  assert.deepEqual(raw.out.map((t) => t[259][0]), [1, 1]);
+  for (const [level, tags] of packed.out.entries()) {
+    const same = raw.out[level];
+    for (const id of Object.keys(same)) if (![259, 324, 325].includes(+id)) assert.deepEqual(tags[id], same[id], 'tag ' + id);
+    tags[324].forEach((at, t) => {
+      const tile = inflateSync(new Uint8Array(packed.d.buffer, at, tags[325][t]));
+      assert.deepEqual(tile, Buffer.from(raw.d.buffer, same[324][t], same[325][t]), 'level ' + level + ' tile ' + t);
+    });
+  }
+  // Raw tiles keep the SPEC 116 bytes; a Deflate elevation tile reads back like a raw one.
+  const z = Float32Array.from({ length: 700 * 300 }, (_, i) => (i % 7 === 3 ? -9999 : 40 + (i % 1013) / 10));
+  for (const deflate of [false, true]) assert.deepEqual((await readTiff(await tiff(grid, 32648, z, 'dsm.tif', deflate))).z, z);
+});
+
+test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shrinks the colour source of large photos, not the cells', async () => {
+  const { orthoBudget, scaledGrid } = await import('../apps/web/src/flycam/quality.ts');
+  // helenenschacht as measured in research.md section 3: 5472×3648 photos, native cell, DEM grid.
+  const native = 0.010990946763240115,
+    base = { left: 610798.3088560272, top: 5277785.852577451, gsd: 0.03323062601876885, width: 3967, height: 4646 };
+  const ortho = (memoryMiB, threads, photo = { width: 5472, height: 3648 }, own = native, frames) => {
+    const b = orthoBudget(memoryMiB, threads, photo, own, own, base, frames);
+    return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
+  };
+  const low = ortho(2048, 2);
+  assert.deepEqual([low.decoders, low.source, low.grid.width, low.grid.height, low.grid.gsd], [1, 1, 6783, 7944, 0.01943507333752106]);
+  // 8 threads ran as 6 on the i7 (defaultWorkers): 2 decoders either way, the native cell not widened.
+  for (const threads of [6, 8]) {
+    const high = ortho(8192, threads);
+    assert.deepEqual([high.decoders, high.source, high.grid.width, high.grid.height, high.gsd], [2, 1, 11995, 14047, native]);
+  }
+  // 100 MP at Tiết kiệm and 45 MP at 1024 MiB: 16 bytes per original pixel exceeded the half, which
+  // left the old budget its 1e6-cell floor. Now the source shrinks and photos and cells share the half.
+  for (const [photo, memoryMiB] of [
+    [{ width: 12288, height: 8192 }, 2048],
+    [{ width: 8192, height: 5464 }, 1024],
+  ]) {
+    const own = (native * 5472) / photo.width,
+      b = ortho(memoryMiB, 2, photo, own);
+    assert.ok(16 * photo.width * photo.height > b.half && b.source < 1 && b.cells > 1e7, JSON.stringify(b));
+    assert.ok(b.held <= (b.half / 2) * 1.000001 && b.held + 14 * b.grid.width * b.grid.height <= b.half * 1.001, JSON.stringify(b));
+    assert.ok(b.gsd >= own / b.source, JSON.stringify(b));
+  }
+  assert.equal(Math.round(12288 * ortho(2048, 2, { width: 12288, height: 8192 }).source), 4096);
+  // Band parts adding up to less than a frame count as one; at Tiết kiệm there is one band, so one frame.
+  assert.deepEqual(ortho(2048, 2, undefined, native, 0.6), low);
+  // At 6 threads there are at most 4 bands, so at most 4 frames: the helenenschacht grid stays native.
+  for (const frames of [2.5, 4]) {
+    const { grid, source } = ortho(8192, 6, undefined, native, frames);
+    assert.deepEqual([source, grid.width, grid.height], [1, 11995, 14047]);
+  }
+  // A footprint seen up to the horizon sends a whole frame to each of the 6 bands of 8 threads: 2 decoders
+  // × (canvas + 2 × 6 frames) of 20 MP pass the quarter of 8192 MiB, so the source shrinks to fit it.
+  const wide = ortho(8192, 8, undefined, native, 6);
+  assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
+  assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
+  assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
 });

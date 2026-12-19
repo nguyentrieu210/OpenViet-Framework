@@ -35,6 +35,8 @@ export type Result = {
     alignmentPixels?: number;
     densePixels?: number;
     orthoPixels?: number;
+    /** SPEC 118: metres per original photo pixel at the median depth; absent before SPEC 118. */
+    nativeGsd?: number;
     acceleration?: { device: string; extraction: string; matching: string; reason?: string };
     mode: string;
     memoryMiB: number;

@@ -4,10 +4,11 @@ import type { Result } from './results';
 export type Quality = {
   dense: 0 | 640 | 1800 | 3200;
   dem: 1 | 2 | 4;
+  // SPEC 118 FR-1181: Ortho cell = the photos' native cell × this. 0 (before SPEC 118) reads as 1.
   ortho: 0 | 1 | 2 | 4;
 };
 export const original: Quality = { dense: 0, dem: 1, ortho: 1 };
-export const standard: Quality = { dense: 1800, dem: 1, ortho: 0 };
+export const standard: Quality = { dense: 1800, dem: 1, ortho: 1 };
 
 export function validQuality(q: Quality) {
   return (
@@ -75,6 +76,37 @@ export function scaledGrid(grid: Grid, factor: number): Grid {
     height: Math.ceil(grid.height / factor),
     gsd: grid.gsd * factor,
   };
+}
+
+// SPEC 118 FR-1181: peak bytes per Ortho cell measured on helenenschacht (research.md section 3).
+const ORTHO_CELL_BYTES = 14;
+/**
+ * SPEC 118 FR-1181: the Ortho cell (metres) within half of memoryMiB. Per decoder the decoded
+ * original stays full size; its canvas and two sets of band parts follow the source, the part of
+ * the original side that colour is sampled from. `frames`: the most a photo's band parts add up
+ * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
+ * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
+ * the cell is no finer than the source's own pixel.
+ */
+export function orthoBudget(
+  memoryMiB: number,
+  threads: number,
+  photo: { width: number; height: number },
+  native: number,
+  requested: number,
+  base: Grid,
+  frames = 1,
+) {
+  const decoders = Math.max(1, Math.floor(threads / 3)),
+    half = (memoryMiB * 1048576) / 2,
+    pixels = photo.width * photo.height,
+    copies = 1 + 2 * Math.max(1, frames);
+  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
+  const held = 4 * decoders * pixels * (1 + copies * source * source);
+  const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
+  const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
+    edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
+  return { decoders, source, held, cells, memory, edge, gsd: Math.max(requested, native / source, memory, edge) };
 }
 
 // Keep the north-west edge fixed and never include NoData in the mean.
@@ -146,16 +178,40 @@ export function half(src: Pixels, width: number, height: number) {
   return { pixels: dst, width: w, height: h };
 }
 
-// SPEC 116 FR-1168: uncompressed 256 px tiled, pixel-is-area UTM GeoTIFF with internal
-// overviews halved until the longer side is at most 512. Float32 with NoData or unassociated RGBA.
-export function tiff(g: Grid, epsg: number, pixels: Pixels, name: string) {
+const zlib = async (bytes: Uint8Array<ArrayBuffer>, format: CompressionStream | DecompressionStream) =>
+  new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(format)).arrayBuffer());
+// SPEC 116 FR-1168: 256 px tiled, pixel-is-area UTM GeoTIFF with internal overviews halved until
+// the longer side is at most 512. Float32 with NoData or unassociated RGBA. SPEC 118 FR-1181:
+// `deflate` compresses each tile with CompressionStream (zlib, TIFF compression 8).
+export async function tiff(g: Grid, epsg: number, pixels: Pixels, name: string, deflate = false) {
   const scalar = pixels instanceof Float32Array;
   const bands = scalar ? 1 : 4,
     side = 256,
     tileBytes = side * side * 4;
   const levels = [{ pixels, width: g.width, height: g.height }];
   for (let l = levels[0]; Math.max(l.width, l.height) > 512; levels.push(l)) l = half(l.pixels, l.width, l.height);
-  const tiles = levels.map((l) => Math.ceil(l.width / side) * Math.ceil(l.height / side));
+  // Tiles in file order, level by level; one row of tiles is built at a time.
+  const chunks: Uint8Array<ArrayBuffer>[][] = [];
+  for (const l of levels) {
+    const across = Math.ceil(l.width / side),
+      level: Uint8Array<ArrayBuffer>[] = [];
+    for (let ty = 0; ty * side < l.height; ty++) {
+      // Edge padding is NoData or transparent.
+      const row = scalar ? new Float32Array(across * side * side).fill(-9999) : new Uint8ClampedArray(across * tileBytes);
+      for (let tx = 0; tx < across; tx++)
+        for (let r = 0; r < side && ty * side + r < l.height; r++) {
+          const from = ((ty * side + r) * l.width + tx * side) * bands;
+          row.set(
+            l.pixels.subarray(from, from + Math.min(side, l.width - tx * side) * bands),
+            (tx * side * side + r * side) * bands,
+          );
+        }
+      const raw = Array.from({ length: across }, (_, tx) => new Uint8Array(row.buffer, tx * tileBytes, tileBytes));
+      level.push(...(deflate ? await Promise.all(raw.map((t) => zlib(t, new CompressionStream('deflate')))) : raw));
+    }
+    chunks.push(level);
+  }
+  const tiles = chunks.map((c) => c.length);
   const d = new DataView(new ArrayBuffer(512 * levels.length + 8 * tiles.reduce((a, b) => a + b)));
   let end = 8;
   const patches: [number, number][] = [];
@@ -169,14 +225,14 @@ export function tiff(g: Grid, epsg: number, pixels: Pixels, name: string) {
       [256, 4, [l.width]],
       [257, 4, [l.height]],
       [258, 3, Array(bands).fill(scalar ? 32 : 8)],
-      [259, 3, [1]],
+      [259, 3, [deflate ? 8 : 1]],
       [262, 3, [scalar ? 1 : 2]],
       [277, 3, [bands]],
       [284, 3, [1]],
       [322, 3, [side]],
       [323, 3, [side]],
       [324, 4, Array(tiles[level]).fill(0)],
-      [325, 4, Array(tiles[level]).fill(tileBytes)],
+      [325, 4, chunks[level].map((c) => c.length)],
       scalar ? [339, 3, [3]] : [338, 3, [2]],
     ];
     if (!level)
@@ -214,25 +270,8 @@ export function tiff(g: Grid, epsg: number, pixels: Pixels, name: string) {
   end = Math.ceil(end / 16) * 16;
   let data = end;
   for (const [at, level] of patches)
-    for (let t = 0; t < tiles[level]; t++, data += tileBytes) d.setUint32(at + 4 * t, data, true);
-  const parts: BlobPart[] = [d.buffer.slice(0, end)];
-  for (const l of levels) {
-    const across = Math.ceil(l.width / side);
-    for (let ty = 0; ty * side < l.height; ty++) {
-      // One row of tiles; edge padding is NoData or transparent.
-      const row = scalar ? new Float32Array(across * side * side).fill(-9999) : new Uint8ClampedArray(across * tileBytes);
-      for (let tx = 0; tx < across; tx++)
-        for (let r = 0; r < side && ty * side + r < l.height; r++) {
-          const from = ((ty * side + r) * l.width + tx * side) * bands;
-          row.set(
-            l.pixels.subarray(from, from + Math.min(side, l.width - tx * side) * bands),
-            (tx * side * side + r * side) * bands,
-          );
-        }
-      parts.push(row);
-    }
-  }
-  return new File(parts, name, { type: 'image/tiff' });
+    for (let t = 0; t < tiles[level]; data += chunks[level][t++].length) d.setUint32(at + 4 * t, data, true);
+  return new File([d.buffer.slice(0, end), ...chunks.flat()], name, { type: 'image/tiff' });
 }
 
 // Float32 band of a GeoTIFF written here: the tiled layout above or the single strip of older runs.
@@ -253,19 +292,31 @@ export async function readTiff(file: Blob) {
     );
   }
   const [width, height] = [tags.get(256)?.[0] ?? 0, tags.get(257)?.[0] ?? 0];
-  const offsets = tags.get(324) ?? tags.get(273);
-  if (!width || !height || !offsets || tags.get(258)?.[0] !== 32 || tags.get(259)?.[0] !== 1 || tags.get(277)?.[0] !== 1)
+  const offsets = tags.get(324) ?? tags.get(273),
+    counts = tags.get(325) ?? tags.get(279),
+    deflate = tags.get(259)?.[0] === 8;
+  if (
+    !width ||
+    !height ||
+    !offsets ||
+    tags.get(258)?.[0] !== 32 ||
+    !(tags.get(259)?.[0] === 1 || (deflate && counts?.length === offsets.length)) ||
+    tags.get(277)?.[0] !== 1
+  )
     throw Error('Lưới DEM lưu không đầy đủ.');
   const tw = tags.get(322)?.[0] ?? width,
     th = tags.get(323)?.[0] ?? tags.get(278)?.[0] ?? height,
     across = Math.ceil(width / tw);
   const z = new Float32Array(width * height);
-  offsets.forEach((at, t) => {
+  for (const [t, at] of offsets.entries()) {
     const x = (t % across) * tw,
       y = Math.floor(t / across) * th;
+    // SPEC 118 FR-1181: a Deflate tile is inflated on its own; a raw one is read in place.
+    const tile = deflate ? (await zlib(new Uint8Array(d.buffer, at, counts![t]), new DecompressionStream('deflate'))).buffer : d.buffer,
+      start = deflate ? 0 : at;
     for (let r = 0; r < th && y + r < height; r++)
-      z.set(new Float32Array(d.buffer, at + 4 * r * tw, Math.min(tw, width - x)), (y + r) * width + x);
-  });
+      z.set(new Float32Array(tile, start + 4 * r * tw, Math.min(tw, width - x)), (y + r) * width + x);
+  }
   return { width, height, z };
 }
 
