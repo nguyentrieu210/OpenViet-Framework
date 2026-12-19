@@ -1,6 +1,7 @@
 """SPEC 118 FR-1186: the ortho quality metrics move the right way on synthetic images."""
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,11 +33,11 @@ def scene(size=3000):
     return g.clip(0, 255).astype(np.uint8)
 
 
-def geotiff(path, rgb):
-    alpha = np.full(rgb.shape[:2], 255, np.uint8)
+def geotiff(path, rgb, alpha=None, crs=CRS, gsd=0.02):
+    alpha = np.full(rgb.shape[:2], 255, np.uint8) if alpha is None else alpha
     with rasterio.open(
         path, "w", driver="GTiff", width=rgb.shape[1], height=rgb.shape[0], count=4, dtype="uint8",
-        crs=CRS, transform=from_origin(LEFT, TOP, 0.02, 0.02), photometric="RGB", alpha="YES",
+        crs=crs, transform=from_origin(LEFT, TOP, gsd, gsd), photometric="RGB", alpha="YES",
     ) as f:
         f.write(np.dstack([rgb, alpha]).transpose(2, 0, 1))
 
@@ -125,10 +126,66 @@ class Pipeline(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_on(self, rgb, name, **kw):
+    def run_on(self, rgb, name, alpha=None, gsd=0.02, **kw):
         path = self.root / (name + ".tif")
-        geotiff(path, rgb)
+        geotiff(path, rgb, alpha, gsd=gsd)
         return oq.measure(path, self.photos, **kw)
+
+    def test_sharpness_does_not_jump_at_the_photo_cell(self):
+        # An ortho a few percent finer or coarser than the 1 cm photos, bilinear from the ground: both as sharp.
+        s = [self.run_on(cv2.resize(self.ground, None, fx=lam, fy=lam, interpolation=cv2.INTER_LINEAR), "lam%g" % lam, gsd=0.01 / lam)["summary"]["sharpness_median"] for lam in (0.97, 1.03)]
+        self.assertAlmostEqual(s[0], s[1], delta=0.1, msg=s)
+        self.assertGreater(min(s), 0.8, s)
+
+    def test_photo_energy_counts_only_ground_the_ortho_covers(self):
+        # The ortho is empty at 9.2-10.4 m; P0 gets 8 cm checks at 9.4-10.2 m. Ground the ortho
+        # does not cover must not move the sharpness.
+        alpha = np.full(self.ortho.shape[:2], 255, np.uint8)
+        alpha[460:520, 460:520] = 0
+        checks = self.root / "checks"
+        checks.mkdir()
+        for f in self.photos.iterdir():
+            shutil.copy(f, checks / f.name)
+        ground = self.ground.copy()
+        ground[940:1020, 940:1020] = (40 + 170 * ((np.indices((80, 80)) // 8).sum(0) % 2))[..., None]
+        shoot(ground, checks, "P0.JPG", 9, 9, 0)
+        path = self.root / "hole.tif"
+        geotiff(path, self.ortho, alpha)
+        a, b = ([w for w in oq.measure(path, p)["windows"] if w["photo"] == "P0.JPG" and w["x"] > LEFT + 9 and w["y"] < TOP - 9] for p in (self.photos, checks))
+        self.assertEqual(len(a), 1, a)
+        self.assertAlmostEqual(a[0]["sharpness"], b[0]["sharpness"], delta=0.02 * a[0]["sharpness"], msg=(a, b))
+
+    def test_a_window_the_base_measured_and_this_run_lost_is_listed(self):
+        base = self.run_on(self.ortho, "kept")
+        (self.root / "kept.json").write_text(json.dumps(base))
+        grass = self.ortho.copy()
+        grass[770:820, 665:715] = (80, 110, 50)
+        # The rest of the window holding the patch left empty: the run must not read as a clean ortho.
+        w = next(w for w in base["windows"] if "sharpness" in w and abs(w["x"] - LEFT - 13.8) < w["side_m"] / 2 and abs(TOP - 15.9 - w["y"]) < w["side_m"] / 2)
+        c, r, n = round((w["x"] - LEFT) / 0.02), round((TOP - w["y"]) / 0.02), round(w["side_m"] / 0.02)
+        alpha = np.full(self.ortho.shape[:2], 255, np.uint8)
+        alpha[r - n // 2 : r + n // 2, c - n // 2 : c + n // 2] = 0
+        alpha[770:820, 665:715] = 255
+        lost = self.run_on(grass, "lost", alpha, like=self.root / "kept.json")["summary"]
+        self.assertEqual([(m["photo"], m["x"], m["y"]) for m in lost["missing"]], [(w["photo"], w["x"], w["y"])])
+        self.assertTrue(lost["missing"][0]["skipped"].startswith("coverage"), lost["missing"])
+        self.assertEqual(lost["windows"], base["summary"]["windows"] - 1)
+        # The base summed again on the windows both runs measured.
+        self.assertEqual(lost["base"]["windows"], lost["windows"])
+        self.assertEqual(lost["base"]["flat_windows"], lost["flat_windows"])
+
+    def test_the_base_must_share_crs_and_thresholds(self):
+        deg = self.root / "deg.tif"
+        geotiff(deg, self.ortho[:64, :64], crs="EPSG:4326", gsd=2e-7)
+        with self.assertRaises(SystemExit):
+            oq.measure(deg, self.photos)
+        path = self.root / "same.tif"
+        geotiff(path, self.ortho)
+        for name, change in (("utm32", {"crs": "EPSG:32632"}), ("old", {"thresholds": {"WINDOW": 128}})):
+            base = self.root / (name + ".json")
+            base.write_text(json.dumps({"crs": CRS, "windows": [], "thresholds": json.loads(json.dumps(oq.limits())), **change}))
+            with self.assertRaises(SystemExit):
+                oq.measure(path, self.photos, like=base)
 
     def test_clean_and_shifted(self):
         clean = self.run_on(self.ortho, "clean")

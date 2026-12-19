@@ -5,22 +5,27 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { loadavg } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 // SPEC 118 FR-1186: Ortho quality, time and page memory on a real flight (SC-1181 to SC-1185).
 //   node e2e/flycam.ortho.mjs <dist> <photo folder> <out folder> <low|high> [runs=3] [like.json]
 // One profile per call; it is heavy, so serialize calls with flock. The photos come in through the
 // folder input, which reads them where they are (an OPFS copy would double 2.4 GB of RAM on the dev
 // host). Chạy tự động runs once with the default quality and no autosave, so the alignment and DEM
-// stay in the page; then Tạo Ortho runs `runs` times on them. Each run saves ortho.tif and report.json
-// in <out> and measures them with tools/flycam/ortho_quality.py (on the windows of like.json if given,
-// else of the first run). Writes <out>/<profile>.json and prints it.
+// stay in the page; then Tạo Ortho runs `runs` times on them, each after a minute's rest so the
+// 1-minute load shows the rest of the host. Each run saves ortho.tif and report.json in <out>; after
+// the timed runs tools/flycam/ortho_quality.py measures them (on the windows of like.json if given,
+// else of the first run). With like.json the base's <profile>.json must sit next to it: the DEM grid
+// and coverage must match it, or main and branch orthos would rest on different alignments. Writes
+// <out>/<profile>.json and prints it.
 const [dist, photos, out, profile, runs = '3', like] = process.argv.slice(2);
 // SPEC 116 measured 8 threads as custom 1800 px, 8 threads, 8 GiB, tile 768; the user's run was Tiết kiệm with 2 GiB.
 // colmap-wasm defaultWorkers() caps the pool at 6, so the high report reads 6 threads.
 const settings = { low: [960, 2, 2, 480], high: [1800, 8, 8, 768] }[profile];
 assert.ok(dist && photos && out && settings, 'usage: flycam.ortho.mjs <dist> <photos> <out> <low|high> [runs] [like.json]');
 const count = readdirSync(photos).filter((f) => /\.jpe?g$/i.test(f)).length;
+const baseRun = like && JSON.parse(readFileSync(join(dirname(like), profile + '.json'), 'utf8'));
 await mkdir(out, { recursive: true });
 
 const files = /^\/(flycam\.html|assets\/[a-zA-Z0-9_.-]+)$/;
@@ -110,7 +115,10 @@ try {
   let report = JSON.parse(await readFile(await download('report.json', profile + '-full.json'), 'utf8'));
   result.full = { wall: (Date.now() - start) / 1000, rssPeakMiB: peak(), ...pick(report) };
   console.log('Full', JSON.stringify(result.full));
+  const tifs = [];
   for (let i = 1; i <= +runs; i++) {
+    // The load average forgets this script's previous step in about a minute.
+    await sleep(60000);
     const load = loadavg()[0];
     resetPeak();
     const before = rss();
@@ -122,24 +130,28 @@ try {
     // Only Ortho ran again: the DEM is reused and this is a new result.
     assert.ok(next.id !== report.id && next.demResumed && next.status === 'complete', JSON.stringify(next.stages));
     report = next;
-    const tif = await download('ortho.tif', profile + '-' + i + '.tif');
-    const q = join(out, profile + '-' + i + '-quality.json');
-    const base = like ?? (i > 1 ? join(out, profile + '-1-quality.json') : undefined);
-    let quality;
+    tifs.push(await download('ortho.tif', profile + '-' + i + '.tif'));
+    const run = { load, orthoSeconds: report.stages.find((s) => s.name === 'ortho')?.seconds, rssBeforeMiB: before, rssPeakMiB, ...pick(report) };
+    result.runs.push(run);
+    console.log('Ortho', i, JSON.stringify({ load, orthoSeconds: run.orthoSeconds, rssPeakMiB, orthoGrid: report.orthoGrid }));
+  }
+  // Measured after the timed runs, so ortho_quality.py does not load the host while they run.
+  for (const [n, run] of result.runs.entries()) {
+    const q = join(out, profile + '-' + (n + 1) + '-quality.json');
+    const base = like ?? (n ? join(out, profile + '-1-quality.json') : undefined);
     // A failed measurement must not lose the timed runs: it is kept and fails the check at the end.
     try {
-      execFileSync('python', ['tools/flycam/ortho_quality.py', tif, photos, '--out', q, '--crops', join(out, profile + '-' + i + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
-      quality = JSON.parse(await readFile(q, 'utf8')).summary;
+      execFileSync('python', ['tools/flycam/ortho_quality.py', tifs[n], photos, '--out', q, '--crops', join(out, profile + '-' + (n + 1) + '-crops'), ...(base ? ['--like', base] : [])], { stdio: 'inherit' });
+      run.quality = JSON.parse(await readFile(q, 'utf8')).summary;
     } catch (e) {
-      quality = { error: String(e.message).slice(0, 300) };
+      run.quality = { error: String(e.message).slice(0, 300) };
     }
-    const run = { load, orthoSeconds: report.stages.find((s) => s.name === 'ortho')?.seconds, rssBeforeMiB: before, rssPeakMiB, ...pick(report), quality };
-    result.runs.push(run);
-    console.log('Ortho', i, JSON.stringify({ load, orthoSeconds: run.orthoSeconds, rssPeakMiB, orthoGrid: report.orthoGrid, quality }));
+    console.log('Quality', n + 1, JSON.stringify(run.quality));
   }
   writeFileSync(join(out, profile + '.json'), JSON.stringify(result, null, 1));
   assert.deepEqual(errors, []);
-  assert.ok(result.runs.every((r) => r.quality.windows > 0), 'ortho_quality measured no window');
+  if (baseRun) assert.deepEqual([result.full.grid, result.full.coverage], [baseRun.full.grid, baseRun.full.coverage], 'the DEM differs from the base run');
+  assert.ok(result.runs.every((r) => r.quality.windows > 0 && !r.quality.missing?.length), 'ortho_quality measured no window, or lost windows the base measured');
   console.log('PASS Flycam Ortho', profile, JSON.stringify(result.runs.map((r) => [r.orthoSeconds, r.rssPeakMiB, r.quality.sharpness_median, r.quality.patch_m2])));
 } catch (e) {
   console.log(await status.innerText().catch(() => ''), errors);

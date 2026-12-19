@@ -1,17 +1,19 @@
 """SPEC 118 FR-1186: how sharp and clean an orthomosaic is, measured against its own photos.
 
-Any RGB(A) GeoTIFF works (web Flycam, main, Agisoft). N near-nadir photos spread over the area
-(EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on the ortho from GPS, yaw and
-scale, registered by OpenCV ECC homography from 40 to 10 cm over the photo, then around its windows
-(AKAZE, ORB and SIFT matching failed on grass, see research.md), and compared per 256x256 window
-after a local ECC shift. Thresholds below are fixed; research.md section 2 records them.
+Any RGB(A) GeoTIFF in a projected CRS in metres works (web Flycam, main, Agisoft). N near-nadir
+photos spread over the area (EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on
+the ortho from GPS, yaw and scale, registered by OpenCV ECC homography from 40 to 10 cm over the
+photo, then around its windows (AKAZE, ORB and SIFT matching failed on grass, see research.md), and
+compared per 256x256 window after a local ECC shift. Thresholds below are fixed; research.md
+section 2 records them.
 
     python tools/flycam/ortho_quality.py ORTHO.tif PHOTOS --out q.json [--n 12] [--labels L.tif]
         [--like base.json] [--crops DIR] [--crop NAME,X,Y,SIDE_M ...]
 
 --like reuses the photos, windows (map centre, side in metres, flat flag) and crops of an earlier
-JSON, so main, a branch and Agisoft are measured on the same ground. Needs numpy, opencv, pillow,
-rasterio.
+JSON, so main, a branch and Agisoft are measured on the same ground. The base must share the CRS and
+thresholds. The summary then lists the base windows this run could not measure (missing) and sums
+the base again on the windows both runs measured (base). Needs numpy, opencv, pillow, rasterio.
 """
 
 import argparse
@@ -24,6 +26,7 @@ import cv2
 import numpy as np
 import rasterio
 from PIL import Image
+from rasterio.crs import CRS
 from rasterio.enums import Resampling
 from rasterio.warp import transform as project
 from rasterio.windows import Window
@@ -38,6 +41,11 @@ EDGES = 0.05  # flat window: Canny edge share of the photo below this
 TAU = 0.08  # wrong colour: chromaticity difference after the window white balance
 MIN_PATCH = 0.1  # m^2
 REACH = 0.5  # m: an ortho colour seen in the photo this close is not wrong (registration, parallax)
+SIGMA = 1.5  # sharpness: Laplacian of Gaussian of this many of the coarser cell (photo pixel or ortho cell)
+
+
+def limits():
+    return {k: globals()[k] for k in ("WINDOW", "LEVELS", "NADIR", "MIN_CC", "MAX_SHIFT", "MIN_VALID", "EDGES", "TAU", "REACH", "MIN_PATCH", "SIGMA")}
 
 
 def dms(v):
@@ -178,12 +186,23 @@ def disk(r):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
-def energy(rgb, mask):
-    """Laplacian variance of brightness-normalised grey inside the mask, away from its border."""
-    inner = cv2.erode(mask.astype(np.uint8), disk(2)) > 0
-    inner[:2], inner[-2:], inner[:, :2], inner[:, -2:] = False, False, False, False
+def energy(rgb, mask, sigma=0.0):
+    """Laplacian variance of brightness-normalised grey inside the mask, away from its border. With sigma
+    (pixels): of a Laplacian of Gaussian sampled from its formula and scaled by sigma^2, so that one sigma
+    in metres reads the same on any grid."""
     g = gray(rgb)
-    return float(cv2.Laplacian(g, cv2.CV_32F)[inner].var() / g[inner].mean() ** 2)
+    if sigma:
+        x = np.arange(-np.ceil(4 * sigma), np.ceil(4 * sigma) + 1)
+        g1 = np.exp(-(x**2) / (2 * sigma**2))
+        g1 /= g1.sum()
+        g2 = (x**2 / sigma**2 - 1) * g1  # sigma^2 times the second derivative
+        g2 -= g1 * g2.sum()
+        lap, r = cv2.sepFilter2D(g, cv2.CV_32F, g2, g1) + cv2.sepFilter2D(g, cv2.CV_32F, g1, g2), len(x) // 2 + 1
+    else:
+        lap, r = cv2.Laplacian(g, cv2.CV_32F), 2
+    inner = cv2.erode(mask.astype(np.uint8), disk(r)) > 0
+    inner[:r], inner[-r:], inner[:, :r], inner[:, -r:] = False, False, False, False
+    return float(lap[inner].var() / g[inner].mean() ** 2)
 
 
 def flat(p, valid):
@@ -227,12 +246,19 @@ def seams(labels, o, p, valid, gsd):
 
 def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=()):
     src = rasterio.open(ortho)
+    # Windows are sized in metres, and --like reuses the base's map coordinates as they are.
+    if src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1:
+        raise SystemExit("%s: the ortho needs a projected CRS in metres, not %s" % (ortho, src.crs))
     gsd = abs(src.res[0])
     lab = rasterio.open(labels) if labels else None
     if lab and (lab.transform != src.transform or lab.shape != src.shape):
         raise SystemExit("label raster must share the ortho grid")
     files = sorted(p for p in Path(photos_dir).iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
     base = json.loads(Path(like).read_text()) if like else None
+    if base and CRS.from_user_input(base["crs"]) != src.crs:
+        raise SystemExit("%s is in %s, the base in %s: export both in one CRS" % (ortho, src.crs, base["crs"]))
+    if base and base.get("thresholds") != json.loads(json.dumps(limits())):
+        raise SystemExit("the base was measured with other thresholds or an older ortho_quality.py: measure it again")
     if base:
         names = {w["photo"] for w in base["windows"]}
         files = [f for f in files if f.name in names]
@@ -249,7 +275,7 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         "size": [src.width, src.height],
         "crs": src.crs.to_string(),
         "like": str(like) if like else None,
-        "thresholds": {k: globals()[k] for k in ("WINDOW", "LEVELS", "NADIR", "MIN_CC", "MAX_SHIFT", "MIN_VALID", "EDGES", "TAU", "REACH", "MIN_PATCH")},
+        "thresholds": limits(),
         "photos": [],
         "windows": [],
         "crops": [],
@@ -280,7 +306,6 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         cx, cy = m["size"][0] / 2, m["size"][1] / 2
         k = min(1.0, lam)
         small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
-        Hk = H @ np.diag([1 / k, 1 / k, 1])
         if base:
             wins = mine
         else:
@@ -291,7 +316,7 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
                     x, y = src.transform * (round(col) + ox + WINDOW / 2, round(row) + oy + WINDOW / 2)
                     wins.append({"photo": p["name"], "x": x, "y": y, "side_m": WINDOW * gsd})
         for w in wins:
-            out["windows"].append(window(src, lab, small, Hk, w, gsd, lam))
+            out["windows"].append(window(src, lab, img, small, H, w, gsd, lam))
         if wins:
             extra = [*extra, ("window-" + Path(p["name"]).stem, wins[0]["x"], wins[0]["y"], wins[0]["side_m"])]
     if base:
@@ -300,13 +325,24 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         Path(crops).mkdir(parents=True, exist_ok=True)
     for name, x, y, side in dict((e[0], e) for e in extra).values():
         out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else {"name": name, "x": x, "y": y, "side_m": side})
-    done = [w for w in out["windows"] if "sharpness" in w]
+    out["summary"] = {"photos": sum(p["used"] for p in out["photos"]), **summarize(out["windows"])}
+    if base:
+        # A base window this run lost is listed, and the base summed again without it, so a lost
+        # flat window cannot read as a cleaner ortho.
+        now = {(w["photo"], w["x"], w["y"]): w for w in out["windows"]}
+        seen = [(b, now.get((b["photo"], b["x"], b["y"]), {})) for b in base["windows"] if "sharpness" in b]
+        out["summary"]["base"] = summarize([b for b, w in seen if "sharpness" in w])
+        out["summary"]["missing"] = [{"photo": b["photo"], "x": b["x"], "y": b["y"], "skipped": w.get("skipped", "photo not measured")} for b, w in seen if "sharpness" not in w]
+    return out
+
+
+def summarize(windows):
+    done = [w for w in windows if "sharpness" in w]
     flats = [w for w in done if w["flat"]]
     steps = [s for w in done for s in w.get("seam_steps", [])]
-    out["summary"] = {
-        "photos": sum(p["used"] for p in out["photos"]),
+    return {
         "windows": len(done),
-        "skipped": len(out["windows"]) - len(done),
+        "skipped": len(windows) - len(done),
         "sharpness_median": float(np.median([w["sharpness"] for w in done])) if done else None,
         "flat_windows": len(flats),
         "patch_m2": float(sum(w["patch_m2"] for w in flats)),
@@ -314,7 +350,6 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
         "seam_step_median": float(np.median(steps)) if steps else None,
         "seams": len(steps),
     }
-    return out
 
 
 def shift(tpl, img, mask, f, t):
@@ -329,7 +364,9 @@ def shift(tpl, img, mask, f, t):
     return W[:, 2].astype(float) / f
 
 
-def window(src, lab, small, Hk, w, gsd, lam):
+def window(src, lab, img, small, H, w, gsd, lam):
+    k = min(1.0, lam)
+    Hk = H @ np.diag([1 / k, 1 / k, 1])
     side = round(w["side_m"] / gsd)
     col, row = ~src.transform * (w["x"], w["y"])
     x0, y0 = round(col - side / 2), round(row - side / 2)
@@ -369,22 +406,24 @@ def window(src, lab, small, Hk, w, gsd, lam):
     o, p, valid = o[inner], pw[inner], (om & pm)[inner]
     if valid.mean() < MIN_VALID:
         return {**res, "skipped": "coverage %.2f" % valid.mean()}
-    # The photo's energy on its own grid over the window's footprint: resampling it would blur it.
-    poly = cv2.perspectiveTransform(np.float32([[[margin, margin], [margin + side, margin], [margin + side, margin + side], [margin, margin + side]]]), np.linalg.inv(T))[0]
+    # The photo's energy on its own full-size grid, on the ground the ortho covers: warping it would blur it.
+    Tn = T @ np.diag([k, k, 1])
+    poly = cv2.perspectiveTransform(np.float32([[[margin, margin], [margin + side, margin], [margin + side, margin + side], [margin, margin + side]]]), np.linalg.inv(Tn))[0]
     (a, b), (c, d) = np.floor(poly.min(0)).astype(int), np.ceil(poly.max(0)).astype(int)
-    if a < 0 or b < 0 or c > small.shape[1] or d > small.shape[0]:
+    if a < 0 or b < 0 or c > img.shape[1] or d > img.shape[0]:
         return {**res, "skipped": "photo edge"}
-    foot = np.zeros((d - b, c - a), np.uint8)
-    cv2.fillConvexPoly(foot, np.round(poly - (a, b)).astype(np.int32), 1)
-    # An ortho finer than the photo is compared at the photo's cell.
-    oc = cv2.resize(o, None, fx=1 / lam, fy=1 / lam, interpolation=cv2.INTER_AREA) if lam > 1 else o
-    vc = cv2.resize(valid.astype(np.uint8), oc.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+    cover = np.zeros(om.shape, np.uint8)
+    cover[inner] = valid
+    seen = cv2.warpPerspective(cover, Tn @ np.array([[1, 0, a], [0, 1, b], [0, 0, 1.0]]), (c - a, d - b), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP) > 0
     go, gp = gray(o)[valid], gray(p)[valid]
     ncc = float(np.corrcoef(go, gp)[0, 1]) if go.std() > 0 and gp.std() > 0 else 0.0
     res.update(shift_m=[round(dx * gsd, 3), round(-dy * gsd, 3)], ncc=round(ncc, 3))
     res["edges"] = flat(p, valid)
     res.setdefault("flat", res["edges"] < EDGES)
-    res["sharpness"] = energy(oc, vc) / energy(small[b:d, a:c].astype(np.float32), foot > 0)
+    # One Laplacian of Gaussian in metres on both grids: shrinking either side to the other's cell blurs
+    # it unless the ratio is a whole number, which made the ratio jump 3x at lam = 1.
+    s = SIGMA * max(1.0, lam)
+    res["sharpness"] = energy(o, valid, s) / energy(img[b:d, a:c], seen, s / lam)
     res["patch_m2"], res["patches"] = patches(o, p, valid, gsd) if res["flat"] else (0.0, 0)
     if lab is not None:
         lw = lab.read(1, window=Window(x0, y0, side, side))
