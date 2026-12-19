@@ -165,10 +165,14 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Trước đây, một cửa sổ phẳng bị bỏ ở lần so thì lặng lẽ rơi khỏi tổng. Ví dụ ở cảnh tổng hợp: bình đồ có mảng cỏ 1 m², phần còn lại của cửa sổ để trống, ra 0 m², tức "giảm 100%".
   - **Cửa sổ phẳng mất dữ liệu (T014).** Mảng chỉ đếm trên ô có dữ liệu của lần này. Cửa sổ phẳng vẫn đủ 50% dữ liệu nhưng mất ít nhất MIN_PATCH (0,1 m²) ô có dữ liệu so với lần gốc cũng vào `missing`, lý do `coverage x, base y`. Có thể có mảng ở chỗ để trống đó.
   - Đây là so tỉ lệ phủ, không so từng ô: bình đồ dời chỗ trống sang chỗ khác mà giữ nguyên tỉ lệ thì không bị bắt. Lần gốc vì vậy lưu thêm `coverage` của mỗi cửa sổ.
-- **Hệ tọa độ.** Bình đồ phải ở hệ phẳng, đơn vị mét. Hệ địa lý (EPSG:4326) hoặc khác hệ của bản gốc thì bộ đo dừng và báo lý do: tâm cửa sổ theo mét của bản gốc được dùng nguyên. Bình đồ Agisoft cần xuất ở EPSG:32633.
+- **Hệ tọa độ.** Bình đồ phải ở hệ phẳng, đơn vị là mét thật trên mặt đất. Hệ địa lý (EPSG:4326) hoặc khác hệ của bản gốc thì bộ đo dừng và báo lý do: tâm cửa sổ theo mét của bản gốc được dùng nguyên. Bình đồ Agisoft cần xuất ở EPSG:32633.
+  - **Web Mercator (T017).** EPSG:3857 là hệ phẳng đơn vị mét, nhưng một mét của nó chỉ bằng cos(vĩ độ) mét trên mặt đất: 0,67 m ở helenenschacht (47,6° B), 0,96 m ở 15° B. Ô, cạnh cửa sổ, MAX_SHIFT, REACH, MIN_PATCH và độ mờ 3 cm vì vậy đều sai tỉ lệ. Theo lượt nhận xét thứ sáu của PR #91: ở 47,6° B mọi ảnh ra "scale off", lượt đo ra 0 cửa sổ mà không báo gì về hệ tọa độ. Ở 15° B lượt đo chạy êm, diện tích mảng lớn hơn 7–8% (1 / (0,966 × 0,960)).
+  - Vì vậy bộ đo còn đo tỉ lệ ở tâm bình đồ. Nó lấy bước 100 m về đông và về bắc, chiếu sang phép chiếu phương vị đều khoảng cách WGS84 đặt tâm tại đó, nên độ dài ra là độ dài trắc địa. Lệch quá 1% thì dừng với cùng thông báo hệ tọa độ.
+  - Đo được: `low-1.tif` của main ở UTM 33N là 1,00025. UTM 48N ở rìa múi là 0,9993, VN-2000 TM3 là 1,0001. EPSG:3857 là 0,675 ở 47,6° B, 0,960 ở 15° B, 0,990 theo hướng bắc ở 5° B, nên bị từ chối trên cả Việt Nam.
+  - Không dùng pyproj, vì nó không có trong `requirements.txt`. Phép chiếu đi qua PROJ của rasterio.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 23 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 24 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -176,6 +180,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Ảnh đổi ở chỗ bình đồ để trống** (ô bàn cờ 8 cm trên ảnh P0, bình đồ trống 1,2 × 1,2 m quanh đó): độ nét cửa sổ lệch ≤ 2%. Bộ đo cũ ra 1,158 và 0,046.
 - **Cửa sổ mất ở lần so:** bình đồ có mảng cỏ 1 m², phần còn lại của cửa sổ đó để trống. `missing` ghi đúng cửa sổ đó với lý do "coverage", và `summary.base` cộng trên cùng các cửa sổ. Bộ đo cũ không có `missing`.
 - **Hệ tọa độ và ngưỡng:** bình đồ EPSG:4326, bản gốc EPSG:32632, hoặc bản gốc khác ngưỡng thì dừng. Bộ đo cũ chạy tiếp.
+- **Web Mercator (T017):** cùng bình đồ nhỏ ghi ở EPSG:3857 tại 47,6° B thì dừng với thông báo hệ tọa độ. Bộ đo của T016 cho qua. Bản UTM của bình đồ đó qua được phép kiểm hệ tọa độ, chỉ dừng ở bản gốc khác hệ.
 - **Cấy 1 m² cỏ lên mặt đường:** đo được 1,0 ± 0,12 m². Cửa sổ và cờ phẳng giống lần gốc.
 - **Ô vuông 1 m², 0,25 m² và 0,04 m²:** 2 mảng, 1,25 ± 0,15 m². Đổi độ sáng 10% ra 0 m².
 - **Bậc sáng:** đường nối +12 đo được 12 ± 1, và cạnh thật mà ảnh cũng thấy không tính là bậc.

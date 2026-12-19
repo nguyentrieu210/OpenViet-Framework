@@ -1,6 +1,8 @@
 """SPEC 118 FR-1186: how sharp and clean an orthomosaic is, measured against its own photos.
 
-Any RGB(A) GeoTIFF in a projected CRS in metres works (web Flycam, main, Agisoft). N near-nadir
+Any RGB(A) GeoTIFF in a projected CRS in ground metres works (web Flycam, main, Agisoft): its unit
+must be within 1% of a geodesic metre at the ortho centre, so UTM passes and Web Mercator (cos(lat)
+of a metre on the ground) is refused away from the equator. N near-nadir
 photos spread over the area (EXIF GPS, XMP gimbal pitch, yaw and relative altitude) are placed on
 the ortho from GPS, yaw and scale, registered by OpenCV ECC homography from 40 to 10 cm over the
 photo, then around its windows (AKAZE, ORB and SIFT matching failed on grass, see research.md), and
@@ -98,6 +100,16 @@ def meta(path):
         "yaw": drone.get("GimbalYawDegree", 0.0),
         "size": [w, h],
     }
+
+
+def ground_metres(src):
+    """Ground metres per CRS unit east and north at the ortho centre: about 1 in UTM, cos(lat) in Web Mercator.
+    Distances from the centre of an azimuthal equidistant projection are geodesic lengths on WGS84."""
+    b = src.bounds
+    cx, cy = (b.left + b.right) / 2, (b.bottom + b.top) / 2
+    [lon], [lat] = project(src.crs, "EPSG:4326", [cx], [cy])
+    xs, ys = project(src.crs, "+proj=aeqd +lat_0=%.9f +lon_0=%.9f +datum=WGS84" % (lat, lon), [cx, cx + 100, cx], [cy, cy, cy + 100])
+    return [float(np.hypot(xs[i] - xs[0], ys[i] - ys[0])) / 100 for i in (1, 2)]
 
 
 def ground(src, m):
@@ -285,9 +297,11 @@ def seams(labels, o, p, valid, gsd):
 
 def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=()):
     src = rasterio.open(ortho)
-    # Windows are sized in metres, and --like reuses the base's map coordinates as they are.
-    if src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1:
-        raise SystemExit("%s: the ortho needs a projected CRS in metres, not %s" % (ortho, src.crs))
+    # Windows are sized in metres, and --like reuses the base's map coordinates as they are. Web Mercator
+    # is projected and in metres, but its metre is cos(lat) on the ground, so the scale is checked too.
+    if (src.crs is None or not src.crs.is_projected or src.crs.linear_units_factor[1] != 1
+            or max(abs(k - 1) for k in ground_metres(src)) > 0.01):
+        raise SystemExit("%s: the ortho needs a projected CRS in ground metres such as UTM, not %s" % (ortho, src.crs))
     gsd = abs(src.res[0])
     lab = rasterio.open(labels) if labels else None
     if lab and (lab.transform != src.transform or lab.shape != src.shape):

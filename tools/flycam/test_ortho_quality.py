@@ -33,11 +33,11 @@ def scene(size=3000):
     return g.clip(0, 255).astype(np.uint8)
 
 
-def geotiff(path, rgb, alpha=None, crs=CRS, gsd=0.02):
+def geotiff(path, rgb, alpha=None, crs=CRS, gsd=0.02, origin=(LEFT, TOP)):
     alpha = np.full(rgb.shape[:2], 255, np.uint8) if alpha is None else alpha
     with rasterio.open(
         path, "w", driver="GTiff", width=rgb.shape[1], height=rgb.shape[0], count=4, dtype="uint8",
-        crs=crs, transform=from_origin(LEFT, TOP, gsd, gsd), photometric="RGB", alpha="YES",
+        crs=crs, transform=from_origin(*origin, gsd, gsd), photometric="RGB", alpha="YES",
     ) as f:
         f.write(np.dstack([rgb, alpha]).transpose(2, 0, 1))
 
@@ -303,6 +303,20 @@ class Pipeline(unittest.TestCase):
             base.write_text(json.dumps({"crs": CRS, "windows": [], "thresholds": json.loads(json.dumps(oq.limits())), **change}))
             with self.assertRaises(SystemExit):
                 oq.measure(path, self.photos, like=base)
+
+    def test_web_mercator_metres_are_not_ground_metres(self):
+        # At 47.6° N a Web Mercator metre is 0.67 m on the ground: windows, shifts and patches would be sized wrong.
+        [x], [y] = project(CRS, "EPSG:3857", [LEFT], [TOP])
+        merc, utm = self.root / "merc.tif", self.root / "utm.tif"
+        geotiff(merc, self.ortho[:64, :64], crs="EPSG:3857", origin=(x, y))
+        with self.assertRaisesRegex(SystemExit, "projected CRS in ground metres"):
+            oq.measure(merc, self.photos)
+        # The same ortho in UTM gets past the CRS check and stops only at the base in another CRS.
+        geotiff(utm, self.ortho[:64, :64])
+        base = self.root / "merc.json"
+        base.write_text(json.dumps({"crs": "EPSG:3857", "windows": [], "thresholds": json.loads(json.dumps(oq.limits()))}))
+        with self.assertRaisesRegex(SystemExit, "the base in EPSG:3857"):
+            oq.measure(utm, self.photos, like=base)
 
     def test_clean_and_shifted(self):
         clean = self.run_on(self.ortho, "clean")
