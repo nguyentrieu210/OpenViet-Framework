@@ -54,13 +54,16 @@ def dms(v):
 
 def meta(path):
     """GPS, focal in pixels, height above ground and gimbal angles, or the reason it is unusable."""
-    im = Image.open(path)
-    exif = im.getexif()
-    gps, ex = exif.get_ifd(0x8825), exif.get_ifd(0x8769)
-    xmp = im.info.get("xmp", b"")
+    try:
+        with Image.open(path) as im:
+            exif = im.getexif()
+            gps, ex = exif.get_ifd(0x8825), exif.get_ifd(0x8769)
+            xmp = im.info.get("xmp", b"")
+            w, h = im.size
+    except OSError:  # PIL.UnidentifiedImageError is one: empty, truncated or not an image
+        return {"reason": "photo unreadable"}
     xmp = xmp.decode("utf8", "replace") if isinstance(xmp, bytes) else str(xmp)
     drone = {k: float(v) for k, v in re.findall(r'(\w+)(?:="|>)([-+]?\d+(?:\.\d+)?)', xmp)}
-    w, h = im.size
     if 2 not in gps or 4 not in gps:
         return {"reason": "no GPS"}
     # mm per FocalPlaneResolutionUnit; EXIF reads a missing unit as inches, 1 has no length.

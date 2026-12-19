@@ -279,6 +279,20 @@ class Pipeline(unittest.TestCase):
         self.assertFalse(any("sharpness" in w for w in got["windows"]))
         json.dumps(got, allow_nan=False)
 
+    def test_an_empty_or_cut_jpeg_is_skipped_on_its_own(self):
+        folder = self.root / "broken"
+        folder.mkdir()
+        for f in self.photos.iterdir():
+            shutil.copy(f, folder / f.name)
+        (folder / "P5.JPG").write_bytes(b"")
+        (folder / "P6.JPG").write_bytes((self.photos / "P0.JPG").read_bytes()[:100])
+        path = self.root / "broken.tif"
+        geotiff(path, self.ortho)
+        got = oq.measure(path, folder)
+        for name in ("P5.JPG", "P6.JPG"):
+            self.assertIn({"name": name, "used": False, "reason": "photo unreadable"}, got["photos"])
+        self.assertEqual(got["summary"]["photos"], 5)
+
     def test_an_unreadable_photo_or_a_tiny_height_is_skipped(self):
         with patch.object(cv2, "imread", return_value=None):
             got = self.run_on(self.ortho, "unreadable")

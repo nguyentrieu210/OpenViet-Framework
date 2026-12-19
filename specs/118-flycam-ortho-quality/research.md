@@ -58,7 +58,7 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
 1. **Chọn ảnh.** Ảnh có GPS, tiêu cự EXIF và `RelativeAltitude` trong XMP, gimbal lệch thẳng đứng ≤ 15°, điểm mặt đất dưới tâm ảnh nằm trên ô có dữ liệu của bình đồ. Xếp theo điểm xa nhất, bắt đầu từ ảnh gần trọng tâm. Khớp lần lượt đến khi đủ 12 ảnh.
    - Bộ helenenschacht: 166 ảnh gimbal −80°, 10 ảnh −45° (bị loại). Ảnh đặt lên bình đồ theo GPS, góc yaw và tỉ lệ độ cao / tiêu cự (4404 px, ô ảnh khoảng 1,14 cm).
    - Tiêu cự theo điểm ảnh lấy từ FocalLength và FocalPlaneXResolution, đơn vị inch, cm, mm hoặc µm. Thiếu thẻ đơn vị thì tính là inch, như EXIF quy định. Đơn vị 1 (không có độ dài), đơn vị lạ, hoặc thiếu một trong hai thẻ đó thì dùng tiêu cự tương đương 35 mm.
-   - Bỏ ảnh có độ cao hoặc tiêu cự ≤ 0, và ảnh OpenCV không đọc được.
+   - Bỏ ảnh có độ cao hoặc tiêu cự ≤ 0, và ảnh Pillow hoặc OpenCV không đọc được (tệp rỗng, cụt hay không phải ảnh). Chỉ ảnh đó bị bỏ, lượt đo vẫn chạy tiếp.
    - Ô có dữ liệu theo mặt nạ của cả bình đồ: kênh alpha, hoặc ô có ít nhất một kênh khác nodata. Vì vậy bình đồ RGB nodata 0 (Agisoft, GDAL) vẫn giữ các ô có kênh đỏ bằng 0.
 2. **Khớp ảnh với bình đồ.** OpenCV ECC (`findTransformECC`, phép chiếu homography), từ thô đến mịn ở 0,4 / 0,2 / 0,1 m.
    - Lượt 1 trên cả vết ảnh. Lượt 2 ở 0,2 / 0,1 m chỉ quanh khối cửa sổ, vì ảnh nghiêng 10° trên cây cao không phẳng như một mặt.
@@ -130,7 +130,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Hệ tọa độ.** Bình đồ phải ở hệ phẳng, đơn vị mét. Hệ địa lý (EPSG:4326) hoặc khác hệ của bản gốc thì bộ đo dừng và báo lý do: tâm cửa sổ theo mét của bản gốc được dùng nguyên. Bình đồ Agisoft cần xuất ở EPSG:32633.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 15 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 16 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,375 lần).
@@ -148,6 +148,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - **RGB nodata 0:** ô có kênh đỏ 0 là dữ liệu, ô 0 ở mọi kênh thì không. Bộ đo cũ chỉ thấy 1792 trong 3840 ô có dữ liệu.
   - **Bình đồ lốm đốm** (một ô trống trong mỗi 8 × 8 ô): cửa sổ bị bỏ với lý do `sharpness support`, JSON không có NaN. Bộ đo cũ ra NaN.
   - **Ảnh cắt nằm hẳn phía đông và phía bắc bình đồ:** ghi `outside the ortho`, không có png. Bộ đo cũ dừng với lỗi đọc của rasterio ở ảnh phía đông.
+- **Ca của T013. Tệp .JPG rỗng, hoặc cụt sau 100 byte, nằm trong thư mục ảnh:** hai tệp đó ghi `photo unreadable`, 5 ảnh còn lại vẫn được đo. Bộ đo của T012 dừng với `PIL.UnidentifiedImageError` và không ghi JSON.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
