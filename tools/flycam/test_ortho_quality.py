@@ -1,9 +1,11 @@
 """SPEC 118 FR-1186: the ortho quality metrics move the right way on synthetic images."""
 
+import io
 import json
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -387,15 +389,60 @@ class Pipeline(unittest.TestCase):
         path = self.root / "broken.tif"
         geotiff(path, self.ortho)
         got = oq.measure(path, folder)
-        for name in ("P5.JPG", "P6.JPG"):
-            self.assertIn({"name": name, "used": False, "reason": "photo unreadable"}, got["photos"])
-        self.assertEqual(got["summary"]["photos"], 5)
+        for name, error in (("P5.JPG", "UnidentifiedImageError"), ("P6.JPG", "OSError")):
+            self.assertIn({"name": name, "used": False, "reason": "photo unreadable: " + error}, got["photos"])
+        self.assertEqual((got["summary"]["photos"], got["summary"]["photos_failed"]), (5, 2))
+
+    def test_a_photo_too_big_for_pil_is_a_reason_and_the_others_are_measured(self):
+        folder = self.root / "bomb"
+        shutil.copytree(self.photos, folder)
+        data = bytearray((self.photos / "P0.JPG").read_bytes())
+        i = 2
+        while data[i + 1] != 0xC0:  # from segment to segment, to the baseline frame header
+            i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
+        data[i + 5 : i + 9] = (20000).to_bytes(2, "big") * 2  # after the length and precision: height, width
+        (folder / "P5.JPG").write_bytes(data)
+        path = self.root / "bomb.tif"
+        geotiff(path, self.ortho)
+        got = oq.measure(path, folder)
+        self.assertIn({"name": "P5.JPG", "used": False, "reason": "photo unreadable: DecompressionBombError"}, got["photos"])
+        self.assertEqual((got["summary"]["photos"], got["summary"]["photos_failed"]), (5, 1))
+        self.assertGreater(got["summary"]["windows"], 0)
+
+    def test_a_photo_that_breaks_the_measurement_is_a_reason_with_the_error_type(self):
+        # A bug of ours shows as skipped photos with its type, counted; no window left fails the e2e.
+        with patch.object(oq, "window", side_effect=ZeroDivisionError):
+            got = self.run_on(self.ortho, "bug")
+        self.assertEqual([p["reason"] for p in got["photos"]], ["measurement failed: ZeroDivisionError"] * 5)
+        self.assertEqual((got["summary"]["photos"], got["summary"]["photos_failed"], got["summary"]["windows"]), (0, 5, 0))
+
+    def test_bad_arguments_stop_before_any_photo_is_measured(self):
+        path, out = self.root / "args.tif", self.root / "args.json"
+        geotiff(path, self.ortho)
+        ok = [str(path), str(self.photos), "--out", str(out)]
+        crop = lambda *c: [a for v in c for a in ("--crop", v)]
+        for argv in (
+            ok + crop("road,1,2"), ok + crop("road,1,2,3,4"), ok + crop("road,1,x,3"), ok + crop("road,1,2,0"),
+            ok + crop("road,nan,2,3"), ok + crop("a/b,1,2,3"), ok + crop("road,1,2,3", "road,4,5,6"),
+            ok + ["--n", "0"], ok + ["--like", str(self.root / "none.json")], ok + ["--labels", str(self.photos)],
+            ok + ["--crops", str(path)], [str(self.root / "none.tif"), *ok[1:]], [ok[0], str(path), *ok[2:]],
+            ok[:3] + [str(self.root / "none" / "q.json")], ok[:3] + [str(self.photos)],
+        ):
+            with patch.object(oq, "register") as register, redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit, msg=argv) as stop:
+                oq.main(argv)
+            self.assertEqual(stop.exception.code, 2, err.getvalue())
+            register.assert_not_called()
+        self.assertFalse(out.exists())
+        # Right arguments get through: registration stubbed out, the JSON is written with the crop.
+        with patch.object(oq, "register", return_value=(None, "stub")), redirect_stderr(io.StringIO()):
+            oq.main(ok + ["--n", "2"] + crop("road-car,%r,%r,4" % (LEFT + 13.8, TOP - 15.9)))
+        self.assertEqual([c["name"] for c in json.loads(out.read_text())["crops"]], ["road-car"])
 
     def test_an_unreadable_photo_or_a_tiny_height_is_skipped(self):
         with patch.object(cv2, "imread", return_value=None):
             got = self.run_on(self.ortho, "unreadable")
         self.assertEqual([p["reason"] for p in got["photos"]], ["photo unreadable"] * 5)
-        self.assertEqual(got["summary"]["windows"], 0)
+        self.assertEqual((got["summary"]["windows"], got["summary"]["photos_failed"]), (0, 5))
         # A photo 0.1 mm above the ground shrinks to no pixel at the first level.
         with rasterio.open(self.root / "unreadable.tif") as src:
             m = {**oq.meta(self.photos / "P0.JPG"), "height": 1e-4}

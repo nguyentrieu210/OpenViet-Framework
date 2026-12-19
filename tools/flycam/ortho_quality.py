@@ -22,7 +22,6 @@ runs measured (base). Needs numpy, opencv, pillow, rasterio.
 import argparse
 import json
 import re
-import struct
 import sys
 from pathlib import Path
 
@@ -58,17 +57,16 @@ def dms(v):
 
 
 def meta(path):
-    """GPS, focal in pixels, height above ground and gimbal angles, or the reason it is unusable."""
-    try:
-        with Image.open(path) as im:
+    """GPS, focal in pixels, height above ground and gimbal angles, or the reason it is unusable.
+    A photo PIL cannot open raises; measure() makes that its reason."""
+    with Image.open(path) as im:
+        try:
             exif = im.getexif()
             gps, ex = exif.get_ifd(0x8825), exif.get_ifd(0x8769)
-            xmp = im.info.get("xmp", b"")
-            w, h = im.size
-    except OSError:  # PIL.UnidentifiedImageError is one: empty, truncated or not an image
-        return {"reason": "photo unreadable"}
-    except (SyntaxError, struct.error):  # an Exif block that is not TIFF, or cut in its header
-        return {"reason": "bad EXIF"}
+        except Exception:  # an Exif block that is not TIFF, or cut in its header: only the EXIF is bad
+            return {"reason": "bad EXIF"}
+        xmp = im.info.get("xmp", b"")
+        w, h = im.size
     xmp = xmp.decode("utf8", "replace") if isinstance(xmp, bytes) else str(xmp)
     drone = {k: float(v) for k, v in re.findall(r'(\w+)(?:="|>)([-+]?\d+(?:\.\d+)?)', xmp)}
     if 2 not in gps or 4 not in gps:
@@ -318,7 +316,15 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
     if base:
         names = {w["photo"] for w in base["windows"]}
         files = [f for f in files if f.name in names]
-    photos = [{"name": f.name, "path": f, "meta": meta(f)} for f in files]
+    photos = []
+    for f in files:
+        # One photo (empty, cut, not an image, a decompression bomb) or a bug of ours it hits must not stop
+        # the run: it becomes its reason, with the error type, and the summary counts it.
+        try:
+            m = meta(f)
+        except Exception as e:
+            m = {"reason": "photo unreadable: " + type(e).__name__}
+        photos.append({"name": f.name, "path": f, "meta": m})
     if base:
         order = list(dict.fromkeys(w["photo"] for w in base["windows"]))
         chosen, n = sorted(photos, key=lambda p: order.index(p["name"])), len(order)
@@ -349,41 +355,47 @@ def measure(ortho, photos_dir, n=12, labels=None, like=None, crops=None, extra=(
             continue
         if "at" in p:
             m["at"] = p["at"]
-        img = cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         mine = [w for w in base["windows"] if w["photo"] == p["name"]] if base else []
-        if img is None:
-            found, got = None, "photo unreadable"
-        else:
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-            found, got = register(src, img, m, gsd, max([w["side_m"] for w in mine], default=WINDOW * gsd))
+        found, done = None, []
+        try:
+            img = cv2.imread(str(p["path"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+            if img is None:
+                got = "photo unreadable"
+            else:
+                img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+                found, got = register(src, img, m, gsd, max([w["side_m"] for w in mine], default=WINDOW * gsd))
+            if found:
+                H, lam = found
+                # Shrink the photo to the ortho cell first so the warp does not alias.
+                cx, cy = m["size"][0] / 2, m["size"][1] / 2
+                k = min(1.0, lam)
+                small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
+                if base:
+                    wins = mine
+                else:
+                    col, row = apply(H, cx, cy)
+                    wins = []
+                    for oy in (-WINDOW, 0):
+                        for ox in (-WINDOW, 0):
+                            x, y = src.transform * (round(col) + ox + WINDOW / 2, round(row) + oy + WINDOW / 2)
+                            wins.append({"photo": p["name"], "x": x, "y": y, "side_m": WINDOW * gsd})
+                done = [window(src, lab, img, small, H, w, gsd, lam) for w in wins]
+        except Exception as e:  # as for meta(): the photo is skipped, the type names what broke
+            found, got = None, "measurement failed: " + type(e).__name__
         out["photos"].append({"name": p["name"], "used": found is not None, **({"ecc": got} if found else {"reason": got})})
         if found is None:
             out["windows"] += [{**{k: w[k] for k in ("photo", "x", "y", "side_m")}, "skipped": got} for w in mine]
             continue
         used += 1
-        H, lam = found
-        # Shrink the photo to the ortho cell first so the warp does not alias.
-        cx, cy = m["size"][0] / 2, m["size"][1] / 2
-        k = min(1.0, lam)
-        small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
-        if base:
-            wins = mine
-        else:
-            col, row = apply(H, cx, cy)
-            wins = []
-            for oy in (-WINDOW, 0):
-                for ox in (-WINDOW, 0):
-                    x, y = src.transform * (round(col) + ox + WINDOW / 2, round(row) + oy + WINDOW / 2)
-                    wins.append({"photo": p["name"], "x": x, "y": y, "side_m": WINDOW * gsd})
-        for w in wins:
-            out["windows"].append(window(src, lab, img, small, H, w, gsd, lam))
-        if wins:
-            extra = [*extra, ("window-" + Path(p["name"]).stem, wins[0]["x"], wins[0]["y"], wins[0]["side_m"])]
+        out["windows"] += done
+        if done:
+            extra = [*extra, ("window-" + Path(p["name"]).stem, done[0]["x"], done[0]["y"], done[0]["side_m"])]
     if base:
         extra = [*((c["name"], c["x"], c["y"], c["side_m"]) for c in base.get("crops", [])), *extra]
     for name, x, y, side in dict((e[0], e) for e in extra).values():
         out["crops"].append(crop(src, name, x, y, side, gsd, Path(crops)) if crops else {"name": name, "x": x, "y": y, "side_m": side})
-    out["summary"] = {"photos": sum(p["used"] for p in out["photos"]), **summarize(out["windows"])}
+    failed = sum(p.get("reason", "").startswith(("photo unreadable", "measurement failed")) for p in out["photos"])
+    out["summary"] = {"photos": sum(p["used"] for p in out["photos"]), "photos_failed": failed, **summarize(out["windows"])}
     if base:
         # A base window this run lost is listed, and the base summed again without it, so a lost
         # flat window cannot read as a cleaner ortho.
@@ -539,7 +551,30 @@ def main(argv=None):
     a.add_argument("--crops")
     a.add_argument("--crop", action="append", default=[], help="NAME,X,Y,SIDE_M in the ortho CRS")
     args = a.parse_args(argv)
-    extra = [(c.split(",")[0], *map(float, c.split(",")[1:4])) for c in args.crop]
+    # Every argument is checked here, before minutes of measuring that a bad one would crash at the end.
+    for flag, path, kind in (("ortho", args.ortho, "file"), ("photos", args.photos, "folder"), ("--labels", args.labels, "file"), ("--like", args.like, "file")):
+        if path is not None and not (Path(path).is_file() if kind == "file" else Path(path).is_dir()):
+            a.error("%s: no such %s: %s" % (flag, kind, path))
+    if Path(args.out).is_dir() or not Path(args.out).parent.is_dir():
+        a.error("--out must be a file in a folder that exists: %s" % args.out)
+    if args.crops and Path(args.crops).exists() and not Path(args.crops).is_dir():
+        a.error("--crops is not a folder: %s" % args.crops)
+    if args.n < 1:
+        a.error("--n must be at least 1, not %d" % args.n)
+    extra = []
+    for c in args.crop:
+        f = c.split(",")
+        try:
+            name, x, y, side = f[0], *map(float, f[1:])
+        except ValueError:  # not 4 fields, or one that is not a number
+            a.error("--crop must be NAME,X,Y,SIDE_M, not %s" % c)
+        if not re.fullmatch(r"[\w-]+", name):
+            a.error("--crop %s: the name, which names the PNG, must be letters, digits, _ or -" % c)
+        if not (np.isfinite([x, y, side]).all() and side > 0):
+            a.error("--crop %s: X and Y must be finite and SIDE_M above 0" % c)
+        if name in {e[0] for e in extra}:
+            a.error("--crop %s: the name %s is given twice" % (c, name))
+        extra.append((name, x, y, side))
     result = measure(args.ortho, args.photos, args.n, args.labels, args.like, args.crops, extra)
     Path(args.out).write_text(json.dumps(result, indent=1, allow_nan=False))
     print(json.dumps(result["summary"]))

@@ -62,6 +62,13 @@ Bộ đo `tools/flycam/ortho_quality.py`, e2e `e2e/flycam.ortho.mjs` và số g�
    - Bỏ ảnh có độ cao hoặc tiêu cự ≤ 0, và ảnh Pillow hoặc OpenCV không đọc được (tệp rỗng, cụt hay không phải ảnh). Chỉ ảnh đó bị bỏ, lượt đo vẫn chạy tiếp.
    - Thẻ GPS hoặc tiêu cự hỏng (thiếu phần, sai kiểu, chia cho 0) thì bỏ ảnh với lý do `bad EXIF`, không dừng lượt đo.
    - Khối Exif không phải TIFF, hoặc cụt ngay ở phần đầu, cũng ra `bad EXIF`. Ở JPEG có mật độ JFIF, Pillow chỉ đọc khối này khi gọi `getexif()`, và khi đó ném SyntaxError hay struct.error (T015).
+   - **Từng ảnh là một ranh giới lỗi (T019).** Mọi ngoại lệ (Exception, không phải BaseException) khi đọc một ảnh, hay khi khớp và đo cửa sổ của nó, chỉ làm bỏ ảnh đó, với lý do kèm tên lỗi: `photo unreadable: <lỗi>` hay `measurement failed: <lỗi>`. Ví dụ: tệp rỗng ra UnidentifiedImageError, tệp cụt ra OSError, ảnh có khung khai 20000 × 20000 ra DecompressionBombError.
+     - Cách này thay cho danh sách except ngày càng dài. Lỗi khi đọc khối Exif vẫn ra `bad EXIF`.
+     - Một lỗi trong mã của chính bộ đo vì vậy hiện thành ảnh bị bỏ có tên lỗi, không dừng lượt đo. `summary.photos_failed` đếm số ảnh bị bỏ vì không đọc được hay đo hỏng. e2e vẫn báo lỗi khi không còn cửa sổ nào, và khi có `like.json` thì cửa sổ gốc của ảnh hỏng vào `missing`.
+     - Trước T019, một ảnh khai trên khoảng 179 Mpx làm dừng cả lượt đo.
+   - **Tham số dòng lệnh được kiểm trước khi đo (T019).** Bình đồ, `--labels` và `--like` phải là tệp có thật, thư mục ảnh phải là thư mục. `--out` phải là tệp nằm trong thư mục có thật. `--crops`, nếu đã có, phải là thư mục. `--n` phải ≥ 1.
+     - `--crop` phải đúng 4 phần `NAME,X,Y,SIDE_M`. Tên chỉ gồm chữ, số, `_` hay `-` (vì nó là tên tệp png) và không trùng. X, Y hữu hạn, SIDE_M > 0.
+     - Sai thì dừng với mã 2 trước khi đọc ảnh. Trước T019, `--crop` 3 phần làm lượt đo dừng ở cuối mà không ghi JSON, còn `--crop` từ 5 phần thì phần thừa bị bỏ lặng lẽ.
    - Ô có dữ liệu theo mặt nạ của cả bình đồ: kênh alpha, hoặc ô có ít nhất một kênh khác nodata. Vì vậy bình đồ RGB nodata 0 (Agisoft, GDAL) vẫn giữ các ô có kênh đỏ bằng 0.
 2. **Khớp ảnh với bình đồ.** OpenCV ECC (`findTransformECC`, phép chiếu homography), từ thô đến mịn ở 0,4 / 0,2 / 0,1 m.
    - Lượt 1 trên cả vết ảnh. Lượt 2 ở 0,2 / 0,1 m chỉ quanh khối cửa sổ, vì ảnh nghiêng 10° trên cây cao không phẳng như một mặt.
@@ -174,7 +181,7 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
   - Không dùng pyproj, vì nó không có trong `requirements.txt`. Phép chiếu đi qua PROJ của rasterio.
 - **Ngưỡng.** Bản gốc phải đo với đúng bộ ngưỡng hiện tại (kể cả SIGMA và METHOD), nếu không bộ đo dừng. Vì vậy các tệp gốc đo bằng bản đầu của bộ đo, hay bằng bộ đo trước T015, không dùng được nữa, và số gốc dưới đây đã đo lại.
 
-### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 25 ca, đạt trên i7)
+### Kiểm thử tổng hợp (`tools/flycam/test_ortho_quality.py`, 28 ca, đạt trên i7)
 - **Cảnh 30 m ở 1 cm.** Năm ảnh nadir xoay 0–12°, có EXIF và XMP như máy bay thật, bình đồ 2 cm.
 - **Dịch bình đồ 0,37 m:** cùng số cửa sổ, độ nét lệch ≤ 0,1, không mảng sai. Chạy lại ra JSON giống hệt.
 - **Làm mờ σ = 1,5 ô:** độ nét < 0,5 lần bản gốc (đo được 0,473 lần; T014 là 0,379, T011 là 0,375).
@@ -208,6 +215,11 @@ Hiệu chỉnh trên bình đồ main Tiết kiệm:
 - **Ca của T018, hỏng trên bộ đo của T017:**
   - **Ảnh cắt không ghi được.** Một thư mục nằm đúng chỗ tệp png, nên OpenCV trả False kể cả khi chạy bằng root. Ảnh cắt đó ghi `write failed`, không có png và px. Ảnh cắt kế bên vẫn ghi ra tệp.
   - **Thư mục ảnh cắt là một tệp.** Bộ đo dừng với FileExistsError trước khi khớp ảnh nào. Bộ đo cũ đo xong hết rồi mới dừng.
+- **Ca của T019, hỏng trên bộ đo của T018:**
+  - **Ảnh khai 20000 × 20000 trong khung SOF0:** ghi `photo unreadable: DecompressionBombError`. 5 ảnh còn lại vẫn được đo, `photos_failed` là 1. Bộ đo cũ dừng với DecompressionBombError.
+  - **window() ném ZeroDivisionError:** cả 5 ảnh ghi `measurement failed: ZeroDivisionError`, 0 cửa sổ, `photos_failed` là 5. Bộ đo cũ dừng.
+  - **Tham số sai, gồm 15 trường hợp:** `--crop` 3 phần, 5 phần, chữ, cạnh 0, nan, tên có `/`, tên trùng; `--n 0`; `--like` không có; `--labels` là thư mục; `--crops` là tệp; bình đồ không có; thư mục ảnh là tệp; `--out` trong thư mục không có; `--out` là thư mục. Tất cả dừng với mã 2, `register()` không được gọi, không có JSON. Tham số đúng (có `--crop road-car,…`) vẫn qua và ghi JSON. Ở bộ đo cũ, `--crop` 3 phần chạy tới `register()`.
+  - Ca T013 nay ghi lý do kèm tên lỗi: tệp rỗng ra `photo unreadable: UnidentifiedImageError`, tệp cụt ra `photo unreadable: OSError`.
 
 ### e2e (`e2e/flycam.ortho.mjs`)
 Lệnh: `node e2e/flycam.ortho.mjs <dist> <thư mục ảnh> <thư mục ra> <low|high> [số lần=3] [like.json]`. Chạy qua `flock /dev/shm/ov118-heavy.lock nice -n 10 withchrome`.
