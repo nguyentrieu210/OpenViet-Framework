@@ -6,7 +6,7 @@ import type { Result, Run } from './results';
 import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
 import { bandCache } from './atlas';
-import { deformation, inside } from './precision';
+import { deformation } from './precision';
 import type { Band, Decode, Raster, Surface } from './ortho.worker';
 
 export type Shrunk = { width: number; height: number; data: Blob };
@@ -54,13 +54,15 @@ export async function surface(
   dropShown?: () => void,
 ) {
   signal.throwIfAborted();
-  const { grid: base, z: heights, ground, coarsened } = model.dense!;
-  if (!base || !heights) throw Error('Cần đám mây điểm dày đã định vị.');
-  const dem = scaledGrid(base, quality.dem);
+  const { grid: originalGrid, z: heights, ground, coarsened } = model.dense!;
+  if (!originalGrid || !heights) throw Error('Cần đám mây điểm dày đã định vị.');
+  let base = originalGrid;
+  let dem = scaledGrid(base, quality.dem);
   // Keep the reference blend by default. Never mix tiles from either method.
   const detailed = !!quality.detailed;
+  const lens = model.summary.config.lens;
   const precision = !detailed && quality.precision !== false;
-  const ORTHO_ALGORITHM = detailed ? 8 : precision ? 11 : 9;
+  const ORTHO_ALGORITHM = detailed ? (lens ? 14 : 8) : precision ? 16 : lens ? 15 : 9;
   const epsg = report.fit.epsg!;
   let cache: Awaited<ReturnType<typeof bandCache>>;
   const pool: Worker[] = [];
@@ -146,6 +148,40 @@ export async function surface(
     report.config.nativeGsd = native;
     lap('dem');
     if (!ortho) return;
+    // Keep an Ortho-only margin after recalibration moves the sparse percentiles.
+    // Work in whole DEM cells so the original samples keep their world coordinates.
+    let support: number[][] | undefined;
+    if (precision && model.summary.config.rtkBundle) {
+      support = model.points
+        .filter((_, i) => i % Math.ceil(model.points.length / 30000) === 0)
+        .map((p) => p.slice(0, 3));
+      const margin = Math.ceil(Math.min(3, 0.015 * Math.max(dem.width, dem.height) * dem.gsd) / dem.gsd);
+      const width = dem.width + 2 * margin,
+        height = dem.height + 2 * margin;
+      if (
+        width * height <= 54000000 &&
+        width * height <= 1.12 * dem.width * dem.height &&
+        width * height * 16 < report.config.memoryMiB * 1048576 * 0.25
+      ) {
+        const extended = new Float32Array(width * height).fill(-9999);
+        for (let row = 0; row < dem.height; row++)
+          extended.set(z.subarray(row * dem.width, (row + 1) * dem.width), (row + margin) * width + margin);
+        z = extended;
+        const left = dem.left - margin * dem.gsd,
+          top = dem.top + margin * dem.gsd;
+        base = {
+          ...base,
+          left,
+          top,
+          width: base.width + 2 * margin * quality.dem,
+          height: base.height + 2 * margin * quality.dem,
+        };
+        dem = { ...dem, width, height, left, top };
+      }
+      report.warnings.push(
+        'Vùng biên ngoài DSM dùng độ cao ước tính và màu ảnh gốc. Kiểm tra phạm vi DSM trước khi đo ở biên.',
+      );
+    }
     report.config.orthoPixels = model.originalSide;
     // Cao, Cân bằng, Nhanh: the native cell ×1, ×2, ×4; 0 is the source-photo option before SPEC 118.
     const requested = native * (quality.ortho || 1);
@@ -226,13 +262,26 @@ export async function surface(
               us.push(cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth);
               vs.push(cam.cy + ((dx * r[3] + dy * r[4] + dz * r[5]) * cam.focal) / depth);
             }
-        const u0 = Math.max(0, Math.floor(Math.min(...us)) - 2),
-          v0 = Math.max(0, Math.floor(Math.min(...vs)) - 2);
+        // Conservative Brown displacement over the normalised sensor.
+        const pad =
+          2 +
+          (lens
+            ? Math.ceil(
+                Math.max(cam.width, cam.height) *
+                  (0.25 * Math.abs(lens.k1) +
+                    0.125 * Math.abs(lens.k2) +
+                    Math.abs(lens.p1) +
+                    Math.abs(lens.p2) +
+                    0.5 * Math.abs(lens.skew)),
+              )
+            : 0);
+        const u0 = Math.min(cam.width - 1, Math.max(0, Math.floor(Math.min(...us)) - pad)),
+          v0 = Math.min(cam.height - 1, Math.max(0, Math.floor(Math.min(...vs)) - pad));
         return [
           u0,
           v0,
-          Math.max(1, Math.min(cam.width, Math.ceil(Math.max(...us)) + 2) - u0),
-          Math.max(1, Math.min(cam.height, Math.ceil(Math.max(...vs)) + 2) - v0),
+          Math.max(1, Math.min(cam.width, Math.ceil(Math.max(...us)) + pad) - u0),
+          Math.max(1, Math.min(cam.height, Math.ceil(Math.max(...vs)) + pad) - v0),
         ];
       };
       // The most a photo's band parts add up to, in frames: a whole frame to every band for a footprint
@@ -373,6 +422,9 @@ export async function surface(
       worker(0),
       {
         kind: 'surface',
+        edits: quality.edits,
+        indices: views.map((v) => v.index),
+        support,
         precision,
         gpu: report.config.gpuRequested,
         memory: report.config.memoryMiB,
@@ -397,16 +449,6 @@ export async function surface(
     if (analysis) {
       report.config.atlas = analysis.stats;
       files.set('ortho.quality', new File([analysis.qa.slice().buffer], 'ortho.quality'));
-    }
-    for (const e of quality.edits ?? []) {
-      const source = views.findIndex((v) => v.index === e.index);
-      if (source < 0) throw Error('Ảnh nguồn chưa căn.');
-      for (let i = 0; i < labels.length; i++) {
-        const x = left + ((i % columns) + 0.5) * block * gsd,
-          y = top - (Math.floor(i / columns) + 0.5) * block * gsd;
-        if (e.polygon ? inside(x, y, e.polygon) : (x - e.east) ** 2 + (y - e.north) ** 2 <= e.radius ** 2)
-          labels[i] = source + 1;
-      }
     }
     report.config.deformation = deformation(projection, dem, views, labels, columns, block * gsd);
     report.config.sourceBlock = block;
@@ -465,6 +507,7 @@ export async function surface(
           const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
+            lens,
             qa: precision ? analysis?.qa : undefined,
             offsets: precision ? analysis?.offsets : undefined,
             detailed,
@@ -539,7 +582,7 @@ export async function surface(
           worker(lanes + d),
           {
             kind: 'decode',
-            lens: model.summary.config.lens,
+
             cam,
             ports,
             views: queue.filter((_, i) => i % decoders === d),

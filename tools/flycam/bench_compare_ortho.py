@@ -2,7 +2,7 @@
 
 python tools/flycam/bench_compare_ortho.py images previous.json previous-labels.tif \
   --flycam new.tif --metashape agisoft.tif --odm odm.tif \
-  --report report.json --checkpoints GCP
+  --report report.json --checkpoints GCP --reference previous.tif
 """
 import argparse
 import csv
@@ -86,13 +86,79 @@ def compare(path, args):
             return measure(path, args.photos, labels=target, like=args.previous)
 
 
+def coverage(reference, candidate):
+    """Compare orthos over the reference extent, including uncovered candidate edges."""
+    with rasterio.open(reference) as ref, rasterio.open(candidate) as src:
+        if not ref.crs or ref.crs != src.crs or min(ref.count, src.count) != 4 or max(ref.count, src.count) != 4:
+            raise ValueError("Two RGBA orthos in the same CRS required")
+        total = ref.width * ref.height
+        retained = lost = gained = 0
+        with WarpedVRT(src, crs=ref.crs, transform=ref.transform, width=ref.width, height=ref.height,
+                       resampling=Resampling.nearest, src_alpha=4) as vrt:
+            for _, window in ref.block_windows(4):
+                old = ref.read(4, window=window) > 0
+                new = vrt.read(4, window=window) > 0
+                retained += np.count_nonzero(old & new)
+                gained += np.count_nonzero(new & ~old)
+                lost += np.count_nonzero(old & ~new)
+        native = sum(np.count_nonzero(src.read(4, window=w)) for _, w in src.block_windows(4))
+        return dict(previous=(retained+lost)/total, current=(retained+gained)/total,
+                    gained=gained/total, lost=lost/total, native=native/(src.width*src.height))
+
+
+
+def targets(path, folder):
+    """Diagnostic only. Find printed checkerboards on the final Helenenschacht raster.
+
+    Highest NCC in a 2 m radius window per axis, plus a spatially separate runner-up.
+    Does not fit alignment. Inspect weak or ambiguous matches before interpreting RMSE.
+    """
+    import cv2
+    with rasterio.open(path) as src, (folder / "latlon-easting_northing.csv").open(encoding="utf-8-sig") as f:
+        step = src.res[0]
+        if src.crs != rasterio.crs.CRS.from_epsg(32633) or not .002 <= step <= .04 or not np.isclose(step, src.res[1]):
+            raise ValueError("Expected square UTM 33N pixels at 0.2 to 4 cm")
+        n, k = int(2 / step), round(.23 / step)
+        a, b = np.mgrid[-k:k+1, -k:k+1] * step
+        templates = []
+        for angle in np.deg2rad(np.arange(0, 90, 5)):
+            x = a*np.cos(angle) + b*np.sin(angle)
+            y = b*np.cos(angle) - a*np.sin(angle)
+            for r in (.155, .18, .205):
+                templates.append(np.where(np.maximum(abs(x), abs(y)) < r, np.where(x*y > 0, 1, .46), 0).astype('f'))
+        hits, offsets = {}, []
+        for row in csv.DictReader(f, delimiter=";"):
+            x, y = float(row["Easting"]), float(row["Northing"])
+            i, j = src.index(x, y)
+            window = rasterio.windows.Window(j-n, i-n, 2*n, 2*n)
+            if not src.dataset_mask(window=window, boundless=True).all():
+                raise ValueError("Incomplete search area for marker " + row["Name"])
+            patch = src.read([1, 3], window=window).mean(axis=0).astype('f')
+            heat = np.maximum.reduce([cv2.matchTemplate(patch, t, cv2.TM_CCOEFF_NORMED) for t in templates])
+            pair = []
+            for rank in range(2):
+                _, score, _, (u, w) = cv2.minMaxLoc(heat)
+                xx, yy = src.xy(i-n+k+w, j-n+k+u)
+                delta = [(xx-x)*100, (yy-y)*100]
+                if rank == 0:
+                    offsets.append(delta)
+                pair.append(dict(ncc=score, offset_cm=delta))
+                cv2.circle(heat, (u, w), 2*k, 0, -1)
+            hits[row["Name"]] = pair
+        if len(hits) != 5:
+            raise ValueError("Expected five checkerboards")
+        return dict(matches=hits, apparent_xy_cm=np.sqrt(np.mean(np.sum(np.square(offsets), axis=1))))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("photos", "previous", "labels"):
         parser.add_argument(key, type=Path)
-    for key in ("flycam", "metashape", "odm", "report", "checkpoints"):
+    for key in ("flycam", "metashape", "odm", "report", "checkpoints", "reference"):
         parser.add_argument("--" + key, type=Path, required=key == "flycam")
+    parser.add_argument("--targets", action="store_true", help="Inspect printed targets on the exported Helenenschacht ortho")
     args = parser.parse_args()
+    if args.targets and not args.checkpoints:
+        parser.error("--targets requires --checkpoints and --report")
     if bool(args.report) != bool(args.checkpoints):
         parser.error("Provide both --report and --checkpoints")
     runs = {"previous": json.loads(args.previous.read_text())}
@@ -109,8 +175,12 @@ def main():
         measured = [m[i] for i in sorted(common)]
         out[k] = {**summarize(measured), "gsd_m": runs[k]["gsd"], "available": len(m),
                   "median_ncc": float(np.median([w["ncc"] for w in measured]))}
+    if args.reference:
+        out["flycam"]["coverage"] = coverage(args.reference, args.flycam)
     if args.report:
         out["flycam"]["checks"] = checkpoints(json.loads(args.report.read_text()), args.checkpoints, args.photos)
+    if args.targets:
+        out["flycam"]["targets"] = targets(args.flycam, args.checkpoints)
     print(json.dumps(out, allow_nan=False, indent=2))
 
 

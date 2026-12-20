@@ -220,7 +220,10 @@ export function deformation(
     for (let x = step; x < w - step; x += step) {
       const dx = (x + 0.5) * gsd,
         dy = (y + 0.5) * gsd;
-      const view = views[labels[Math.floor(dy / span) * columns + Math.floor(dx / span)] - 1];
+      const bx = Math.floor(dx / span),
+        by = Math.floor(dy / span);
+      if (bx >= columns || by >= labels.length / columns) continue;
+      const view = views[labels[by * columns + bx] - 1];
       const i = y * w + x;
       if (
         !view ||
@@ -241,4 +244,68 @@ export function deformation(
       if (ratio > 1.5) stretched++;
     }
   return { samples, folds, compressed, stretched };
+}
+
+// Bound the signed area change by |horizontal ray|_1 * max(|dz/dx|, |dz/dy|) / depth.
+// Use the actual source across each block, including the adjacent cells used by central differences.
+// A downhill-only envelope preserves ground samples at steep edges and never reduces camera clearance.
+export function limitRays(
+  z: Float32Array,
+  grid: { width: number; height: number; left: number; top: number; gsd: number },
+  views: { center: number[] }[],
+  labels: Uint16Array,
+  columns: number,
+  span: number,
+) {
+  const { width: w, height: h, left, top, gsd } = grid;
+  const caps = new Float32Array(labels.length).fill(0.42);
+  let needed = false;
+  for (let i = 0; i < labels.length; i++) {
+    const view = views[labels[i] - 1];
+    if (!view) continue;
+    const u = i % columns,
+      v = Math.floor(i / columns);
+    const [a, b, c] = view.center;
+    const dx = Math.abs(left + (u + 0.5) * span - a),
+      dy = Math.abs(top - (v + 0.5) * span - b);
+    const x = Math.min(w - 1, Math.floor(((u + 0.5) * span) / gsd)),
+      y = Math.min(h - 1, Math.floor(((v + 0.5) * span) / gsd));
+    const height = z[y * w + x];
+    if (height === -9999) continue;
+    // The input is already bounded at 0.42 on both axes.
+    const cap = (0.46 * Math.max(0, c - height - 0.42 * (span + 2 * gsd))) / (dx + dy + span + 2 * gsd);
+    if (cap >= 0.42) continue;
+    needed = true;
+    for (let row = Math.max(0, v - 1); row <= Math.min(v + 1, labels.length / columns - 1); row++)
+      for (let col = Math.max(0, u - 1); col <= Math.min(u + 1, columns - 1); col++) {
+        const j = row * columns + col;
+        caps[j] = Math.min(caps[j], cap);
+      }
+  }
+  if (!needed) return;
+  const xs = Int32Array.from({ length: w }, (_, i) => Math.min(columns - 1, Math.floor(((i + 0.5) * gsd) / span)));
+  const rows = labels.length / columns;
+  for (let pass = 0; pass < 6; pass++) {
+    let changes = 0;
+    for (const dir of [1, -1]) {
+      for (let row = 0; row < h; row++) {
+        const y = dir === 1 ? row : h - 1 - row,
+          base = columns * Math.min(rows - 1, Math.floor(((y + 0.5) * gsd) / span));
+        for (let k = 0; k < w; k++) {
+          const x = dir === 1 ? k : w - 1 - k,
+            i = y * w + x;
+          if (z[i] === -9999) continue;
+          const rise = gsd * caps[base + xs[x]];
+          const a = k && z[i - dir] !== -9999 ? z[i - dir] : Infinity,
+            b = row && z[i - dir * w] !== -9999 ? z[i - dir * w] : Infinity;
+          const cap = Math.fround(Math.min(a, b) + rise);
+          if (cap < z[i]) {
+            z[i] = cap;
+            changes++;
+          }
+        }
+      }
+    }
+    if (!changes) break;
+  }
 }

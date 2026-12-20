@@ -1398,3 +1398,61 @@ test('FLY-139: steep relief preserves ground data and never reverses the synthet
   assert.equal(count(projectionSurface(z,w,w,.1,[box],{...grid,views,precision:true})).folds,0);
   assert.deepEqual(z,original);
 });
+
+test('FLY-151: oblique edge rays stay in range without deleting source cells', async () => {
+  const {limitRays, deformation} = await import('../apps/web/src/flycam/precision.ts');
+  const w = 109, grid = {width:w, height:w, gsd:.1, left:0, top:11};
+  const views = [{center:[-45,5,30]}, {center:[45,4,30]}];
+  const z = Float32Array.from({length:w*w}, (_,i) => .04*(i%w));
+  z[0] = -9999;
+  const labels = Uint16Array.from({length:37*37}, (_,i) => i%37<28 ? 1 : 2);
+  const count = () => deformation(z,grid,views,labels,37,.3);
+  const before = count();
+  assert.ok(before.stretched>0);
+  limitRays(z,grid,views,labels,37,.3);
+  const after = count();
+  assert.equal(after.samples,before.samples);
+  assert.equal(after.stretched+after.compressed,0);
+  assert.equal(z[0],-9999);
+  assert.ok(z.slice(1).every(Number.isFinite));
+});
+
+test('FLY-153: joint RTK solution improves noisy poses and image residuals with no control points', async () => {
+  const {optimizeRTK,applyRTK} = await import('../apps/web/src/flycam/rtk.ts');
+  const camera={width:1600,height:1200,cx:800,cy:600,focal:1200};
+  const poses=Array.from({length:12},(_,i)=>{
+    const target=[(i%4-1.5)*4,(Math.floor(i/4)-1)*3,40+i%3];
+    const center=target.map((x,j)=>x+.05*Math.sin(5*i+j));
+    return {center,target,rotation:[1,0,0,0,-1,0,0,0,-1],sigma:.02};
+  });
+  const points=Array.from({length:168},(_,j)=>({xyz:[j%14-7,Math.floor(j/14)-6,j%5],track:poses.map((_,i)=>[i,j])}));
+  const features=poses.map(({target:[a,b,c]})=>({keypoints:new Float32Array(points.flatMap(({xyz:[x,y,z]})=>
+    [800+1200*(x-a)/(c-z),600-1200*(y-b)/(c-z),1,0,0,1]))}));
+  const xyz=Float64Array.from(points.flatMap(p=>p.xyz));
+  const run=(p,signal=new AbortController().signal)=>optimizeRTK(p,xyz,camera,points,features,signal,()=>{});
+  assert.equal(await run(poses.map(p=>({...p,sigma:1}))),undefined);
+  await assert.rejects(run(poses,AbortSignal.abort()),{name:'AbortError'});
+  const result=await run(poses);
+  assert.ok(result&&result.after<result.before*.01);
+  for(const {center,target} of result.poses)assert.ok(Math.hypot(...center.map((v,k)=>v-target[k]))<.001);
+  const rec={camera,images:poses.map(()=>({})),points};
+  applyRTK(result,rec,features);
+  assert.ok(rec.images[0].t.every(x=>x===0));
+  assert.ok(rec.points.every(p=>Number.isFinite(p.error)));
+});
+
+test('FLY-152: edge support preserves missing cells, rejects single outliers and leaves DSM intact',async()=>{
+  const {projectionSurface}=await import('../apps/web/src/flycam/quality.ts');
+  const w=101, box=[1,w,0,w], z=new Float32Array(w*w).fill(15);
+  const flight={left:0,top:10,precision:true,views:[{center:[3,6,38],dem:box}]};
+  const project=support=>projectionSurface(z,w,w,.1,[box],{...flight,support});
+  const stable=Array.from({length:6},(_,i)=>[5.1+.1*i,4.5,12+.01*i]);
+  const baseline=project([[5.1,4.5,-50]]);
+  const actual=project([...stable,[5.1,4.5,-50]]);
+  assert.equal(actual[0],15);
+  assert.equal(baseline[55*w+55],15);
+  assert.ok(Math.abs(actual[55*w+55]-12)<.1);
+  assert.ok(z.every(v=>v===15));
+  z[0]=-9999;
+  assert.equal(project(stable)[0],-9999);
+});
