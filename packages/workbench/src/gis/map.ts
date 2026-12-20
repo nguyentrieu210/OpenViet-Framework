@@ -11,3 +11,5 @@ export {combineSelection,targetKey,type Change as SelectionChange} from './mapSe
 export {MapControls, MapAction, MapShape} from './MapControls';
 export {fit as fitImage,sha as hashImage} from './controlPoints';
 export {ToolIcon,type Glyph} from './ToolIcon';
+
+export {MenuItem, Menubar, Toolbar, useCommands, type Action} from '../DesktopChrome';
