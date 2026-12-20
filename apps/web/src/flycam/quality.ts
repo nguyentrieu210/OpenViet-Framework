@@ -612,7 +612,9 @@ export function fillHoles(z: Float32Array, width: number, height: number, reach 
  * 2. Holes inside `boxes` ([x0, x1, y0, y1] cells seen by a photo) are filled by push-pull; others stay NoData.
  * 3. A Gaussian of σ 0.3 m in symmetric pairs: a pair with a NoData side counts the centre twice, so planes stay.
  */
-export function projectionSurface(z: Float32Array, width: number, height: number, gsd: number, boxes: number[][]) {
+export function projectionSurface(z: Float32Array, width: number, height: number, gsd: number, boxes: number[][],
+  flight?: { left: number; top: number; views: { center: number[]; dem: number[] }[] },
+) {
   const out = z.slice();
   // shortcut: one median and MAD per ~0.25 m block, from at most 11 × 11 samples of its 1 m window; per cell if block edges show.
   const step = Math.max(1, Math.round(0.25 / gsd)),
@@ -678,5 +680,47 @@ export function projectionSurface(z: Float32Array, width: number, height: number
         dst[i] = sum / total;
       }
   }
+  // SPEC 123: an abrupt height jump can reverse the texture mapping on
+  // oblique views. Bound both directional slopes on the projection copy.
+  // Average the lower and upper envelopes to avoid a systematic height
+  // bias. The separable sweeps reuse the Gaussian scratch array.
+  tmp.set(out);
+  // Near a flight edge even the most vertical available ray can be oblique.
+  // Estimate its horizontal/vertical ratio per metre and tighten the slope
+  // there. The sum of the two horizontal offsets bounds the depth change.
+  const span = Math.max(8, Math.round(1 / gsd)), cols = Math.ceil(width / span);
+  const limits = new Float32Array(cols * Math.ceil(height / span)).fill(flight ? 0.22 : 1.2);
+  if (flight) {
+    for (const { center: [cx, cy, cz], dem: [x0, x1, y0, y1] } of flight.views) {
+      for (let by = Math.floor(y0 / span); by * span < y1; by++)
+        for (let bx = Math.floor(x0 / span); bx * span < x1; bx++) {
+          const x = Math.min(width - 1, bx * span + (span >> 1));
+          const y = Math.min(height - 1, by * span + (span >> 1));
+          const h = out[y * width + x];
+          if (h === -9999 || h >= cz) continue;
+          const offset = Math.abs(flight.left + (x + 0.5) * gsd - cx) + Math.abs(flight.top - (y + 0.5) * gsd - cy);
+          const id = by * cols + bx;
+          limits[id] = Math.max(limits[id], Math.min(1.2, (0.24 * (cz - h)) / Math.max(gsd, offset)));
+        }
+    }
+  }
+  for (const horizontal of [true, false]) {
+    const stride = horizontal ? 1 : width;
+    for (const forward of [true, false]) {
+      for (let row = 0; row < height; row++) {
+        const y = forward ? row : height - 1 - row;
+        if (!horizontal && !row) continue;
+        for (let col = horizontal ? 1 : 0; col < width; col++) {
+          const x = forward ? col : width - 1 - col;
+          const i = y * width + x, j = forward ? i - stride : i + stride;
+          if (out[i] === -9999 || out[j] === -9999) continue;
+          const rise = gsd * limits[Math.floor(y / span) * cols + Math.floor(x / span)];
+          out[i] = Math.min(out[i], out[j] + rise);
+          tmp[i] = Math.max(tmp[i], tmp[j] - rise);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < out.length; i++) out[i] = (out[i] + tmp[i]) * 0.5;
   return out;
 }

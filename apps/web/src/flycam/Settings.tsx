@@ -3,7 +3,7 @@ import notices from './wasm-notices.txt?url';
 import { native, type Hardware } from './desktop';
 import { useEffect, useState } from 'react';
 import type { Params, Profile } from './project';
-import { presets } from './project';
+import { machine, presets, webDefaults } from './project';
 const modes = { low: 'Tiết kiệm', balanced: 'Cân bằng', high: 'Chất lượng cao', custom: 'Tùy chỉnh' };
 const outputs = {
   cloud: 'Đám mây màu PLY',
@@ -118,6 +118,7 @@ export function Settings({
   change: (v: Params) => void;
 }) {
   const { profile: p, ref } = params;
+  const resources = machine(p);
   const [advanced, show] = useState(p.mode === 'custom');
   const update = (patch: Partial<Profile>) => change({ ...params, profile: { ...p, ...patch } });
   const modeButtons = (
@@ -130,10 +131,10 @@ export function Settings({
             const mode = key as Profile['mode'];
             if (mode === 'custom') {
               show(true);
-              return update({ mode });
+              return update(native ? { mode } : { mode, ...resources });
             }
             const [side, threads, ram, tile] = presets[mode];
-            update({ mode, side, threads, ram, tile });
+            update({ mode, side, tile, ...(native ? { threads, ram } : machine({ ...p, mode })) });
           }}
         >
           {title}
@@ -148,9 +149,13 @@ export function Settings({
         <>
           {modeButtons}
           <small>
-            Cạnh dài tối đa {Math.min(3200, p.side).toLocaleString('vi-VN')} px · {p.threads} luồng · {p.ram}{' '}
+            Cạnh dài tối đa {Math.min(3200, p.side).toLocaleString('vi-VN')} px · {resources.threads} luồng · {resources.ram}{' '}
             GiB
           </small>
+          <button type="button" onClick={() => {
+            const { quality: _, ...alignment } = webDefaults();
+            update(alignment);
+          }}>Căn ảnh theo máy</button>
           <small>Ảnh thu nhỏ chỉ dùng để căn. Dựng điểm dày và tạo Ortho đọc lại ảnh gốc.</small>
           <h3>Thiết lập từng bước</h3>
           {(['dense', 'dem', 'ortho'] as const).map((field) => (

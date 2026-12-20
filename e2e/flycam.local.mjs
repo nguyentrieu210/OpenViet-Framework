@@ -28,6 +28,10 @@ try {
       remote.push(r.url());
   });
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 8 });
+    Object.defineProperty(navigator, 'deviceMemory', { value: 16 });
+  });
   await page.goto(origin + '/flycam.html');
   const button = (name) => page.getByRole('button', { name, exact: true });
   const img = Buffer.from(
@@ -73,6 +77,11 @@ try {
   await expect(flow.getByRole('menuitem', { name: /^Dựng điểm dày…/ })).toContainText('Căn ảnh trước');
   await flow.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
   await expect(page.getByRole('dialog', { name: 'Căn ảnh' })).toBeVisible();
+  await expect(page.getByLabel('Chất lượng điểm dày')).toHaveValue('3200');
+  await expect(page.getByLabel('Độ phân giải DEM')).toHaveValue('1');
+  await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('1');
+  await expect(button('Cân bằng')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('dialog')).toContainText('8 luồng · 8 GiB');
   await page.getByLabel('Chất lượng điểm dày').selectOption('640');
   await page.getByLabel('Độ phân giải DEM').selectOption('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('2');
@@ -95,6 +104,9 @@ try {
     await expect(page.getByLabel('Độ phân giải DEM')).toHaveValue('4');
     await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('2');
   }
+  await button('Căn ảnh theo máy').click();
+  await expect(page.getByLabel('Cạnh ảnh (px)')).toHaveValue('1800');
+  await expect(page.getByLabel('Chất lượng điểm dày')).toHaveValue('640');
   await button('Tùy chỉnh').click();
   await page.getByLabel('Luồng CPU').fill('2');
   await expect(page.getByLabel('Luồng CPU')).toHaveValue('2');
@@ -257,8 +269,9 @@ try {
   // version 3 was saved, to take the photos to another machine.
   const saved = async () => {
     await button('Lưu dự án').click();
-    await expect.poll(async () => (await readOpfs(page, 'out')).some(([p]) => p.endsWith('/project.json'))).toBe(true);
+    // OPFS replaces the temporary file on close. Read only after the save completes.
     await expect(status).toContainText('Đã lưu dự án .ovfly');
+    await expect.poll(async () => (await readOpfs(page, 'out')).some(([p]) => p.endsWith('/project.json'))).toBe(true);
   };
   await writeOpfs(page, 'out', [], true);
   await writeOpfs(page, 'pick', shots);

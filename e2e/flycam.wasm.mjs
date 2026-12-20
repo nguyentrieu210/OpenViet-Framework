@@ -270,12 +270,26 @@ try {
   await alignSettings();
   await expect(page.getByLabel('Sản phẩm khi chạy tự động')).toHaveValue('gps');
   await button('Tiết kiệm').click();
+  // SPEC 123: the first output TIFF exists but Chromium refuses its first read.
+  await page.evaluate(() => {
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (...args) {
+      if (this.name === 'ortho.tif' && args[0] === 0 && args[1] === 1) {
+        delete File.prototype.slice;
+        throw new DOMException('Blob quota', 'NotReadableError');
+      }
+      return slice.apply(this, args);
+    };
+  });
   await inDialog('Chạy tự động').click();
   await expect(button('Bình đồ')).toBeEnabled({ timeout: 210000 });
   await download('report.json');
   const gps = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(gps.fit.epsg, 32648);
   timed(gps);
+  assert.ok(native(gps, 2) && gps.config.quality.ortho === 2 && gps.demResumed);
+  assert.ok(gps.warnings.some((w) => w.includes('ô ×2')));
+  console.log('PASS Ortho memory retry preserves DEM');
   // GPS fit: one residual per registered camera, the same RMS as fit.xy; no EXIF 35 mm focal here.
   assert.equal(gps.fit.cameras.length, gps.registered);
   assert.ok(Math.abs(rms(gps.fit.cameras) - gps.fit.xy) < 1e-6);

@@ -36,7 +36,7 @@ export function call<T>(
   });
 }
 const T = 256;
-const ORTHO_ALGORITHM = 6;
+const ORTHO_ALGORITHM = 7;
 
 export async function surface(
   model: Model,
@@ -287,7 +287,7 @@ export async function surface(
       'ortho:tiles:',
     );
     // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface; 4: FR-1184 occlusion
-    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035; 6: wider feather) are dropped and Ortho starts
+    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035; 6: wider feather; 7: limit projection slope) are dropped and Ortho starts
     // over on the same DEM.
     const fresh = saved.every((part) => part.algo === ORTHO_ALGORITHM);
     if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });

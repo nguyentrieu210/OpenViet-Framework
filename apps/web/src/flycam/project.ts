@@ -19,16 +19,23 @@ export type Profile = {
   after?: 'align' | 'auto';
 };
 export const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
-// SPEC 116 FR-1165: presets size the browser pool to the machine, about 0.8 GB per SIFT
-// worker within half the device memory (at least 4 GB). Custom keeps the user's numbers.
-export function machine(profile: Profile, cap: number) {
-  if (profile.mode === 'custom') return { threads: profile.threads, ram: profile.ram };
-  const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
-  const ram = Math.max(4, (nav?.deviceMemory ?? 8) / 2);
-  return {
-    threads: Math.max(1, Math.min((nav?.hardwareConcurrency || 4) - 1, Math.floor(ram / 0.8), cap)),
-    ram,
-  };
+// SPEC 123: deviceMemory is a coarse hint, not available memory. Do not
+// infer a large machine when either hint is absent. Keep alignment independent.
+type Device = { hardwareConcurrency?: number; deviceMemory?: number };
+export function webDefaults(device: Device = globalThis.navigator ?? {}) {
+  const cpu = Math.max(1, Math.floor(device.hardwareConcurrency || 4));
+  const memory = device.deviceMemory || 4;
+  const weak = cpu <= 2 || memory <= 4;
+  const ram = weak ? 2 : memory >= 16 && cpu >= 8 ? 8 : 4;
+  const threads = Math.min(cpu, ram);
+  const mode = weak ? 'low' : cpu >= 12 && ram === 8 ? 'high' : 'balanced';
+  const quality: Quality = { dense: memory <= 2 || cpu === 1 ? 640 : weak ? 1800 : 3200, dem: 1, ortho: 1 };
+  return { mode: mode as 'low' | 'balanced' | 'high', threads, ram, side: presets[mode][0], tile: presets[mode][3], quality };
+}
+export function machine(profile: Profile, device: Device = globalThis.navigator ?? {}) {
+  const auto = webDefaults(device);
+  if (profile.mode !== 'custom') return { threads: auto.threads, ram: auto.ram };
+  return { threads: Math.min(profile.threads, device.hardwareConcurrency || 4, profile.ram, 8), ram: profile.ram };
 }
 export type Params = { name: string; ref: Reference; marks: Marker[]; profile: Profile };
 export const defaults: Params = {
@@ -36,12 +43,7 @@ export const defaults: Params = {
   ref: { mode: 'relative', epsg: 32648, height: '', focal: 0 },
   marks: [],
   profile: {
-    mode: 'balanced',
-    quality: native ? undefined : standard,
-    threads: 4,
-    ram: 4,
-    side: 1800,
-    tile: 768,
+    ...(native ? { mode: 'balanced' as const, side: 1800, threads: 4, ram: 4, tile: 768 } : webDefaults()),
     accelerator: 'auto',
     pairs: 'sequence',
     stage: 'full',
@@ -228,7 +230,7 @@ export async function openProject(
       name: p.name,
       ref: p.ref,
       marks: p.marks,
-      profile: { ...defaults.profile, side, threads, ram, tile, ...p.profile },
+      profile: { ...defaults.profile, quality: native ? undefined : standard, side, threads, ram, tile, ...p.profile },
     } as Params,
   };
 }
