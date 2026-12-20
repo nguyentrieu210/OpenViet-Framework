@@ -13,6 +13,7 @@ const meridians:[number,number,string][]=[
 ];
 export const catalog:Crs[]=[
   {code:4326,name:'WGS 84'},{code:3857,name:'Web Mercator'},
+  {code:32634,name:"WGS 84 / UTM 34N",meridian:21},
   ...[48,49].flatMap(zone=>[false,true].map(vn=>({
     code:vn?3357+zone:32600+zone,meridian:zone*6-183,vn,name:(vn?'VN-2000':'WGS 84')+' / UTM '+zone+'N'
   }))),
@@ -24,7 +25,7 @@ export const catalog:Crs[]=[
 // The storage service also accepts geographic VN-2000 for exchange.
 export const exchange:Crs[]=[...catalog,{code:4756,vn:true,name:'VN-2000 · Kinh độ, vĩ độ'}];
 // Layers are not stored in WGS 84 UTM (OpenVietGis SPEC 086 FR-001).
-export const storage=exchange.filter(c=>c.code!==32648&&c.code!==32649);
+export const storage=exchange.filter(c=>c.code!==32648&&c.code!==32649&&c.code!==32634);
 export const crsLabel=(c:Crs)=>'EPSG:'+c.code+' · '+c.name+(c.areas?' · '+c.areas:'');
 export function projectCode(layers:{display?:Record<string,unknown>}[]){
   const code=layers.find(r=>catalog.some(c=>c.code===r.display?.projectCrs))?.display?.projectCrs;

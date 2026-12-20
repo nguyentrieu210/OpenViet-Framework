@@ -32,7 +32,7 @@ export function collector(count:number,limit:number,kind:string,box?:Bounds,attr
 }
 // EPSG of a GeoKey directory: geographic 2048 only when the model type 1024 is 2, otherwise projected 3072
 // (32767, user-defined, is none). For OGC WKT see root().
-function declared(view:DataView,at:number,size:number,id:number){
+export function declared(view:DataView,at:number,size:number,id:number){
   let code:number|undefined;
   if(id===34735&&size>=8){
     const keys=new Map<number,number>(),n=Math.min(view.getUint16(at+6,true),Math.floor((size-8)/8));

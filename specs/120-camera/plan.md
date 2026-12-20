@@ -1,0 +1,10 @@
+Dùng Web Worker xử lý khối, đọc theo camera, WebGL hoặc WebGPU. Ghi rõ giới hạn của nguồn và máy. Không gửi dữ liệu benchmark lên Cloud. Kiểm tra build và trình duyệt với tệp cục bộ từ OV_SURVEY.
+Verification: node scripts/verify-camera.mjs
+
+## Đối chiếu thực địa
+GEOSENSE, ICAERUS UC5, Strumica, Bắc Macedonia, CC BY 4.0, https://doi.org/10.5281/zenodo.12772799. Chỉ dùng BaseCampEast-dense_point_cloud.laz trong bộ ảnh DJI Mavic 3E, 569.304.925 byte, CRC32 ZIP 1471100726 (thập phân). PDAL 2.9.2 translate --writers.las.forward=all tạo LAS 1.921.010.291 byte, 53.361.346 điểm. Không đưa dữ liệu vào Git. OV_BASE_DIR trỏ đến bundle đã phát hành của PR 95. OV_SURVEY trỏ đến LAS và OV_LAZ đến LAZ. OV_FBX là bản thử stanford-bunny.fbx của Three.js r180.
+
+## Cơ chế
+Tải mẫu nhanh trước, sau đó duyệt nguồn theo khối để lập hộp bao cho từng 1.024 bản ghi và lấy mẫu đều. Khi camera dừng 120 ms, cắt theo sáu mặt phẳng, gộp các vùng byte liền kề và bỏ kết quả cũ. LRU 48 MiB mỗi lớp, 320.000 đỉnh chi tiết mỗi truy vấn. Mẫu tổng quan khi xoay không thay cho độ phân giải lúc dừng. LAS, PLY điểm nhị phân little endian XYZ và STL nhị phân đọc theo phạm vi. LAZ cần bảng khối, tối đa 32 MiB giải nén mỗi khối. Khi đủ chỗ lưu OPFS, lưu tạm 16 byte mỗi điểm LAZ để đọc nhanh. Nếu hết hạn mức, giải nén lại khối nguồn. Tệp đơn GLB, OBJ, FBX và lưới PLY vẫn có giới hạn 256 MiB. Dữ liệu lớn dạng 3D Tiles cần tileset.json và GLB có tên riêng, sphere hoặc box, ma trận, ADD hoặc REPLACE. Không tải mạng, chưa hỗ trợ region, implicit tiling, B3DM.
+Đồng bộ lớp dựa trên bản Cloud được xác nhận gần nhất. Hai bản cùng sửa một thuộc tính khác nhau hoặc vừa gỡ vừa sửa cùng lớp phải giữ nguyên hai phía và báo lỗi. Drive dùng dữ liệu giả trong ca kiểm thử. Trạng thái máy, khung đầu và thời gian hoàn tất chỉ mục được ghi riêng. Số heap JS không bao gồm Worker, GPU và bộ đệm hệ điều hành.
+WASM dựng từ tools/laz-stream với cargo +1.89.0 build --locked --release --target wasm32-unknown-unknown và RUSTFLAGS=-C link-arg=--max-memory=134217728. Kiểm tra byte-for-byte với CARGO_TARGET_DIR tuyệt đối.
