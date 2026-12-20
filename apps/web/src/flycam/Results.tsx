@@ -312,6 +312,12 @@ export function Report({ run }: { run: Run }) {
             </dd>
           </>
         )}
+        {r.config.riskFraction != null && (
+          <>
+            <dt>Cần kiểm tra</dt>
+            <dd>{(100 * r.config.riskFraction).toFixed(1)}% ô · xem lớp Rủi ro hình học</dd>
+          </>
+        )}
         {!!r.config.deformation?.samples && (
           <>
             <dt>Biến dạng phép chiếu</dt>
@@ -341,7 +347,8 @@ export function Report({ run }: { run: Run }) {
               {r.config.orthoAlgorithm === 11 ||
               r.config.orthoAlgorithm === 12 ||
               r.config.orthoAlgorithm === 13 ||
-              r.config.orthoAlgorithm === 16
+              r.config.orthoAlgorithm === 16 ||
+              r.config.orthoAlgorithm === 17
                 ? ' · đường nối 2D'
                 : ''}
             </dd>
@@ -400,6 +407,13 @@ export function Report({ run }: { run: Run }) {
             <dd>
               {r.grid.width} × {r.grid.height} · {r.grid.gsd.toFixed(3)} m/px · phủ{' '}
               {((r.coverage || 0) * 100).toFixed(1)}%
+              {r.observed != null && (
+                <small>
+                  {' '}
+                  · Ô có điểm đo trên lưới gốc {(100 * r.observed).toFixed(1)}% · Bổ sung {r.extraPairs ?? 0} cặp cho
+                  DSM
+                </small>
+              )}
             </dd>
           </>
         )}

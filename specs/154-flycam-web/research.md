@@ -1,0 +1,3 @@
+# Đo kiểm Flycam 154–168
+
+Kiểm chứng bằng node --test scripts/flycam.test.mjs và scripts/verify-flycam-perf.mjs. Tách riêng thử tải bình sai 5.000 camera giả lập với dựng ảnh thật. Helenenschacht 176 ảnh so cùng cửa sổ, cùng lưới, tách diện tích DSM có quan sát khỏi diện tích nội suy. Mốc Helenenschacht đã dùng xem xét các biến thể. Số liệu Metashape công bố tại https://github.com/fdahle/websfm/blob/main/docs/BENCHMARKS.md chỉ đối chiếu tọa độ. Dùng tools/flycam/bench_flights.py với JSON gồm các bản ghi name, previous, flycam, metashape (tùy chọn) để kiểm tra GeoTIFF có cùng vùng. Seneca là phép thử độc lập cho cảnh báo sai tỷ lệ. Cần kiểm chứng GPU vật lý và bộ bay lớn trước khi kết luận về tốc độ sản xuất.

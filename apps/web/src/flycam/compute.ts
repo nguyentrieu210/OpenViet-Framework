@@ -42,13 +42,18 @@ export function createComputer(threads: number, memory: number, useGPU: boolean)
     if (gpu) {
       try {
         // Bound submission duration even for wide disparity ranges.
-        const rows = Math.max(4, Math.min(256, Math.floor(12000000 / (t.w * (t.hi - t.lo + 1)) / 4) * 4));
+        const cap = Math.max(4, Math.min(256, Math.floor(12000000 / (t.w * (t.hi - t.lo + 1)) / 4) * 4));
+        let rows = Math.min(64, cap);
         const output = new Uint16Array(6 * n),
           dest = planes(output, n);
-        for (let y = 0; y < t.h; y += rows) {
+        for (let y = 0; y < t.h;) {
+          const started = performance.now();
           const tile = slice(t, y, Math.min(t.h, y + rows));
           const data = await gpu.run(tile);
           planes(data, t.w * tile.h).forEach((p, i) => dest[i].set(p, t.w * y));
+          y += tile.h;
+          const elapsed = performance.now() - started;
+          rows = Math.max(4, Math.min(cap, elapsed > 55 ? 4 * Math.floor(rows / 8) : elapsed < 16 ? rows * 2 : rows));
         }
         used.add('WebGPU');
         return output;

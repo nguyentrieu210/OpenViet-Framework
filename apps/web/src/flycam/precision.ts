@@ -70,7 +70,7 @@ function expand(labels: Uint16Array, w: number, field: Field, qa: Uint8Array) {
       v = y - l.y,
       j = v * l.w + u;
     if (u < 0 || u >= l.w || v < 0 || j >= l.s.length) return 0;
-    return l.s[j] * (1 + Math.min(40, l.uv[j] >>> 24) * 0.0008);
+    return l.s[j] * (1 + Math.min(40, l.uv[j] >>> 24) * 0.001);
   }
   // Shift the second pass by half a tile. Include all fixed neighbours outside the tile.
   for (const shift of [0, -12])
@@ -100,7 +100,7 @@ function expand(labels: Uint16Array, w: number, field: Field, qa: Uint8Array) {
               const penalty =
                 0.024 +
                 0.001 * (qa[3 * i + 1] + qa[3 * j + 1]) +
-                0.0005 * (qa[3 * i + 2] + qa[3 * j + 2]) +
+                0.0007 * (qa[3 * i + 2] + qa[3 * j + 2]) +
                 0.06 * Math.min(1, Math.abs(z[i] - z[j]));
               const keep = old === labels[j] ? 0 : penalty,
                 change = a === labels[j] ? 0 : penalty;
@@ -189,7 +189,15 @@ export async function refine(
         for (let k = 0; k < 3; k++) {
           const d = sum[i + k] / qa[i] - ((l.uv[j] >>> (8 * k)) & 255);
           diff += Math.abs(d);
-          delta[k] += Math.max(-12, Math.min(12, d));
+          delta[k] += Math.max(-12, Math.min(12, d)) * (graph && Math.abs(d) > 36 ? 0.15 : 1);
+        }
+        if (graph) {
+          // Reward detail relative to other views of the same patch. Suppress
+          // isolated or transient colour changes even when their edges are sharp.
+          const contrast = l.uv[j] >>> 24;
+          const ratio = (contrast + 12) / (qa[i + 2] + 12);
+          const anomaly = qa[i] >= 3 ? Math.max(0, diff / 3 - 18) : 0;
+          l.s[j] *= Math.max(0.66, 1 - 0.015 * (1 - ratio) - Math.min(0.14, 0.002 * anomaly));
         }
         qa[i + 1] = Math.max(qa[i + 1], Math.round(diff / 3));
         count++;

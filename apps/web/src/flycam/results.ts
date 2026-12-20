@@ -30,15 +30,19 @@ export type Result = {
   seconds: number;
   faces?: number;
   coverage?: number;
+  observed?: number;
+  extraPairs?: number;
   resumed?: boolean;
   config: {
     quality?: Quality;
     deformation?: ReturnType<typeof import('./precision').deformation>;
     spillBytes?: number;
     rtkBundle?: boolean;
+    sensorLenses?: Record<number, NonNullable<import('./project').Profile['lens']>>;
     calibration?: { before: number; after: number } | null;
     atlas?: { gpuViews: number; bufferBytes: number };
     sourceBlock?: number;
+    riskFraction?: number;
     extraction?: number;
     gpuRequested?: boolean;
     lens?: import('./project').Profile['lens'];
@@ -101,6 +105,7 @@ export function dropOrtho(run: Run): Run {
       atlas: undefined,
       orthoPixels: undefined,
       orthoAlgorithm: undefined,
+      riskFraction: undefined,
     },
     files: Object.fromEntries(Object.entries(run.report.files).filter(([name]) => !name.startsWith('ortho.'))),
   };

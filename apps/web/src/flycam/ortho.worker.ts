@@ -1,3 +1,4 @@
+import { mixConfidence, restoreDetail, exposure } from './radiometry';
 import { warp, correct, type Lens } from './stereo';
 import { inside, limitRays, refine, type Field } from './precision';
 import { canopy } from './workstation';
@@ -21,6 +22,7 @@ import type { Result } from './results';
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
+  precision?: boolean;
   lens?: Lens;
   qa?: Uint8Array;
   offsets?: number[][];
@@ -38,7 +40,7 @@ export type Band = {
   z: Float32Array;
   zRow: number;
   cam: Camera;
-  views: { order: number; r: number[]; center: number[]; file: File; box: number[] }[];
+  views: { order: number; lens?: Lens; r: number[]; center: number[]; file: File; box: number[] }[];
   // SPEC 118 FR-1185: the photo of each block of `block` × `block` cells (orthoLabels), by rows of `columns`.
   labels: Uint16Array;
   block: number;
@@ -201,6 +203,7 @@ async function band(m: Band) {
     } = ready.get(v.order)!;
     ready.delete(v.order);
     const offset = m.offsets?.[v.order];
+    const lens = v.lens ?? m.lens;
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
       [cx, cy, cz] = v.center,
       mine = v.order + 1;
@@ -219,7 +222,7 @@ async function band(m: Band) {
           if (labels[b * columns + a] === mine) n++;
       const id = sy * columns + sx;
       // Reduce the mixing width in disputed areas, retain continuous bilinear transitions.
-      const lock = m.qa ? Math.min(0.88, Math.max(0, (m.qa[id * 3 + 1] - 32) / 64)) : 0;
+      const lock = m.qa ? 0.85 * mixConfidence(m.qa[3 * id], m.qa[3 * id + 1], m.qa[3 * id + 2]) : 0;
       share[i] = ((1 - lock) * n) / 49 + lock * Number(labels[id] === mine);
     }
     for (let row = ya; row < yb; row++) {
@@ -262,9 +265,9 @@ async function band(m: Band) {
           // sensor, instead of extending a clamped border into missing ground.
           let rawU = u,
             rawY = y;
-          if (m.lens) {
+          if (lens) {
             const size = Math.max(camWidth, camHeight);
-            const [a, b] = warp((u - camWidth / 2) / size, (y - camHeight / 2) / size, m.lens);
+            const [a, b] = warp((u - camWidth / 2) / size, (y - camHeight / 2) / size, lens);
             rawU = a * size + camWidth / 2;
             rawY = b * size + camHeight / 2;
             if (!(rawU >= sx && rawU < sx + sw && rawY >= sy && rawY < sy + sh && rawU < camWidth && rawY < camHeight))
@@ -273,7 +276,8 @@ async function band(m: Band) {
           if (f && seen) {
             // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
             sampleColor(colors, sw, sh, rawU - sx, rawY - sy, color, 0);
-            if (offset) for (let c = 0; c < 3; c++) color[c] += offset[c];
+            if (m.precision) restoreDetail(colors, sw, sh, rawU - sx, rawY - sy, color);
+            if (offset) for (let c = 0; c < 3; c++) color[c] = exposure(color[c], offset[c]);
             // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
             const before = weights[j] > 0 ? weights[j] : 0;
             if (!detail) {
@@ -306,7 +310,8 @@ async function band(m: Band) {
             if (weights[j] > 0 || rank <= -weights[j]) continue;
             weights[j] = -rank;
             sampleColor(colors, sw, sh, rawU - sx, rawY - sy, out, 4 * j);
-            if (offset) for (let c = 0; c < 3; c++) out[4 * j + c] += offset[c];
+            if (m.precision) restoreDetail(colors, sw, sh, rawU - sx, rawY - sy, out, 4 * j);
+            if (offset) for (let c = 0; c < 3; c++) out[4 * j + c] = exposure(out[4 * j + c], offset[c]);
           }
           if (weights[j] < 0) out[4 * j + 3] = 255;
         }

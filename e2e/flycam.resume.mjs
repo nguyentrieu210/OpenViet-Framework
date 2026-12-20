@@ -315,6 +315,29 @@ export async function checkResume(origin, root, src, reference) {
       redone.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)) && redone.some((t) => t.startsWith('Ortho tính lại theo cách mới')),
       JSON.stringify(redone),
     );
+    // A same-size damaged group must never replace a valid saved group.
+    // Insert it first in key order, leaving the original in place for reuse.
+    const digested = await page.evaluate(() => new Promise((resolve,reject)=>{
+      const open=indexedDB.open('openviet-flycam-resume-v1');
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const tx=open.result.transaction(['jobs','parts'],'readwrite'),parts=tx.objectStore('parts');
+        let valid=false;
+        tx.objectStore('jobs').getAll().onsuccess=({target})=>{
+          const job=target.result.sort((a,b)=>b.date-a.date)[0];
+          parts.get([job.id,'ortho:tiles:0']).onsuccess=({target:read})=>{
+            const first=read.result;
+            if(!first?.digest)return;
+            valid=true;
+            const data=new Blob([new Uint8Array(first.data.size).fill(217)]);
+            parts.put({...first,data},[job.id,'ortho:tiles:-1']);
+          };
+        };
+        tx.oncomplete=()=>{open.result.close();resolve(valid)};
+        tx.onabort=()=>reject(tx.error);
+      };
+    }));
+    assert.ok(digested);
     await page.reload();
     await listen();
     await button('Chạy tiếp').click();

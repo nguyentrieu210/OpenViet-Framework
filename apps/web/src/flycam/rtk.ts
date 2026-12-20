@@ -1,3 +1,4 @@
+import { blocks } from './photos';
 import type { Camera, Features, Reconstruction } from 'colmap-wasm';
 import type { Lens } from './stereo';
 export type Station = { center: number[]; rotation: number[]; target: number[]; sigma: number };
@@ -109,6 +110,7 @@ async function step(
   points: Reconstruction['points'],
   features: Features[],
   lambda: number,
+  anchor: number | undefined,
   signal: AbortSignal,
 ) {
   const n = s.poses.length * 6 + globals,
@@ -219,6 +221,19 @@ async function step(
         }
       });
       for (let i = 0; i < n; i++) A[i * n + i] += lambda * A[i * n + i] + 1e-9;
+      if (anchor !== undefined) {
+        // Penalize poorly observable radial/decentring terms and depth-scale drift.
+        // These are the same quadratic terms used for step acceptance below.
+        for (const [i, w, v] of [
+          [0, 3.5, c.focal - anchor],
+          [4, 1e6, l.k2],
+          [5, 5e9, l.p1],
+          [6, 5e9, l.p2],
+        ]) {
+          A[i * n + i] += w;
+          rhs[i] -= w * v;
+        }
+      }
       if (!factor(A, n)) return;
       solve(A, rhs);
     }
@@ -247,24 +262,38 @@ export async function optimizeRTK(
   features: Features[],
   signal: AbortSignal,
   progress: (i: number) => void,
-) {
+): Promise<(State & { errors: Float64Array; before: number; after: number }) | undefined> {
   if (
     poses.length < 8 ||
-    poses.length > 256 ||
+    poses.length > 5000 ||
     points.length < 100 ||
     poses.some((v) => !(v.sigma > 0 && v.sigma <= 0.15))
   )
     return;
+  if (poses.length > 256) return regional(poses, xyz, camera, points, features, signal, progress);
   let s: State = { poses, camera, xyz, lens: { k1: 0, k2: 0, p1: 0, p2: 0, skew: 0 } };
-  const start = evaluate(s, points, features);
+  // Only regularise blocks with diverse viewing angles. Parallel-axis
+  // flights and small jobs stay on the original estimator.
+  const axis = poses[0].rotation.slice(6);
+  const anchor =
+    poses.length >= 32 && poses.filter((p) => dot(axis, p.rotation.slice(6)) < 0.96).length >= 4
+      ? camera.focal
+      : undefined;
+  const metricOf = (t: State, errors?: Float64Array) => {
+    const v = evaluate(t, points, features, errors);
+    if (anchor !== undefined)
+      v.loss += 3.5 * (t.camera.focal - anchor) ** 2 + 1e6 * t.lens.k2 ** 2 + 5e9 * (t.lens.p1 ** 2 + t.lens.p2 ** 2);
+    return v;
+  };
+  const start = metricOf(s);
   let score = start,
     lambda = 0.00001;
   if (!Number.isFinite(start.loss)) return;
   for (let iter = 0; iter < 14; iter++) {
     progress(iter);
-    const trial = await step(s, points, features, lambda, signal);
+    const trial = await step(s, points, features, lambda, anchor, signal);
     if (!trial) break;
-    const metric = evaluate(trial, points, features);
+    const metric = metricOf(trial);
     if (metric.loss >= score.loss) {
       lambda *= 10;
       continue;
@@ -277,7 +306,7 @@ export async function optimizeRTK(
   }
   const { camera: c, lens: l } = s;
   const errors = new Float64Array(points.length);
-  const end = evaluate(s, points, features, errors);
+  const end = metricOf(s, errors);
   if (!(
     end.loss < start.loss &&
     end.rms <= start.rms * 1.03 &&
@@ -291,12 +320,52 @@ export async function optimizeRTK(
   return { ...s, errors, before: start.rms, after: end.rms };
 }
 
+// Calibrate the remaining radial residual per sensor against the shared
+// rectified pinhole. Hold out whole tracks and cap displacement at the edge.
+export function sensorLenses(s: State, groups: string[], points: Reconstruction['points'], features: Features[]) {
+  if (new Set(groups).size < 2) return;
+  const rows = new Map<string, { xx: number; xy: number; test: number; gain: number; count: number }>();
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < points.length; j++) {
+      if (Number(j % 5 === 0) !== pass) continue;
+      for (const [i, k] of points[j].track) {
+        const id = groups[i];
+        const r = rows.get(id) ?? { xx: 0, xy: 0, test: 0, gain: 0, count: 0 };
+        const { x, y, h, side, u, v } = project(s, j, i),
+          p = features[i].keypoints;
+        const a = x * h * side,
+          b = y * h * side,
+          ex = p[6 * k] - u,
+          ey = p[6 * k + 1] - v;
+        if (Math.hypot(ex, ey) > 3 || h < 0.015) continue;
+        if (pass === 0) {
+          r.xx += a * a + b * b;
+          r.xy += a * ex + b * ey;
+          rows.set(id, r);
+        } else if (r.xx) {
+          const m = Math.max(-0.01, Math.min(0.01, r.xy / r.xx));
+          r.test += ex * ex + ey * ey;
+          r.gain += 2 * m * (a * ex + b * ey) - m * m * (a * a + b * b);
+          r.count++;
+        }
+      }
+    }
+  }
+  const lenses = groups.map((id) => {
+    const r = rows.get(id);
+    if (!r || r.count < 60 || r.gain < 0.005 * r.test || !r.xx) return s.lens;
+    return { ...s.lens, k1: s.lens.k1 + Math.max(-0.01, Math.min(0.01, r.xy / r.xx)) };
+  });
+  return lenses.some((l) => l !== s.lens) ? lenses : undefined;
+}
+
 export function applyRTK(
   result: NonNullable<Awaited<ReturnType<typeof optimizeRTK>>>,
   rec: Reconstruction,
   features: Features[],
+  lenses?: Lens[],
 ) {
-  const { camera: c, lens: l, poses, xyz, errors } = result;
+  const { camera: c, poses, xyz, errors } = result;
   const origin = poses[0].center;
   rec.camera = c;
   poses.forEach(({ rotation: r, center }, i) => {
@@ -309,7 +378,8 @@ export function applyRTK(
     p.error = errors[j];
   });
   const side = Math.max(c.width, c.height);
-  for (const { keypoints: f } of features)
+  for (const [i, { keypoints: f }] of features.entries()) {
+    const l = lenses?.[i] ?? result.lens;
     for (let k = 0; k < f.length; k += 6) {
       const a = (f[k] - c.width / 2) / side,
         b = (f[k + 1] - c.height / 2) / side;
@@ -325,4 +395,78 @@ export function applyRTK(
       f[k] = x * side + c.width / 2;
       f[k + 1] = y * side + c.height / 2;
     }
+  }
+}
+
+// Local Schur systems stay below 192 cameras. Blend point estimates on
+// overlaps, keep one pose per core and accept only a global improvement.
+async function regional(
+  poses: Station[],
+  xyz: Float64Array,
+  camera: Camera,
+  points: Reconstruction['points'],
+  features: Features[],
+  signal: AbortSignal,
+  progress: (i: number) => void,
+) {
+  const groups = blocks(poses.map((p) => p.target));
+  const adjacent = poses.map(() => [] as number[]);
+  points.forEach((q, j) => q.track.forEach(([i]) => adjacent[i].push(j)));
+  const initial: State = { poses, camera, xyz, lens: { k1: 0, k2: 0, p1: 0, p2: 0, skew: 0 } };
+  const before = evaluate(initial, points, features);
+  const centers = poses.slice(),
+    next = xyz.slice(),
+    weights = new Uint32Array(points.length);
+  const accepted: State[] = [];
+  for (const [batch, { core, ids }] of groups.entries()) {
+    signal.throwIfAborted();
+    const local = new Map(ids.map((id, i) => [id, i]));
+    const keep: number[] = [];
+    const selected: typeof points = [];
+    for (const j of new Set(core.flatMap((i) => adjacent[i]))) {
+      const track = points[j].track
+        .filter(([i]) => local.has(i))
+        .map(([i, k]) => [local.get(i)!, k] as [number, number]);
+      if (track.length < 2) continue;
+      keep.push(j);
+      selected.push({ ...points[j], track });
+    }
+    const coords = new Float64Array(3 * keep.length);
+    keep.forEach((j, i) => coords.set(xyz.subarray(3 * j, 3 * j + 3), 3 * i));
+    const r = await optimizeRTK(
+      ids.map((i) => poses[i]),
+      coords,
+      camera,
+      selected,
+      ids.map((i) => features[i]),
+      signal,
+      (k) => progress(Math.floor((14 * batch + k) / groups.length)),
+    );
+    if (!r) return;
+    core.forEach((id, i) => (centers[id] = r.poses[i]));
+    keep.forEach((j, i) => {
+      const n = ++weights[j];
+      for (let k = 0; k < 3; k++) next[3 * j + k] += (r.xyz[3 * i + k] - next[3 * j + k]) / n;
+    });
+    accepted.push({ camera: r.camera, lens: r.lens, poses: [], xyz: new Float64Array() });
+  }
+  const median = (f: (s: State) => number) => accepted.map(f).sort((a, b) => a - b)[accepted.length >> 1];
+  const c = {
+    ...camera,
+    focal: median((s) => s.camera.focal),
+    cx: median((s) => s.camera.cx),
+    cy: median((s) => s.camera.cy),
+  };
+  const l = {
+    k1: median((s) => s.lens.k1),
+    k2: median((s) => s.lens.k2),
+    p1: median((s) => s.lens.p1),
+    p2: median((s) => s.lens.p2),
+    skew: 0,
+  };
+  const state = { camera: c, lens: l, poses: centers, xyz: next };
+  const errors = new Float64Array(points.length);
+  const after = evaluate(state, points, features, errors);
+  if (after.rms <= before.rms * 1.03 && after.loss < before.loss)
+    return { ...state, errors, before: before.rms, after: after.rms };
 }
