@@ -6,6 +6,7 @@ import { linked, recall, remember, type Found } from './handles';
 
 export type Profile = {
   quality?: Quality;
+  selfCalibrate?: boolean;
   lens?: { k1: number; k2: number; p1: number; p2: number; skew: number };
   gpsSigma?: number;
   gcpSigma?: number;
@@ -161,6 +162,7 @@ export async function openProject(
     !['low', 'balanced', 'high', 'custom'].includes(p.profile?.mode) ||
     (p.profile.accelerator !== undefined &&
       !['auto', 'cpu', 'cuda', 'opencl', 'hybrid'].includes(p.profile.accelerator)) ||
+    (p.profile.selfCalibrate !== undefined && typeof p.profile.selfCalibrate !== 'boolean') ||
     (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
     (p.profile.after !== undefined && !['align', 'auto'].includes(p.profile.after)) ||
     !Array.isArray(p.profile.outputs) ||

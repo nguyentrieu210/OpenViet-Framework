@@ -14,7 +14,7 @@ export async function checkCompute() {
     build: {
       write: false,
       lib: {
-        entry: ['compute', 'webgpu', 'workstation', 'sweep', 'matcher.worker', 'stereo', 'project'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
+        entry: ['compute', 'webgpu', 'workstation', 'atlas', 'sweep', 'matcher.worker', 'stereo', 'project'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
         formats: ['es'],
       },
     },
@@ -55,6 +55,21 @@ export async function checkCompute() {
           const i = a.findIndex((x, i) => x !== b[i]);
           if (i !== -1 || a.length !== b.length) throw Error(k + ' ' + i + ' ' + a[i] + ' vs ' + b[i]);
         };
+        const {atlasEngine,sampleAtlas,bandCache}=await get('atlas');
+        const engine=await atlasEngine(true);
+        const pixels=Uint32Array.from({length:32*32},()=>rand());
+        const uv=Uint32Array.from({length:777},()=>((rand()%31*32+rand()%31)<<8)|(rand()&255));
+        equal(await engine.sample(pixels,uv,32),sampleAtlas(pixels,uv,32),'atlas');
+        if(engine.stats().gpuViews!==1)throw Error('GPU atlas did not run');
+        engine.close();
+        const cache=await bandCache(4096);
+        if(!cache)throw Error('OPFS');
+        try {
+          const bytes=new Uint8ClampedArray(pixels.buffer);
+          const file=await cache.put(0,bytes);
+          if(!cache.bytes())throw Error('OPFS did not spill');
+          equal(new Uint8Array(await file.arrayBuffer()),bytes,'OPFS band');
+        }finally{await cache.close()}
         const tile = (w, h, kind) => {
           const row = () =>
             Uint32Array.from({ length: w * (h + 4) }, () =>

@@ -1347,3 +1347,54 @@ test('FLY-125: constrained adjustment excludes independent checkpoints',async()=
   const rejected=solve();
   assert.ok(!rejected.passed&&Math.abs(rejected.fit.xy-2)<1e-6);
 });
+
+test('FLY-141: 2D cut has the minimum energy including both axes', async () => {
+  const { minCut, inside } = await import('../apps/web/src/flycam/precision.ts');
+  const edges = [[0,1,.67],[2,3,.28],[0,2,.32],[1,3,.82]];
+  for (let t=0;t<50;t++) {
+    const cost = Float64Array.from({length:4},(_,k)=>Math.sin(47*t+2*k));
+    const energy = a => cost.reduce((s,u,i)=>s+u*a[i],0)+edges.reduce((s,[i,j,w])=>s+w*(a[i]!==a[j]),0);
+    const optimum=Math.min(...Array.from({length:16},(_,m)=>energy(cost.map((_,i)=>(m>>i)&1))));
+    assert.ok(Math.abs(energy(minCut(cost,edges))-optimum)<1e-8);
+  }
+  const shape=[[0,0],[4,0],[4,4],[2,2],[0,4]];
+  assert.ok(inside(2,1,shape)&&!inside(2,3,shape));
+  const {validQuality,changedParts,original,projectionScore}=await import('../apps/web/src/flycam/quality.ts');
+  const edit={east:2,north:3,radius:2,index:1,polygon:shape};
+  assert.ok(validQuality({...original,edits:[edit]}));
+  assert.ok(!validQuality({...original,edits:[{...edit,polygon:[[0,0],[1,1],[2,NaN]]}]}));
+  assert.ok(!changedParts(original,{...original,precision:false}).includes('dense'));
+  assert.equal(projectionScore(1.01),0);
+  assert.ok(projectionScore(0)>projectionScore(-.3));
+});
+
+test('FLY-136: held-out reprojections improve, two anchors remain fixed, no changes on rejection', async () => {
+  const {adjust}=await import('../apps/web/src/flycam/bundle.ts');
+  const {warp}=await import('../apps/web/src/flycam/stereo.ts');
+  const camera={model:'SIMPLE_PINHOLE',width:1000,height:800,cx:500,cy:400,focal:810};
+  const images=[-1,0,1,2].map(t=>({registered:true,R:new Float64Array([1,0,0,0,1,0,0,0,1]),t:[t,0,0]}));
+  const points=Array.from({length:240},(_,k)=>({xyz:[(k%17-8)*.23,(k%13-6)*.25,7+k%5],track:images.map((_,i)=>[i,k])}));
+  const inputs=images.map(({t})=>({keypoints:new Float32Array(points.flatMap(({xyz:[x,y,z]})=>{
+    const [a,b]=warp(.81*(x+t[0])/z,.81*y/z,{k1:.065,k2:0,p1:0,p2:0,skew:0});
+    return [500+1000*a,400+1000*b,1,0,0,1];
+  }))}));
+  const rec={camera,images,points};
+  const signal=new AbortController().signal;
+  const result=await adjust(rec,inputs,signal);
+  assert.ok(result&&result.after<result.before);
+  assert.deepEqual(result.trial.images.slice(0,2),images.slice(0,2));
+  assert.equal(await adjust({...rec,points:points.slice(0,5)},inputs,signal),undefined);
+});
+
+test('FLY-139: steep relief preserves ground data and never reverses the synthetic oblique ray', async () => {
+  const {projectionSurface}=await import('../apps/web/src/flycam/quality.ts');
+  const {deformation}=await import('../apps/web/src/flycam/precision.ts');
+  const w=120,grid={width:w,height:w,left:0,top:12,gsd:.1};
+  const z=Float32Array.from({length:w*w},(_,i)=>i%w<60?0:8),original=z.slice();
+  const box=[0,w,0,w],views=[{center:[32,6,30],dem:box}];
+  const selected=new Uint16Array(w*w).fill(1);
+  const count=a=>deformation(a,grid,views,selected,w,.1);
+  assert.ok(count(z).folds>0);
+  assert.equal(count(projectionSurface(z,w,w,.1,[box],{...grid,views,precision:true})).folds,0);
+  assert.deepEqual(z,original);
+});

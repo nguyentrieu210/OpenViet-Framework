@@ -20,8 +20,7 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
   );
   if (!(depth > 0)) throw Error('Không xác định được chiều sâu vùng chụp.');
   const selected = densePairs(views, pairs, depth, cam);
-  if (!selected.size)
-    throw Error('Thiếu cặp ảnh chung điểm có góc nhìn phù hợp để dựng dày. Bổ sung ảnh chồng phủ.');
+  if (!selected.size) throw Error('Thiếu cặp ảnh chung điểm có góc nhìn phù hợp để dựng dày. Bổ sung ảnh chồng phủ.');
   // SPEC 116 FR-1165: fuse within 1.5 cells; depth noise across pairs otherwise stacks voxels.
   if (!mapped) return { selected, voxel: (1.5 * depth) / cam.focal };
   // Estimate ground spacing from camera range, then account for grid memory and canvas size.
@@ -66,14 +65,7 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
   fillHoles(z, w, h);
   const ground = z.slice(),
     tmp = new Float32Array(z.length);
-  function pass(
-    src: Float32Array,
-    dst: Float32Array,
-    step: number,
-    stride: number,
-    extent: number,
-    low: boolean,
-  ) {
+  function pass(src: Float32Array, dst: Float32Array, step: number, stride: number, extent: number, low: boolean) {
     for (let i = 0; i < src.length; i++) {
       let v = src[i];
       if (v !== missing) {
@@ -106,6 +98,10 @@ async function build(input: Input) {
   const { selected, grid, coarsened, voxel } = plan(input);
   const z = grid ? new Float32Array(grid.width * grid.height).fill(missing) : undefined;
   const counts = z ? new Uint16Array(z.length) : undefined;
+  // Audit every 16th DSM cell across distinct pairs, excluding observations
+  // repeated by the same pair. No full additional depth map per source.
+  const lastPair = z ? new Uint32Array(Math.ceil(z.length / 16)) : undefined;
+  const consistency = { tested: 0, outliers: 0 };
   // Bound gross mismatches over repeating textures by the independently
   // registered height envelope. Local, unreferenced models have no up axis.
   const elevations = points.map((p) => p[2]);
@@ -118,18 +114,19 @@ async function build(input: Input) {
   const lanes = Math.max(
     1,
     Math.min(
-      input.useGPU ? 1 : input.threads,
+      input.useGPU ? Math.min(input.threads, 1 + Math.floor(input.threads / 4)) : input.threads,
       pairs.length,
       Math.floor((input.memory * 1048576) / (48 * cam.width * cam.height)),
     ),
   );
-  const slots: ({ promise: Promise<Lane>; resolve: (v: Lane) => void; reject: (e: unknown) => void } | undefined)[] = pairs.map(() => {
-    let resolve!: (v: Lane) => void, reject!: (e: unknown) => void;
-    const promise = new Promise<Lane>((a, b) => ((resolve = a), (reject = b)));
-    promise.catch(() => {});
-    return { promise, resolve, reject };
-  });
-  const pool = Array.from({ length: lanes }, () => {
+  const slots: ({ promise: Promise<Lane>; resolve: (v: Lane) => void; reject: (e: unknown) => void } | undefined)[] =
+    pairs.map(() => {
+      let resolve!: (v: Lane) => void, reject!: (e: unknown) => void;
+      const promise = new Promise<Lane>((a, b) => ((resolve = a), (reject = b)));
+      promise.catch(() => {});
+      return { promise, resolve, reject };
+    });
+  const pool = Array.from({ length: lanes }, (_, lane) => {
     const worker = new Worker(new URL('./pair.worker.ts', import.meta.url), { type: 'module' });
     worker.postMessage({
       cam,
@@ -137,7 +134,7 @@ async function build(input: Input) {
       strip,
       memory: input.memory / lanes,
       threads: lanes > 1 ? 1 : input.threads,
-      useGPU: input.useGPU,
+      useGPU: input.useGPU && lane === 0,
       envelope: grid ? [floor - tolerance, ceiling + tolerance] : undefined,
     } satisfies Setup);
     return worker;
@@ -212,8 +209,19 @@ async function build(input: Input) {
           row = Math.floor((grid.top - y) / grid.gsd);
         if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) continue;
         const i = row * grid.width + col;
+        if (lastPair && !(i & 15) && lastPair[i >> 4] !== k + 1) {
+          if (lastPair[i >> 4]) {
+            consistency.tested++;
+            if (Math.abs(height - z[i]) > Math.max(0.25, grid.gsd * 12)) consistency.outliers++;
+          }
+          lastPair[i >> 4] = k + 1;
+        }
         if (!counts[i]) z[i] = height;
-        else z[i] += (height - z[i]) / (counts[i] + 1);
+        else {
+          // After initial support, limit the leverage of inconsistent stereo samples.
+          const limit = counts[i] >= 3 ? Math.max(0.25, grid.gsd * 12) : Infinity;
+          z[i] += Math.min(limit, Math.max(-limit, height - z[i])) / (counts[i] + 1);
+        }
         if (counts[i] < 65535) counts[i]++;
       }
     }
@@ -257,6 +265,7 @@ async function build(input: Input) {
     hash: await hash(cloud),
     count,
     sample,
+    consistency,
     engines: [...engines],
     pairs: used,
     grid,
