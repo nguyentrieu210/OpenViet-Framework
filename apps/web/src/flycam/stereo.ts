@@ -1,6 +1,6 @@
 import type { Computer } from './compute';
 import type { Camera } from 'colmap-wasm';
-export type Frame = { center: number[]; r: number[]; file: File; index: number };
+export type Frame = { lens?: Lens; center: number[]; r: number[]; file: File; index: number };
 export type PointSink = (x: number, y: number, z: number, r: number, g: number, b: number) => void;
 export const sub = (a: number[], b: number[]) => a.map((v, i) => v - b[i]);
 export const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -37,7 +37,9 @@ export class Voxels {
     const mask = this.slots.length - 1;
     let h = (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & mask;
     while (this.slots[h]) {
-      const id = this.slots[h] - 1, keys = this.pages[id >>> 16].keys, k = RECORD * (id & 65535);
+      const id = this.slots[h] - 1,
+        keys = this.pages[id >>> 16].keys,
+        k = RECORD * (id & 65535);
       if (keys[k] === ix && keys[k + 1] === iy && keys[k + 2] === iz) break;
       h = (h + 1) & mask;
     }
@@ -59,7 +61,8 @@ export class Voxels {
       if (!(this.size & 65535)) this.pages.push(voxelPage());
       this.slots[h] = ++this.size;
     }
-    const id = this.slots[h] - 1, k = RECORD * (id & 65535);
+    const id = this.slots[h] - 1,
+      k = RECORD * (id & 65535);
     const { keys, counts, sums: s } = this.pages[id >>> 16];
     if (!counts[k + 3]++) {
       keys[k] = ix;
@@ -78,7 +81,9 @@ export class Voxels {
     this.slots = new Uint32Array(old.length * 2);
     for (const ref of old) {
       if (!ref) continue;
-      const id = ref - 1, keys = this.pages[id >>> 16].keys, k = RECORD * (id & 65535);
+      const id = ref - 1,
+        keys = this.pages[id >>> 16].keys,
+        k = RECORD * (id & 65535);
       this.slots[this.slot(keys[k], keys[k + 1], keys[k + 2])] = ref;
     }
   }
@@ -86,7 +91,8 @@ export class Voxels {
     const { edge, origin } = this;
     for (const ref of this.slots) {
       if (!ref) continue;
-      const id = ref - 1, k = RECORD * (id & 65535);
+      const id = ref - 1,
+        k = RECORD * (id & 65535);
       const { keys, counts, sums } = this.pages[id >>> 16];
       const n = counts[k + 3];
       sink(
@@ -107,6 +113,7 @@ export async function pixels(view: Frame, cam: Camera) {
     const ctx = new OffscreenCanvas(cam.width, cam.height).getContext('2d', { willReadFrequently: true })!;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, 0, 0, cam.width, cam.height);
+    correct(ctx, view.lens);
     return ctx.getImageData(0, 0, cam.width, cam.height).data;
   } finally {
     image.close();
@@ -293,4 +300,39 @@ export async function stereo(
         );
       }
   }
+}
+
+// Brown coefficients and per-frame horizontal drift, in units of the longer side.
+export type Lens = NonNullable<import('./project').Profile['lens']>;
+export function warp(x: number, y: number, l: Lens) {
+  const r = x * x + y * y,
+    radial = 1 + r * (l.k1 + l.k2 * r);
+  return [
+    x * radial + 2 * l.p1 * x * y + l.p2 * (r + 2 * x * x) + l.skew * y,
+    y * radial + l.p1 * (r + 2 * y * y) + 2 * l.p2 * x * y,
+  ];
+}
+export function correct(ctx: OffscreenCanvasRenderingContext2D, l?: Lens) {
+  if (!l || !Object.values(l).some(Boolean)) return;
+  const { width: w, height: h } = ctx.canvas,
+    side = Math.max(w, h);
+  const src = ctx.getImageData(0, 0, w, h).data,
+    dst = ctx.createImageData(w, h);
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const [u, v] = warp((i + 0.5 - w / 2) / side, (j + 0.5 - h / 2) / side, l);
+      const x = Math.max(0, Math.min(w - 1, u * side + w / 2 - 0.5)),
+        y = Math.max(0, Math.min(h - 1, v * side + h / 2 - 0.5));
+      const a = 4 * (Math.floor(y) * w + Math.floor(x)),
+        b = x >= w - 1 ? a : a + 4,
+        d = y >= h - 1 ? 0 : w * 4,
+        dx = x % 1,
+        dy = y % 1;
+      const k = 4 * (j * w + i);
+      for (let c = 0; c < 3; c++)
+        dst.data[k + c] =
+          (1 - dy) * ((1 - dx) * src[a + c] + dx * src[b + c]) + dy * ((1 - dx) * src[a + d + c] + dx * src[b + d + c]);
+      dst.data[k + 3] = 255;
+    }
+  ctx.putImageData(dst, 0, 0);
 }

@@ -99,26 +99,26 @@ function Preview({
           {away
             ? url && <img alt={photoName(photo)} src={url} />
             : failed
-            ? 'Không xem được ảnh này.'
-            : url && (
-                <img
-                  alt={photoName(photo)}
-                  src={url}
-                  onClick={(e) => {
-                    if (!place) return;
-                    const r = e.currentTarget.getBoundingClientRect(),
-                      s = Math.min(r.width / dims[0], r.height / dims[1]);
-                    const x = (e.clientX - r.left - r.width / 2) / s + dims[0] / 2,
-                      y = (e.clientY - r.top - r.height / 2) / s + dims[1] / 2;
-                    if (x >= 0 && x < dims[0] && y >= 0 && y < dims[1]) place(x, y);
-                  }}
-                  onError={() => setFailed(true)}
-                  onLoad={({ currentTarget }) => {
-                    size([currentTarget.naturalWidth, currentTarget.naturalHeight]);
-                    setPixels(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight + ' px');
-                  }}
-                />
-              )}
+              ? 'Không xem được ảnh này.'
+              : url && (
+                  <img
+                    alt={photoName(photo)}
+                    src={url}
+                    onClick={(e) => {
+                      if (!place) return;
+                      const r = e.currentTarget.getBoundingClientRect(),
+                        s = Math.min(r.width / dims[0], r.height / dims[1]);
+                      const x = (e.clientX - r.left - r.width / 2) / s + dims[0] / 2,
+                        y = (e.clientY - r.top - r.height / 2) / s + dims[1] / 2;
+                      if (x >= 0 && x < dims[0] && y >= 0 && y < dims[1]) place(x, y);
+                    }}
+                    onError={() => setFailed(true)}
+                    onLoad={({ currentTarget }) => {
+                      size([currentTarget.naturalWidth, currentTarget.naturalHeight]);
+                      setPixels(currentTarget.naturalWidth + ' × ' + currentTarget.naturalHeight + ' px');
+                    }}
+                  />
+                )}
           {!failed && !away && (
             <svg aria-hidden="true" viewBox={'0 0 ' + dims.join(' ')}>
               {marks.map((m) => {
@@ -126,7 +126,12 @@ function Preview({
                 if (!v) return null;
                 const a = dims[0] / 100;
                 return (
-                  <g key={m.id} transform={'translate(' + v[1] + ',' + v[2] + ')'} data-role={m.role} strokeWidth={a / 6}>
+                  <g
+                    key={m.id}
+                    transform={'translate(' + v[1] + ',' + v[2] + ')'}
+                    data-role={m.role}
+                    strokeWidth={a / 6}
+                  >
                     <circle r={a * 0.65} />
                     <text x={a} fontSize={2 * a} paintOrder="stroke">
                       {m.id}
@@ -141,13 +146,15 @@ function Preview({
       <figcaption>
         <strong>{photoName(photo)}</strong>
         {photo.duplicateOf != null && <small>Trùng ảnh số {photo.duplicateOf + 1} · bỏ qua khi xử lý</small>}
-        {away && <small>Ảnh gốc chưa đọc được · Cho phép đọc ảnh gốc hoặc Chọn lại thư mục ảnh để xem đủ và đặt mốc</small>}
+        {away && (
+          <small>Ảnh gốc chưa đọc được · Cho phép đọc ảnh gốc hoặc Chọn lại thư mục ảnh để xem đủ và đặt mốc</small>
+        )}
         <span>
           {[
             photo.camera,
             photo.captured,
             pixels,
-            ((photo.link?.size ?? (away ? photo.ref?.size ?? 0 : file.size)) / 1024 ** 2).toLocaleString('vi-VN', {
+            ((photo.link?.size ?? (away ? (photo.ref?.size ?? 0) : file.size)) / 1024 ** 2).toLocaleString('vi-VN', {
               maximumFractionDigits: 2,
             }) + ' MiB',
           ]
@@ -190,7 +197,8 @@ function QualityStep({
   const [choice, choose] = useState(quality);
   const r = run.report;
   // SPEC 118 FR-1181: Ortho options scale the native photo cell, absent before SPEC 118.
-  const spacing = field === 'ortho' ? r.config.nativeGsd : r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
+  const spacing =
+    field === 'ortho' ? r.config.nativeGsd : r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
   const title = { dense: 'Dựng điểm dày', dem: 'Tạo DEM', ortho: 'Tạo Ortho' }[field];
   const info = {
     dense: 'Dùng ảnh gốc và vị trí máy ảnh đã căn.',
@@ -215,6 +223,19 @@ function QualityStep({
         <fieldset disabled={busy || !!off} className="fly-pane">
           <div className="fly-form">
             <QualitySelect field={field} quality={choice} change={choose} spacing={spacing} />
+            {field === 'ortho' && (
+              <>
+                <label className="fly-check">
+                  <input
+                    type="checkbox"
+                    checked={!!choice.detailed}
+                    onChange={(e) => choose({ ...choice, detailed: e.target.checked })}
+                  />
+                  Ghép ưu tiên chi tiết (thử nghiệm)
+                </label>
+                <small>Có thể làm đường nối rõ hơn. Tắt để giữ chuyển màu mềm.</small>
+              </>
+            )}
           </div>
         </fieldset>
       )}
@@ -245,7 +266,14 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     [bundle, setBundle] = useState(false);
   // SPEC 117 FR-1173: what a saved run or project needs before it can read its photos.
   // What failed for want of its photos: the project to open, Lưu dự án, or the run with its job and quality.
-  const [need, setNeed] = useState<{ e: Missing; files?: File[]; save?: true; launch?: Phase; job?: Job; choice?: Quality }>();
+  const [need, setNeed] = useState<{
+    e: Missing;
+    files?: File[];
+    save?: true;
+    launch?: Phase;
+    job?: Job;
+    choice?: Quality;
+  }>();
   const [pending, setPending] = useState<Phase>();
   const input = useRef<HTMLInputElement>(null),
     directory = useRef<HTMLInputElement>(null),
@@ -297,8 +325,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     if (busy) return false;
     if (!photos.length) return n === 1;
     if (!native) {
-      if (n === 3)
-        return !!run?.report.dense || (!!browserModel.current && run?.report.status === 'complete');
+      if (n === 3) return !!run?.report.dense || (!!browserModel.current && run?.report.status === 'complete');
       if (n === 4) return !!dem || (mapped && !!run?.report.dense && !!browserModel.current);
       if (n === 5) return !!ortho || (mapped && !!dem && !!browserModel.current);
       if (n === 6) return !!run;
@@ -336,25 +363,44 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   }
   function step(n: number): { tone: Tone; text: string } {
     const key = workflow[n - 1];
-    const complete = [!check.missing && photos.length > 0, run?.report.status === 'complete', !!run?.report.dense, !!dem, !!ortho][
-      native && n > 2 ? n : n - 1
-    ];
-    const phase = pending === 'auto' || pending === 'align' ? 'Căn ảnh' : pending === 'dense' ? 'Điểm dày' : pending === 'dem' ? 'Tạo DEM' : 'Tạo Ortho';
+    const complete = [
+      !check.missing && photos.length > 0,
+      run?.report.status === 'complete',
+      !!run?.report.dense,
+      !!dem,
+      !!ortho,
+    ][native && n > 2 ? n : n - 1];
+    const phase =
+      pending === 'auto' || pending === 'align'
+        ? 'Căn ảnh'
+        : pending === 'dense'
+          ? 'Điểm dày'
+          : pending === 'dem'
+            ? 'Tạo DEM'
+            : 'Tạo Ortho';
     if (working === n) return { tone: 'running', text: 'Đang chạy' };
     if (!photos.length && n > 1) return { tone: 'empty', text: '' };
     if (fault === n) return { tone: 'error', text: 'Lỗi · xem nhật ký' };
     if (n === 2 && run?.report.status === 'rejected') return { tone: 'error', text: 'Mốc không đạt' };
     if (pending && phase === key) return { tone: 'stale', text: 'Bị gián đoạn' };
-    if (n === 1 && photos.length && check.missing) return { tone: 'locked', text: 'Cần thêm ' + check.missing + ' ảnh' };
+    if (n === 1 && photos.length && check.missing)
+      return { tone: 'locked', text: 'Cần thêm ' + check.missing + ' ảnh' };
     if (complete) return { tone: 'done', text: 'Xong' };
     if (n === 2 && needGPS) return { tone: 'locked', text: 'Thiếu GPS có độ cao' };
     const why = reason(n);
     if (why) return { tone: 'locked', text: why };
-    return { tone: n === 1 && !photos.length ? 'empty' : 'ready', text: n === 1 && !photos.length ? 'Chưa có ảnh' : 'Sẵn sàng' };
+    return {
+      tone: n === 1 && !photos.length ? 'empty' : 'ready',
+      text: n === 1 && !photos.length ? 'Chưa có ảnh' : 'Sẵn sàng',
+    };
   }
   function reveal(next?: Run) {
     if (!next) return;
-    const id: Pane = next.files.has('ortho.png') ? 'ortho' : next.files.has('dsm.png') || next.files.has('dtm.png') ? 'dem' : 'model';
+    const id: Pane = next.files.has('ortho.png')
+      ? 'ortho'
+      : next.files.has('dsm.png') || next.files.has('dtm.png')
+        ? 'dem'
+        : 'model';
     // The product panel is added by the layout effect after this render.
     requestAnimationFrame(() => {
       space.open(id);
@@ -388,13 +434,35 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     checkpoint.current = undefined;
     setPending(undefined);
   }
-  function qualityChange(quality: Quality) {
-    // Alignment depends on the images, poses and markers, not the later output sizes.
-    setParams({ ...params, profile: { ...params.profile, quality } });
-    save(undefined);
-    result(undefined);
-    setPending(undefined);
-    say('');
+  const [draft, setDraft] = useState<Params>();
+  const [queued, setQueued] = useState<'auto' | 'align'>();
+  const pendingSettings = draft ?? params;
+  const unavailable = busy || check.missing > 0 || (pendingSettings.ref.mode === 'gps' && !check.gps);
+  useEffect(() => {
+    if (dialog !== 'align') setDraft(undefined);
+  }, [dialog]);
+  useEffect(() => {
+    if (queued) {
+      setQueued(undefined);
+      void process(queued);
+    }
+  }, [queued]);
+  function applySettings(launch?: 'auto' | 'align') {
+    if (draft) {
+      const { quality, after, ...rest } = draft.profile;
+      const { quality: previous, after: _, ...base } = params.profile;
+      if (JSON.stringify([rest, draft.ref]) !== JSON.stringify([base, params.ref])) change(draft);
+      else {
+        setParams(draft);
+        if (changedParts(previous ?? original, quality ?? original).length) {
+          save(undefined);
+          setPending(undefined);
+          say('Đã lưu thiết lập. Bình đồ đang hiển thị giữ chất lượng cũ tới khi chạy lại.');
+        }
+      }
+    }
+    setDialog(undefined);
+    if (launch) setQueued(launch);
   }
   function change(p: Params) {
     detach();
@@ -404,11 +472,6 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     result(undefined);
     setFault(0);
     say('');
-  }
-  // SPEC 117 FR-1176: only the next add reads it, so the run, the model, Chạy tiếp and the saved project stay.
-  // shortcut: a choice made after Lưu dự án reaches project.json only at the next save; mark the project dirty if users ask.
-  function afterChange(after: Profile['after']) {
-    setParams({ ...params, profile: { ...params.profile, after } });
   }
   useEffect(() => {
     const unsubscribe = native?.subscribe((p) => {
@@ -428,9 +491,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     if (label && k !== kind.current) note(label);
     kind.current = k;
   }, [state?.label]);
-  const visible = photos
-    .map((_, i) => i)
-    .filter((i) => filter === 'Tất cả' || photoStatus(photos[i]) === filter);
+  const visible = photos.map((_, i) => i).filter((i) => filter === 'Tất cả' || photoStatus(photos[i]) === filter);
   const pos = visible.indexOf(selected);
   function reset() {
     batch.current++;
@@ -549,7 +610,8 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     // that result, and Chạy tiếp builds the same Ortho again from the saved DEM and tiles.
     const shown = run?.files.has('ortho.png') ? run : undefined;
     const ortho =
-      launch === 'ortho' || (launch === 'auto' && params.profile.stage === 'full' && params.profile.outputs.includes('ortho'));
+      launch === 'ortho' ||
+      (launch === 'auto' && params.profile.stage === 'full' && params.profile.outputs.includes('ortho'));
     const kept = (r: Run) =>
       !restore &&
       autoSave &&
@@ -561,7 +623,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       ortho &&
       !restore?.complete &&
       !kept(shown) &&
-      !confirm('Tạo Ortho mới sẽ bỏ bình đồ đang hiện để đủ bộ nhớ. Nếu dừng hoặc lỗi giữa chừng thì bình đồ cũ mất. Xuất bình đồ trước nếu cần giữ. Tiếp tục?')
+      !confirm(
+        'Tạo Ortho mới sẽ bỏ bình đồ đang hiện để đủ bộ nhớ. Nếu dừng hoặc lỗi giữa chừng thì bình đồ cũ mất. Xuất bình đồ trước nếu cần giữ. Tiếp tục?',
+      )
     )
       return progress(undefined);
     stored.current = undefined;
@@ -580,7 +644,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       let input = { photos: restore ? photos : await originals(photos, chosen), params, snapshot };
       if (input.photos !== photos) setPhotos(input.photos);
       const q = params.profile.quality ?? original;
-      if (choice && (choice.dense !== q.dense || choice.dem !== q.dem || choice.ortho !== q.ortho)) {
+      if (choice && changedParts(q, choice).length) {
         input = {
           photos: input.photos,
           params: { ...params, profile: { ...params.profile, quality: choice } },
@@ -600,7 +664,11 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
         abort.signal.throwIfAborted();
         // The folder picked again stays in the autosave: a later Chạy tiếp reads it without asking.
         if (chosen) await relink(restore, found);
-        input = { photos: saved.photos.map((p, i) => ({ ...p, ...found[i] })), params: saved.params, snapshot: saved.snapshot };
+        input = {
+          photos: saved.photos.map((p, i) => ({ ...p, ...found[i] })),
+          params: saved.params,
+          snapshot: saved.snapshot,
+        };
         setPhotos(input.photos);
         setParams(input.params);
         save(input.snapshot);
@@ -689,8 +757,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       if (!abort.signal.aborted) setFault(reached);
       done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
       // A saved run that reached its checkpoint goes on from there in this tab, with or without Tự lưu.
-      if (e instanceof Missing)
-        setNeed({ e, launch, choice, job: restore && !applied ? restore : undefined });
+      if (e instanceof Missing) setNeed({ e, launch, choice, job: restore && !applied ? restore : undefined });
     }
   }
   async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho', chosen?: Found[]) {
@@ -748,7 +815,10 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   // Windows links photos by their disk path, which only Files from the inputs carry.
   function pick(folder: boolean) {
     if (native || !canChoose(folder)) return (folder ? directory : input).current?.click();
-    void choose(folder).then((p) => p && add(p.files, false, p.refs), (e) => say(friendlyError(e)));
+    void choose(folder).then(
+      (p) => p && add(p.files, false, p.refs),
+      (e) => say(friendlyError(e)),
+    );
   }
   // SPEC 117 FR-1173: do again what failed once its photos can be read.
   const retry = (chosen?: Found[]) =>
@@ -820,7 +890,13 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     id: launch + '.run',
     title,
     glyph,
-    off: quickOff(launch, { busy, photos: photos.length, missing: check.missing, needGPS, stage: params.profile.stage }),
+    off: quickOff(launch, {
+      busy,
+      photos: photos.length,
+      missing: check.missing,
+      needGPS,
+      stage: params.profile.stage,
+    }),
     run: () => void process(launch),
   });
   const alignRun = quick('align', 'Căn ảnh', 'processing'),
@@ -835,8 +911,21 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     else void process(after);
   }, [added]);
   const file = {
-    open: { id: 'open', title: 'Mở dự án…', glyph: 'open', key: 'Ctrl+Shift+O', off: busy ? 'Đang xử lý' : '', run: () => folder.current?.click() },
-    folder: { id: 'folder', title: 'Thêm thư mục ảnh…', glyph: 'layer', off: busy ? 'Đang xử lý' : '', run: () => pick(true) },
+    open: {
+      id: 'open',
+      title: 'Mở dự án…',
+      glyph: 'open',
+      key: 'Ctrl+Shift+O',
+      off: busy ? 'Đang xử lý' : '',
+      run: () => folder.current?.click(),
+    },
+    folder: {
+      id: 'folder',
+      title: 'Thêm thư mục ảnh…',
+      glyph: 'layer',
+      off: busy ? 'Đang xử lý' : '',
+      run: () => pick(true),
+    },
     save: {
       id: 'save',
       title: 'Lưu dự án',
@@ -858,8 +947,8 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       glyph: 'database',
       off: busy || !run?.files.has('cloud.ply') ? 'Cần đám mây điểm' : '',
       run: () => {
-        const cloud=run?.files.get('cloud.ply');
-        if(cloud)onThree?.([new File([cloud],'cloud.ply')]);
+        const cloud = run?.files.get('cloud.ply');
+        if (cloud) onThree?.([new File([cloud], 'cloud.ply')]);
       },
     },
     geojson: {
@@ -878,8 +967,30 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     },
   } satisfies Record<string, Action>;
   const tools = {
-    audit: { id: 'audit', title: 'Kiểm tra ảnh bay', glyph: 'table', off: busy ? 'Đang xử lý' : !photos.length ? 'Chưa có ảnh' : '', run: () => review(true) },
-    map: { id: 'map', title: 'Xem trên GIS', glyph: 'locate', off: busy ? 'Đang xử lý' : !count ? 'Chưa có ảnh có GPS' : '', run: () => onMap?.(points()) },
+    audit: {
+      id: 'audit',
+      title: 'Kiểm tra ảnh bay',
+      glyph: 'table',
+      off: busy ? 'Đang xử lý' : !photos.length ? 'Chưa có ảnh' : '',
+      run: () => review(true),
+    },
+    raster: {
+      id: 'ortho.gis',
+      title: 'Mở GeoTIFF Ortho trên GIS',
+      glyph: 'layer',
+      off: busy || !run?.files.has('ortho.tif') ? 'Cần bình đồ' : '',
+      run: () => {
+        const f = run?.files.get('ortho.tif');
+        if (f) onMap?.(f);
+      },
+    },
+    map: {
+      id: 'map',
+      title: 'Xem trên GIS',
+      glyph: 'locate',
+      off: busy ? 'Đang xử lý' : !count ? 'Chưa có ảnh có GPS' : '',
+      run: () => onMap?.(points()),
+    },
   } satisfies Record<string, Action>;
   const docs: Action[] = (
     [
@@ -898,8 +1009,23 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   }));
   const panes: Action[] = (['workspace', 'reference', 'photos', 'console', 'export'] as Pane[]).map((id) => ({
     id: 'pane.' + id,
-    title: { workspace: 'Không gian làm việc', reference: 'Tham chiếu', photos: 'Ảnh', console: 'Báo cáo / Nhật ký', export: 'Xuất sản phẩm' }[id as 'workspace'],
-    glyph: id === 'workspace' ? 'list' : id === 'reference' ? 'table' : id === 'photos' ? 'grid' : id === 'console' ? 'info' : 'exportLayer',
+    title: {
+      workspace: 'Không gian làm việc',
+      reference: 'Tham chiếu',
+      photos: 'Ảnh',
+      console: 'Báo cáo / Nhật ký',
+      export: 'Xuất sản phẩm',
+    }[id as 'workspace'],
+    glyph:
+      id === 'workspace'
+        ? 'list'
+        : id === 'reference'
+          ? 'table'
+          : id === 'photos'
+            ? 'grid'
+            : id === 'console'
+              ? 'info'
+              : 'exportLayer',
     state: space.has(id) ? 'Đang mở' : '',
     run: () => space.toggle(id),
   }));
@@ -920,7 +1046,17 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   };
   // Kept, dimmed, while it runs: a button that left the toolbar would drop the keyboard focus.
   const resume: Action[] =
-    pending && !native ? [{ id: 'resume', title: 'Chạy tiếp', glyph: 'next', off: busy ? 'Đang xử lý' : '', run: () => void web(pending) }] : [];
+    pending && !native
+      ? [
+          {
+            id: 'resume',
+            title: 'Chạy tiếp',
+            glyph: 'next',
+            off: busy ? 'Đang xử lý' : '',
+            run: () => void web(pending),
+          },
+        ]
+      : [];
   const menus: Record<string, Action[]> = {
     Tệp: [
       steps[0],
@@ -939,8 +1075,20 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           ] as Action[])),
     ],
     'Chỉnh sửa': [
-      { id: 'rename', title: 'Đổi tên dự án', glyph: 'edit', off: photos.length ? '' : 'Chưa có ảnh', run: () => title.current?.focus() },
-      { id: 'mark.add', title: 'Thêm mốc', glyph: 'addPoint', off: busy ? 'Đang xử lý' : !gcp ? 'Chọn GCP ở Tham chiếu' : !photos.length ? 'Chưa có ảnh' : '', run: addMark },
+      {
+        id: 'rename',
+        title: 'Đổi tên dự án',
+        glyph: 'edit',
+        off: photos.length ? '' : 'Chưa có ảnh',
+        run: () => title.current?.focus(),
+      },
+      {
+        id: 'mark.add',
+        title: 'Thêm mốc',
+        glyph: 'addPoint',
+        off: busy ? 'Đang xử lý' : !gcp ? 'Chọn GCP ở Tham chiếu' : !photos.length ? 'Chưa có ảnh' : '',
+        run: addMark,
+      },
       {
         id: 'mark.place',
         title: placing ? 'Thôi đặt mốc trên ảnh' : 'Đặt mốc trên ảnh',
@@ -951,8 +1099,22 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           space.open('photo');
         },
       },
-      { id: 'photo.prev', title: 'Ảnh trước', glyph: 'previous', key: 'PageUp', off: pos > 0 ? '' : 'Đang ở ảnh đầu', run: () => move(pos - 1) },
-      { id: 'photo.next', title: 'Ảnh sau', glyph: 'next', key: 'PageDown', off: pos >= 0 && pos < visible.length - 1 ? '' : 'Đang ở ảnh cuối', run: () => move(pos + 1) },
+      {
+        id: 'photo.prev',
+        title: 'Ảnh trước',
+        glyph: 'previous',
+        key: 'PageUp',
+        off: pos > 0 ? '' : 'Đang ở ảnh đầu',
+        run: () => move(pos - 1),
+      },
+      {
+        id: 'photo.next',
+        title: 'Ảnh sau',
+        glyph: 'next',
+        key: 'PageDown',
+        off: pos >= 0 && pos < visible.length - 1 ? '' : 'Đang ở ảnh cuối',
+        run: () => move(pos + 1),
+      },
     ],
     Xem: [
       ...docs,
@@ -960,15 +1122,24 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       { id: 'layout.reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: space.reset },
     ],
     'Quy trình': [steps[0], autoRun, alignRun, ...steps.slice(1), ...resume, stopAction],
-    'Công cụ': [tools.audit, ...(onThree ? [file.three] : []), ...(onMap ? [tools.map] : []), file.geojson],
+    'Công cụ': [
+      tools.audit,
+      ...(onThree ? [file.three] : []),
+      ...(onMap ? [tools.map, tools.raster] : []),
+      file.geojson,
+    ],
     'Trợ giúp': [
-      ...(workbench ? [{ id: 'palette', title: 'Tìm lệnh', glyph: 'identify', key: 'Ctrl+K', run: workbench.openPalette } as Action] : []),
+      ...(workbench
+        ? [{ id: 'palette', title: 'Tìm lệnh', glyph: 'identify', key: 'Ctrl+K', run: workbench.openPalette } as Action]
+        : []),
       { id: 'notices', title: 'Giấy phép thư viện', glyph: 'info', href: notices, run: () => {} },
     ],
   };
   useCommands(
     workbench?.commands,
-    Object.values(menus).flat().filter((a) => a.id !== 'palette'),
+    Object.values(menus)
+      .flat()
+      .filter((a) => a.id !== 'palette'),
     active,
   );
   // Flycam stays mounted behind other tools so its Dockview, photos and results survive.
@@ -979,12 +1150,28 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     }
   }, [active]);
 
-  const node = (id: string, label: string, glyph: Action['glyph'], n: number, open: () => void, menu: Action[], text?: string): TreeNode => {
+  const node = (
+    id: string,
+    label: string,
+    glyph: Action['glyph'],
+    n: number,
+    open: () => void,
+    menu: Action[],
+    text?: string,
+  ): TreeNode => {
     const s = step(n);
     return { id, label, glyph, tone: s.tone, state: s.tone === 'done' && text ? text : s.text, open, menu };
   };
   const nodes: TreeNode[] = [
-    node('photos', 'Ảnh (' + photos.length + ')', 'grid', 1, () => space.open('photos'), [steps[0], file.folder, tools.audit, file.close], check.valid + ' dùng được'),
+    node(
+      'photos',
+      'Ảnh (' + photos.length + ')',
+      'grid',
+      1,
+      () => space.open('photos'),
+      [steps[0], file.folder, tools.audit, file.close],
+      check.valid + ' dùng được',
+    ),
     {
       id: 'marks',
       label: 'Mốc đo (' + params.marks.length + ')',
@@ -992,16 +1179,49 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       tone: params.marks.length ? 'done' : 'empty',
       state: gcp ? 'GCP' : params.ref.mode === 'gps' ? 'GPS ảnh' : 'Tương đối',
       open: () => space.open('reference'),
-      menu: [{ id: 'open.reference', title: 'Mở Tham chiếu', glyph: 'table', run: () => space.open('reference') }, menus['Chỉnh sửa'][1]],
+      menu: [
+        { id: 'open.reference', title: 'Mở Tham chiếu', glyph: 'table', run: () => space.open('reference') },
+        menus['Chỉnh sửa'][1],
+      ],
     },
-    node('align', 'Căn ảnh', 'processing', 2, () => (run ? space.open('model') : !steps[1].off && setDialog('align')), [docs[0], steps[1], alignRun, autoRun], run && run.report.registered + '/' + run.report.total + ' ảnh'),
+    node(
+      'align',
+      'Căn ảnh',
+      'processing',
+      2,
+      () => (run ? space.open('model') : !steps[1].off && setDialog('align')),
+      [docs[0], steps[1], alignRun, autoRun],
+      run && run.report.registered + '/' + run.report.total + ' ảnh',
+    ),
     ...(native
       ? []
       : [
-          node('dense', 'Đám mây điểm', 'draw', 3, () => (run?.report.dense ? space.open('model') : !why(3) && setDialog('dense')), [docs[0], steps[2]], run?.report.dense?.toLocaleString('vi-VN') + ' điểm'),
+          node(
+            'dense',
+            'Đám mây điểm',
+            'draw',
+            3,
+            () => (run?.report.dense ? space.open('model') : !why(3) && setDialog('dense')),
+            [docs[0], steps[2]],
+            run?.report.dense?.toLocaleString('vi-VN') + ' điểm',
+          ),
         ]),
-    node('dem', 'Mô hình độ cao (DEM)', 'area', stepOf('Tạo DEM'), () => (dem ? space.open('dem') : !why(stepOf('Tạo DEM')) && setDialog('dem')), [docs[2], steps[native ? 2 : 3]]),
-    node('ortho', 'Bình đồ (Ortho)', 'grid', stepOf('Tạo Ortho'), () => (ortho ? space.open('ortho') : !why(stepOf('Tạo Ortho')) && setDialog('ortho')), [docs[1], steps[native ? 3 : 4]]),
+    node(
+      'dem',
+      'Mô hình độ cao (DEM)',
+      'area',
+      stepOf('Tạo DEM'),
+      () => (dem ? space.open('dem') : !why(stepOf('Tạo DEM')) && setDialog('dem')),
+      [docs[2], steps[native ? 2 : 3]],
+    ),
+    node(
+      'ortho',
+      'Bình đồ (Ortho)',
+      'grid',
+      stepOf('Tạo Ortho'),
+      () => (ortho ? space.open('ortho') : !why(stepOf('Tạo Ortho')) && setDialog('ortho')),
+      [docs[1], steps[native ? 3 : 4]],
+    ),
   ];
 
   const summary = photos.length ? (
@@ -1011,7 +1231,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       </strong>
       {!!check.duplicates && <span> · {check.duplicates} trùng</span>}
       {!!check.broken && <span> · {check.broken} không đọc được</span>}
-      {!!check.missing && <span className="fly-why"> · Cần thêm {check.missing} ảnh JPEG khác nhau chụp cùng khu vực.</span>}
+      {!!check.missing && (
+        <span className="fly-why"> · Cần thêm {check.missing} ảnh JPEG khác nhau chụp cùng khu vực.</span>
+      )}
     </>
   ) : (
     <strong>Chưa có ảnh</strong>
@@ -1028,8 +1250,13 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
         : autoSave
           ? copied.length
-            ? 'Tự lưu tiến độ và chép ' + copied.length + ' ảnh (' + volume(copied.reduce((n, p) => n + p.file.size, 0)) + ') vào trình duyệt.'
-            : 'Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ.' + (unlinked.length ? ' Mở lại trang thì cần chọn lại thư mục ảnh.' : '')
+            ? 'Tự lưu tiến độ và chép ' +
+              copied.length +
+              ' ảnh (' +
+              volume(copied.reduce((n, p) => n + p.file.size, 0)) +
+              ') vào trình duyệt.'
+            : 'Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ.' +
+              (unlinked.length ? ' Mở lại trang thì cần chọn lại thư mục ảnh.' : '')
           : 'Tự lưu đang tắt. Đóng trang sẽ mất tiến độ.';
 
   const startPage = (
@@ -1083,7 +1310,12 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
         ›
       </button>
       {gcp && (
-        <button type="button" aria-pressed={placing && canPlace} disabled={!canPlace} onClick={() => setPlacing(!placing)}>
+        <button
+          type="button"
+          aria-pressed={placing && canPlace}
+          disabled={!canPlace}
+          onClick={() => setPlacing(!placing)}
+        >
           Đặt mốc {m?.id ?? ''}
         </button>
       )}
@@ -1189,7 +1421,14 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       startPage
     ),
     model: run && <ModelView key={run.report.id} run={run} />,
-    ortho: run && ortho && <OrthoView key={run.report.id} run={run} />,
+    ortho: run && ortho && (
+      <OrthoView
+        key={run.report.id}
+        run={run}
+        photos={photos}
+        revise={!native && !busy && browserModel.current ? (q) => void web('ortho', undefined, q) : undefined}
+      />
+    ),
     dem: run && dem && <DemView key={run.report.id} run={run} />,
   };
   const qualityRun = (field: Stage, q: Quality) => {
@@ -1296,7 +1535,15 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
             groups={[
               ['Tệp', [steps[0], file.folder, file.open, file.save, file.result, file.close]],
               ['Quy trình', [autoRun, alignRun, ...steps.slice(2, -1), ...resume, stopAction, steps[steps.length - 1]]],
-              ['Công cụ', [tools.audit, ...(onThree ? [file.three] : []), file.geojson, ...(onMap ? [tools.map] : [])]],
+              [
+                'Công cụ',
+                [
+                  tools.audit,
+                  ...(onThree ? [file.three] : []),
+                  file.geojson,
+                  ...(onMap ? [tools.map, tools.raster] : []),
+                ],
+              ],
               ['Chế độ xem', docs],
             ]}
           />
@@ -1318,7 +1565,10 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
             </label>
           )}
           {!native && current && autoSave && !!unlinked.length && (
-            <label className="fly-autosave" title="Cho ảnh nạp qua ô chọn tệp: Chạy tiếp sau khi đóng trang không cần chọn lại ảnh.">
+            <label
+              className="fly-autosave"
+              title="Cho ảnh nạp qua ô chọn tệp: Chạy tiếp sau khi đóng trang không cần chọn lại ảnh."
+            >
               <input
                 disabled={busy}
                 type="checkbox"
@@ -1332,7 +1582,10 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
             </label>
           )}
           {!native && current && !unlinked.length && (
-            <label className="fly-autosave" title="Lưu dự án kèm bản sao ảnh gốc, để mở ở máy khác không cần thư mục ảnh.">
+            <label
+              className="fly-autosave"
+              title="Lưu dự án kèm bản sao ảnh gốc, để mở ở máy khác không cần thư mục ảnh."
+            >
               <input
                 disabled={busy}
                 type="checkbox"
@@ -1410,28 +1663,17 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           footer={
             <>
               <Button onClick={() => setDialog(undefined)}>Đóng</Button>
-              {params.profile.stage === 'full' && (
-                <Button
-                  disabled={busy || blocked}
-                  onClick={() => {
-                    setDialog(undefined);
-                    void process('auto');
-                  }}
-                >
+              <Button disabled={busy} onClick={() => applySettings()}>
+                Áp dụng
+              </Button>
+              <Button disabled={unavailable} onClick={() => applySettings('align')}>
+                Căn ảnh
+              </Button>
+              {pendingSettings.profile.stage === 'full' && (
+                <Button type="primary" data-autofocus disabled={unavailable} onClick={() => applySettings('auto')}>
                   Chạy tự động
                 </Button>
               )}
-              <Button
-                type="primary"
-                data-autofocus
-                disabled={busy || blocked}
-                onClick={() => {
-                  setDialog(undefined);
-                  void process('align');
-                }}
-              >
-                Căn ảnh
-              </Button>
             </>
           }
         >
@@ -1441,7 +1683,15 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
             {hint}
           </p>
           <fieldset disabled={busy} className="fly-pane">
-            <Settings qualityChange={qualityChange} afterChange={afterChange} gps={check.gps} params={params} change={change} />
+            <Settings
+              qualityChange={(quality) =>
+                setDraft({ ...pendingSettings, profile: { ...pendingSettings.profile, quality } })
+              }
+              afterChange={(after) => setDraft({ ...pendingSettings, profile: { ...pendingSettings.profile, after } })}
+              gps={check.gps}
+              params={pendingSettings}
+              change={setDraft}
+            />
           </fieldset>
         </Dialog>
       )}

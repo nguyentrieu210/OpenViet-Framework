@@ -1,4 +1,17 @@
-import { DEPTH_STEP, depthMap, heightAt, hidden, orthoLabels, projectionSurface, sampleColor, tiff, viewScore } from './quality';
+import { correct, type Lens } from './stereo';
+import { canopy } from './workstation';
+import {
+  readTiff,
+  DEPTH_STEP,
+  depthMap,
+  heightAt,
+  hidden,
+  orthoLabels,
+  projectionSurface,
+  sampleColor,
+  tiff,
+  viewScore,
+} from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 // SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once and hand
@@ -7,6 +20,7 @@ import type { Result } from './results';
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
+  detailed?: boolean;
   rows: [number, number];
   width: number;
   left: number;
@@ -36,11 +50,20 @@ export type Band = {
 };
 export type Decode = {
   kind: 'decode';
+  lens?: Lens;
   cam: Camera;
   // One port per band; each view lists the bands that project it and, per band, the photo part
   // [x, y, width, height] in `cam` pixels that its footprint reaches.
   ports: MessagePort[];
-  views: { order: number; file: File; bands: number[]; crops: number[][]; r: number[]; center: number[]; dem: number[] }[];
+  views: {
+    order: number;
+    file: File;
+    bands: number[];
+    crops: number[][];
+    r: number[];
+    center: number[];
+    dem: number[];
+  }[];
   // SPEC 118 FR-1184: the projection surface the depth maps are drawn from; `dem`: a view's cells of it.
   z: Float32Array;
   demWidth: number;
@@ -60,6 +83,7 @@ export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; defl
 // FR-1185: then the block labels of the Ortho grid on it.
 export type Surface = {
   kind: 'surface';
+  detailed?: boolean;
   z: Float32Array;
   width: number;
   height: number;
@@ -73,18 +97,19 @@ export type Surface = {
   cam: Camera;
 };
 const T = 256;
-const post =self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
+const post = self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
 
-async function shrink({ file, side }: { file: Blob; side: number }) {
+async function shrink({ file, side, lens }: { file: Blob; side: number; lens?: Lens }) {
   const image = await createImageBitmap(file);
   try {
     const { width, height } = image,
-      scale = side / Math.max(width, height);
-    if (scale >= 1) return { width, height, data: file };
+      scale = Math.min(1, side / Math.max(width, height));
+    if (scale >= 1 && !lens) return { width, height, data: file };
     const canvas = new OffscreenCanvas(Math.round(width * scale), Math.round(height * scale));
     const ctx = canvas.getContext('2d')!;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    correct(ctx, lens);
     return { width, height, data: await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.96 }) };
   } finally {
     image.close();
@@ -93,7 +118,7 @@ async function shrink({ file, side }: { file: Blob; side: number }) {
 
 // Resize a photo to `cam` with the high-quality filter, then hand each band its part. At most one
 // photo per decoder waits in each band worker, which acknowledges each one after use.
-async function decode({ cam, ports, views, z, demWidth, demGsd, left, top }: Decode) {
+async function decode({ lens, cam, ports, views, z, demWidth, demGsd, left, top }: Decode) {
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
   source.imageSmoothingQuality = 'high';
@@ -108,6 +133,7 @@ async function decode({ cam, ports, views, z, demWidth, demGsd, left, top }: Dec
     const bitmap = await createImageBitmap(v.file);
     try {
       source.drawImage(bitmap, 0, 0, cam.width, cam.height);
+      correct(source, lens);
     } finally {
       bitmap.close();
     }
@@ -137,9 +163,13 @@ async function band(m: Band) {
   // best other photo, whose colour stands where no label photo sees the cell: 2 + its score where it sees the
   // cell, its score where it only frames it (FR-1184, owner 19/12/2026: no cell inside a frame stays empty).
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
+    detail = m.detailed ? new Int8Array(3 * width * (r1 - r0)) : undefined,
     weights = new Float32Array(width * (r1 - r0)),
     color = new Uint8ClampedArray(4);
-  const ready = new Map<number, { colors: Uint8ClampedArray; crop: number[]; depth: Float32Array; port: MessagePort }>();
+  const ready = new Map<
+    number,
+    { colors: Uint8ClampedArray; crop: number[]; depth: Float32Array; port: MessagePort }
+  >();
   let wake = () => {};
   for (const port of m.ports)
     port.onmessage = ({ data }) => {
@@ -174,7 +204,8 @@ async function band(m: Band) {
         sy = by0 + Math.floor(i / bw);
       let n = 0;
       for (let b = Math.max(0, sy - 3); b <= Math.min(blockRows - 1, sy + 3); b++)
-        for (let a = Math.max(0, sx - 3); a <= Math.min(columns - 1, sx + 3); a++) if (labels[b * columns + a] === mine) n++;
+        for (let a = Math.max(0, sx - 3); a <= Math.min(columns - 1, sx + 3); a++)
+          if (labels[b * columns + a] === mine) n++;
       share[i] = n / 49;
     }
     for (let row = ya; row < yb; row++) {
@@ -218,8 +249,30 @@ async function band(m: Band) {
             sampleColor(colors, sw, sh, u - sx, y - sy, color, 0);
             // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
             const before = weights[j] > 0 ? weights[j] : 0;
-            for (let c = 0; c < 3; c++)
-              out[4 * j + c] = before ? out[4 * j + c] + ((color[c] - out[4 * j + c]) * f) / (before + f) : color[c];
+            if (!detail) {
+              for (let c = 0; c < 3; c++)
+                out[4 * j + c] = before ? out[4 * j + c] + ((color[c] - out[4 * j + c]) * f) / (before + f) : color[c];
+              out[4 * j + 3] = 255;
+              weights[j] = before + f;
+              continue;
+            }
+            // Two-band Laplacian blend. Average low frequencies, carry detail
+            // from the strongest source only. Alpha stores peak share until output.
+            const ix = Math.max(0, Math.min(sw - 1, Math.floor(u - sx))),
+              iy = Math.max(0, Math.min(sh - 1, Math.floor(y - sy)));
+            const at = 4 * (iy * sw + ix),
+              dx = ix > 0 && ix + 1 < sw ? 4 : 0,
+              dy = iy > 0 && iy + 1 < sh ? 4 * sw : 0;
+            const peak = Math.max(1, Math.round(255 * f)),
+              win = !before || peak > out[4 * j + 3];
+            for (let c = 0; c < 3; c++) {
+              const k = at + c;
+              const low = (4 * color[c] + colors[k - dx] + colors[k + dx] + colors[k - dy] + colors[k + dy]) / 8;
+              const previous = out[4 * j + c] - detail[3 * j + c];
+              if (win) detail[3 * j + c] = Math.round(color[c] - low);
+              out[4 * j + c] = (before ? previous + ((low - previous) * f) / (before + f) : low) + detail[3 * j + c];
+            }
+            if (win) out[4 * j + 3] = peak;
             weights[j] = before + f;
           } else {
             const rank = viewScore(dx, dy, dz, u, y, camWidth, camHeight) + (seen ? 2 : 0);
@@ -227,7 +280,7 @@ async function band(m: Band) {
             weights[j] = -rank;
             sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
           }
-          out[4 * j + 3] = 255;
+          if (weights[j] < 0) out[4 * j + 3] = 255;
         }
       }
     }
@@ -247,10 +300,12 @@ async function band(m: Band) {
             const k = 4 * ((ty * T - r0 + row) * width + x);
             rgba.set(out.subarray(k, k + 4 * w), 4 * w * row);
           }
+          if (detail) for (let a = 3; a < rgba.length; a += 4) if (rgba[a]) rgba[a] = 255;
           post({ event: 'tile', tile: t, rgba }, [rgba.buffer]);
         }
     post({ event: 'view' });
   }
+  if (detail) for (let a = 3; a < out.length; a += 4) if (out[a]) out[a] = 255;
   post({ band: out }, [out.buffer]);
 }
 
@@ -286,7 +341,13 @@ async function raster({ grid, epsg, name, values }: Raster) {
   const png = new File([await canvas.convertToBlob()], name + '.png', { type: 'image/png' });
   canvas.width = canvas.height = 0;
   // SPEC 118 FR-1181: the colour ortho is Deflate compressed; DSM and DTM stay as SPEC 116 wrote them.
-  return { png, tif: await tiff(grid, epsg, values, name + '.tif', !(values instanceof Float32Array)), low, high, valid };
+  return {
+    png,
+    tif: await tiff(grid, epsg, values, name + '.tif', !(values instanceof Float32Array)),
+    low,
+    high,
+    valid,
+  };
 }
 
 // Saved results keep ortho.png only. Its pixels are opaque or fully transparent black, so
@@ -306,11 +367,38 @@ async function retiff({ png, grid, epsg, deflate }: Retiff) {
 
 self.onmessage = async ({
   data,
-}: MessageEvent<Band | Decode | Raster | Retiff | Surface | { kind: 'shrink'; file: Blob; side: number }>) => {
+}: MessageEvent<
+  | { kind: 'canopy'; dsm: File; dtm: File; grid: Grid; epsg: number; classes: boolean; gpu: boolean }
+  | Band
+  | Decode
+  | Raster
+  | Retiff
+  | Surface
+  | { kind: 'shrink'; file: Blob; side: number }
+>) => {
   try {
-    if (data.kind === 'surface') {
+    if (data.kind === 'canopy') {
+      const { dsm, dtm, grid, epsg, classes, gpu } = data;
+      const a = await readTiff(dsm),
+        b = await readTiff(dtm);
+      if ([a, b].some((m) => m.width !== grid.width || m.height !== grid.height))
+        throw Error('Lưới độ cao không khớp.');
+      const { values, engine } = await canopy(a.z, b.z, classes, gpu);
+      post({ file: await tiff(grid, epsg, values, classes ? 'classes.tif' : 'chm.tif'), engine });
+    } else if (data.kind === 'surface') {
       const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes, data);
-      const labels = orthoLabels(z, data.width, data.gsd, data.left, data.top, data.ortho, data.block, data.views, data.cam);
+      const labels = orthoLabels(
+        z,
+        data.width,
+        data.gsd,
+        data.left,
+        data.top,
+        data.ortho,
+        data.block,
+        data.views,
+        data.cam,
+        !!data.detailed,
+      );
       post({ z, labels }, [z.buffer, labels.buffer]);
     } else if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'retiff') post(await retiff(data));

@@ -139,21 +139,22 @@ async function align(
   const p = params.profile;
   const ids = photos.flatMap((photo, i) => (!photo.unreadable && photo.duplicateOf == null ? [i] : []));
   if (ids.length < 3) throw Error('Cần thêm ảnh JPEG khác nhau có vùng chồng phủ.');
-  if (
-    !(
-      Number.isInteger(p.side) &&
-      p.side >= 320 &&
-      p.side <= 12000 &&
-      Number.isInteger(p.threads) &&
-      p.threads > 0 &&
-      Number.isInteger(p.ram) &&
-      p.ram > 0
-    )
-  )
+  if (!(
+    Number.isInteger(p.side) &&
+    p.side >= 320 &&
+    p.side <= 12000 &&
+    Number.isInteger(p.threads) &&
+    p.threads > 0 &&
+    Number.isInteger(p.ram) &&
+    p.ram > 0
+  ))
     throw Error('Kiểm tra cạnh ảnh, luồng và RAM.');
   const budget = machine(p);
   const threads = Math.min(budget.threads, ids.length);
   const side = Math.min(3200, p.side);
+  const extraction = Math.min(threads, Math.max(1, Math.floor((budget.ram * 1024) / (side > 2000 ? 900 : 480))));
+  if (p.lens && ['k1', 'k2', 'p1', 'p2', 'skew'].some((k) => !(Math.abs(p.lens![k as keyof typeof p.lens]) <= 1)))
+    throw Error('Kiểm tra hệ số hiệu chỉnh camera.');
   const limit = p.mode === 'low' ? 1400 : p.mode === 'balanced' ? 2400 : 4096;
   const features: Features[] = [];
   let width = 0,
@@ -175,14 +176,18 @@ async function align(
         });
         continue;
       }
-      const chosen = ids.slice(start, start + threads * 2);
-      while (shrinkers.length < threads)
+      const chosen = ids.slice(start, start + extraction * 2);
+      while (shrinkers.length < extraction)
         shrinkers.push(new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
       const shrunk: Shrunk[] = [];
       await Promise.all(
         shrinkers.map(async (worker, k) => {
-          for (let n = k; n < chosen.length; n += threads)
-            shrunk[n] = await call<Shrunk>(worker, { kind: 'shrink', file: photos[chosen[n]].file, side }, signal);
+          for (let n = k; n < chosen.length; n += extraction)
+            shrunk[n] = await call<Shrunk>(
+              worker,
+              { kind: 'shrink', file: photos[chosen[n]].file, side, lens: p.lens },
+              signal,
+            );
         }),
       );
       const input = chosen.map((i, n) => {
@@ -193,7 +198,7 @@ async function align(
         return { name: i + '.jpg', data: shrunk[n].data };
       });
       const batch = await extractFeatures(input, {
-        workers: threads,
+        workers: extraction,
         signal,
         onProgress: (n) =>
           notify({
@@ -291,12 +296,12 @@ async function align(
       /* keep the estimated focal */
     }
   }
-  const geo = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height);
+  const geo = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height, features);
   const points = rec.points.map((q) => [...geo.transform(q.xyz), ...q.color]);
   const error = rec.points.reduce((s, q) => s + q.error, 0) / points.length;
   if (!Number.isFinite(error) || points.some((q) => !q.every(Number.isFinite)))
     throw Error('Không xác minh được mô hình.');
-  const cameras = geo.views.map(({ index, center }) => ({ index, center }));
+  const cameras = geo.views.map(({ index, center, r }) => ({ index, center, rotation: r.to1DArray() }));
   const registered = new Set(cameras.map((v) => v.index));
   const focal = px(rec.camera.focal);
   const warnings = [
@@ -308,13 +313,18 @@ async function align(
       (focal === estimated ? '' : ', tự tính ' + estimated + ' px') +
       '.',
   ];
+  if (p.gpsSigma && params.ref.mode !== 'relative')
+    warnings.push(
+      'Bình sai tâm ảnh · ' +
+        geo.views.filter((v) => photos[v.index].rtkSigma).length +
+        ' ảnh RTK có độ lệch chuẩn, các ảnh GPS khác dùng ' +
+        p.gpsSigma +
+        ' m.',
+    );
   if (!geo.passed) warnings.push('Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.');
   if (geo.fit.mode === 'gps')
     warnings.push('Định vị GPS sơ bộ. Sai số hiển thị là độ khớp tâm ảnh, chưa có điểm kiểm độc lập.');
-  const model = new File(
-    [new Uint8Array(zipSync(toColmapBinary(rec, features), { level: 0 }))],
-    'sparse.zip',
-  );
+  const model = new File([new Uint8Array(zipSync(toColmapBinary(rec, features), { level: 0 }))], 'sparse.zip');
   const overlaps = new Map<number, number>();
   for (const point of rec.points) {
     const track = point.track.map((t) => t[0]).sort((a, b) => a - b);
@@ -350,6 +360,12 @@ async function align(
       error,
       config: {
         mode: p.mode,
+        extraction,
+        lens: p.lens,
+        gpuRequested: p.accelerator !== 'cpu',
+        camera: rec.camera,
+        gpsSigma: p.gpsSigma,
+        gcpSigma: p.gcpSigma,
         threads,
         memoryMiB: budget.ram * 1024,
         side,
@@ -432,11 +448,21 @@ export async function processBrowser(
         const sum = retiff.deflate && (await digests(new Map([['ortho.tif', tif]]), undefined, signal))['ortho.tif'];
         if (sum && sum !== run.report.files['ortho.tif']) {
           // Only a rebuild from the ortho.png bytes the report names is certified (FR-1181: a finished result stays).
-          if ((await digests(new Map([['ortho.png', png]]), undefined, signal))['ortho.png'] !== run.report.files['ortho.png'])
-            throw Error('ortho.png đã lưu khác mã SHA-256 trong báo cáo nên không dựng lại được ortho.tif. Chạy lại Tạo Ortho.');
+          if (
+            (await digests(new Map([['ortho.png', png]]), undefined, signal))['ortho.png'] !==
+            run.report.files['ortho.png']
+          )
+            throw Error(
+              'ortho.png đã lưu khác mã SHA-256 trong báo cáo nên không dựng lại được ortho.tif. Chạy lại Tạo Ortho.',
+            );
           run.report.files['ortho.tif'] = sum;
-          run.report.warnings.push('ortho.tif được dựng lại trong trình duyệt này, khác từng byte bản đã lưu. report.json ghi SHA-256 mới.');
-          run.files.set('report.json', new File([JSON.stringify(run.report)], 'report.json', { type: 'application/json' }));
+          run.report.warnings.push(
+            'ortho.tif được dựng lại trong trình duyệt này, khác từng byte bản đã lưu. report.json ghi SHA-256 mới.',
+          );
+          run.files.set(
+            'report.json',
+            new File([JSON.stringify(run.report)], 'report.json', { type: 'application/json' }),
+          );
         }
       } finally {
         worker.terminate();
@@ -472,7 +498,9 @@ export async function processBrowser(
     source.close();
     signal.throwIfAborted();
   }
-  const cam = cameraFor(model.camera, quality.dense, model.originalSide);
+  // Leave room for the point cloud, DEM, photo cache and the browser.
+  const maxDense = Math.floor(Math.sqrt((summary.config.memoryMiB * 1048576) / 96));
+  const cam = cameraFor(model.camera, Math.min(maxDense, quality.dense), model.originalSide);
   if ((model.denseSide ?? 0) !== quality.dense) model.dense = undefined;
   model.denseSide = quality.dense;
   const report: Result & { version: number; stages?: typeof stages } = {
@@ -495,6 +523,8 @@ export async function processBrowser(
     points: points.filter((_, i) => i % Math.ceil(points.length / 7000) === 0),
     files: {},
   };
+  if (Math.min(quality.dense, model.originalSide ?? 0) > maxDense)
+    report.warnings.push('Đã giảm cạnh ảnh dựng dày theo bộ nhớ xuống ' + maxDense + ' px.');
   const files = new Map<string, File>();
   const header =
     'ply\nformat ascii 1.0\nelement vertex ' +
@@ -503,10 +533,7 @@ export async function processBrowser(
   files.set('cloud.ply', new File([header, points.map((p) => p.join(' ')).join('\n'), '\n'], 'cloud.ply'));
   files.set('sparse.zip', model.model);
   const wantDense =
-    phase === 'dense' ||
-    phase === 'dem' ||
-    phase === 'ortho' ||
-    (phase === 'auto' && params.profile.stage === 'full');
+    phase === 'dense' || phase === 'dem' || phase === 'ortho' || (phase === 'auto' && params.profile.stage === 'full');
   if (geo.passed && wantDense) {
     if (job && !model.dense) {
       const cached = await readPart<Omit<Dense, 'z' | 'ground'> & { z?: Blob; ground?: Blob }>(job, 'dense');
@@ -554,8 +581,18 @@ export async function processBrowser(
       for (;;) {
         const retry = current !== quality;
         await surface(
-          model, photos, wantOrtho, signal, notify, report, files, retry ? undefined : job,
-          current, lap, retry ? { report, files, local: false } : reuse, retry ? undefined : dropShown,
+          model,
+          photos,
+          wantOrtho,
+          signal,
+          notify,
+          report,
+          files,
+          retry ? undefined : job,
+          current,
+          lap,
+          retry ? { report, files, local: false } : reuse,
+          retry ? undefined : dropShown,
         );
         if (!wantOrtho) break;
         try {
@@ -581,7 +618,17 @@ export async function processBrowser(
     }
   }
   notify({ label: 'Xác minh tệp kết quả', percent: 99 });
-  report.files = await digests(files, model.dense?.cloud === files.get('cloud.ply') ? model.dense?.hash : undefined, signal);
+  if (report.registered < report.total)
+    report.warnings.push('Thiếu ' + (report.total - report.registered) + ' ảnh đã căn. Kiểm tra độ phủ vùng biên.');
+  if (report.error > 1)
+    report.warnings.push('Sai số chiếu lại trung bình vượt 1 px. Kiểm tra tiêu cự và vùng chồng ảnh.');
+  if (report.coverage !== undefined && report.coverage < 0.9)
+    report.warnings.push('DEM phủ dưới 90% khung chữ nhật. Kiểm tra lỗ trống trong vùng đo.');
+  report.files = await digests(
+    files,
+    model.dense?.cloud === files.get('cloud.ply') ? model.dense?.hash : undefined,
+    signal,
+  );
   lap('finalize');
   report.stages = stages;
   report.seconds = Math.round((lapped - start) / 10) / 100;

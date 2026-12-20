@@ -13,6 +13,40 @@ const outputs = {
   mesh: 'Lưới OBJ phủ ảnh',
 };
 function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
+  const [adapter, setAdapter] = useState('Đang kiểm tra WebGPU…');
+  useEffect(() => {
+    if (native || mode === 'cpu') return;
+    let live = true;
+    async function detect() {
+      try {
+        const a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+        const info = (
+          a as
+            | { info?: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean } }
+            | undefined
+        )?.info;
+        if (live)
+          setAdapter(
+            a
+              ? [
+                  info?.isFallbackAdapter ? 'WebGPU phần mềm' : 'WebGPU',
+                  info?.vendor,
+                  info?.architecture,
+                  info?.description,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Trình duyệt chưa cấp GPU',
+          );
+      } catch {
+        if (live) setAdapter('Không kiểm tra được GPU');
+      }
+    }
+    void detect();
+    return () => {
+      live = false;
+    };
+  }, [mode]);
   const [hw, setHW] = useState<Hardware>();
   useEffect(() => {
     if (mode !== 'cpu')
@@ -27,7 +61,7 @@ function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
         {mode === 'cpu'
           ? 'Ghép bằng CPU. Dựng dày dùng SIMD đa luồng khi hỗ trợ.'
           : 'Tự chọn WebGPU để ghép điểm và dựng dày. Khi không dùng được GPU, chuyển sang CPU.'}{' '}
-        Ảnh ở lại trên máy.
+        {mode !== 'cpu' && <strong>{adapter}. </strong>}Ảnh ở lại trên máy.
       </small>
     );
   if (mode === 'cpu') return <small>Tìm và ghép điểm bằng CPU.</small>;
@@ -51,7 +85,7 @@ const labels = {
   dem: 'Độ phân giải DEM',
   ortho: 'Độ phân giải Ortho',
 };
-export type Stage = keyof Quality;
+export type Stage = Exclude<keyof Quality, 'edits' | 'detailed'>;
 
 export function QualitySelect({
   field,
@@ -70,6 +104,7 @@ export function QualitySelect({
           [640, 'Nhanh · 640 px'],
           [1800, 'Cân bằng · 1.800 px'],
           [3200, 'Cao · 3.200 px'],
+          [8192, 'Gốc · tối đa 8.192 px'],
         ]
       : [
           [1, 'Cao'],
@@ -147,24 +182,53 @@ export function Settings({
       <h3>{native ? 'Căn ảnh' : 'Chất lượng căn ảnh'}</h3>
       {!native && (
         <>
+          <div className="fly-station">
+            <strong>
+              {p.mode === 'custom' ? 'Tùy chỉnh' : webDefaults().workstation ? 'Workstation · tự động' : 'Tự động'} ·{' '}
+              {navigator.hardwareConcurrency || '—'} CPU logic
+            </strong>
+            <small>
+              Ngân sách tối đa {resources.threads} luồng · {resources.ram} GiB. Mỗi bước tự giảm theo kích thước ảnh.
+              Trình duyệt có thể ẩn RAM thật.
+            </small>
+            <button type="button" onClick={() => update({ ...webDefaults(), accelerator: 'auto' })}>
+              Tự nhận lại cấu hình
+            </button>
+          </div>
           {modeButtons}
           <small>
-            Cạnh dài tối đa {Math.min(3200, p.side).toLocaleString('vi-VN')} px · {resources.threads} luồng · {resources.ram}{' '}
-            GiB
+            Cạnh dài tối đa {Math.min(3200, p.side).toLocaleString('vi-VN')} px · {resources.threads} luồng ·{' '}
+            {resources.ram} GiB
           </small>
-          <button type="button" onClick={() => {
-            const { quality: _, ...alignment } = webDefaults();
-            update(alignment);
-          }}>Căn ảnh theo máy</button>
+          <button
+            type="button"
+            onClick={() => {
+              const { quality: _, ...alignment } = webDefaults();
+              update(alignment);
+            }}
+          >
+            Căn ảnh theo máy
+          </button>
           <small>Ảnh thu nhỏ chỉ dùng để căn. Dựng điểm dày và tạo Ortho đọc lại ảnh gốc.</small>
           <h3>Thiết lập từng bước</h3>
-          {(['dense', 'dem', 'ortho'] as const).map((field) => (
-            <QualitySelect key={field} field={field} quality={p.quality ?? original} change={qualityChange} />
-          ))}
+          <div className="fly-resolutions">
+            {(['dense', 'dem', 'ortho'] as const).map((field) => (
+              <QualitySelect key={field} field={field} quality={p.quality ?? original} change={qualityChange} />
+            ))}
+          </div>
           <small>
-            Cạnh ảnh dựng dày giới hạn theo ảnh gốc. DEM ô 1× theo lưới điểm dày. Ortho lấy màu từ ảnh gốc, ô gốc
-            ×1 bằng một điểm ảnh gốc trên mặt đất. Ô 2× và 4× cho tệp nhỏ hơn.
+            Cạnh ảnh dựng dày giới hạn theo ảnh gốc. DEM ô 1× theo lưới điểm dày. Ortho lấy màu từ ảnh gốc, ô gốc ×1
+            bằng một điểm ảnh gốc trên mặt đất. Ô 2× và 4× cho tệp nhỏ hơn.
           </small>
+          <label className="fly-check">
+            <input
+              type="checkbox"
+              checked={!!p.quality?.detailed}
+              onChange={(e) => qualityChange({ ...(p.quality ?? original), detailed: e.target.checked })}
+            />
+            Ghép ưu tiên chi tiết (thử nghiệm)
+          </label>
+          <small>Graph Cut và ghép hai dải tần có thể làm đường nối rõ hơn. Tắt để giữ chuyển màu mềm.</small>
           <h3>Chạy tự động</h3>
         </>
       )}
@@ -204,10 +268,7 @@ export function Settings({
       </p>
       <label>
         Sau khi thêm ảnh
-        <select
-          value={p.after ?? ''}
-          onChange={(e) => afterChange((e.target.value || undefined) as Profile['after'])}
-        >
+        <select value={p.after ?? ''} onChange={(e) => afterChange((e.target.value || undefined) as Profile['after'])}>
           <option value="">Không làm gì</option>
           <option value="align">Căn ảnh</option>
           <option value="auto">Chạy tự động</option>
@@ -273,6 +334,57 @@ export function Settings({
               ? 'Ứng dụng điều chỉnh theo tài nguyên còn trống. Báo cáo ghi cấu hình đã chạy.'
               : 'Tiêu cự cố định dành cho ảnh chụp song song. Cạnh ảnh xử lý tối đa 3200 px. Thông số ô điều chỉnh dải khớp chiều sâu.'}
           </small>
+          {!native && (
+            <details>
+              <summary>Hiệu chỉnh camera và ràng buộc tọa độ</summary>
+              <small>
+                Brown theo cạnh dài chuẩn hóa. Độ trượt ngang từ đầu đến cuối khung hình theo tỷ lệ cạnh dài. Giữ 0 nếu
+                chưa hiệu chuẩn.
+              </small>
+              <div className="fly-grid">
+                {(['k1', 'k2', 'p1', 'p2', 'skew'] as const).map((k) => (
+                  <label key={k}>
+                    {k === 'skew' ? 'Trượt dòng' : k}
+                    <input
+                      type="number"
+                      min="-1"
+                      max="1"
+                      step="any"
+                      value={p.lens?.[k] ?? 0}
+                      onChange={(e) => {
+                        const lens = { k1: 0, k2: 0, p1: 0, p2: 0, skew: 0, ...p.lens, [k]: +e.target.value };
+                        update({ lens: Object.values(lens).some(Boolean) ? lens : undefined });
+                      }}
+                    />
+                  </label>
+                ))}
+                <label>
+                  Sai số GPS/RTK (m)
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={p.gpsSigma ?? 0}
+                    onChange={(e) => update({ gpsSigma: +e.target.value || undefined })}
+                  />
+                </label>
+                <label>
+                  Sai số GCP (m)
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={p.gcpSigma ?? 0}
+                    onChange={(e) => update({ gcpSigma: +e.target.value || undefined })}
+                  />
+                </label>
+              </div>
+              <small>
+                Nhập sai số để tinh chỉnh tâm ảnh và điểm chung. Khi bật GPS, ưu tiên độ lệch chuẩn RTK cố định của từng
+                ảnh nếu có. Khi phối hợp GPS, dùng GCP cùng hệ cao ellipsoid (mặc định 0,03 m cho GCP).
+              </small>
+            </details>
+          )}
           <h3>Căn ảnh</h3>
           <div className="fly-grid">
             <label>
@@ -315,9 +427,7 @@ export function Settings({
                       checked={available && p.outputs.includes(key)}
                       onChange={(e) =>
                         update({
-                          outputs: e.target.checked
-                            ? [...p.outputs, key]
-                            : p.outputs.filter((x) => x !== key),
+                          outputs: e.target.checked ? [...p.outputs, key] : p.outputs.filter((x) => x !== key),
                         })
                       }
                     />

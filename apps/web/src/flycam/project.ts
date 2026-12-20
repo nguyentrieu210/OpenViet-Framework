@@ -6,6 +6,9 @@ import { linked, recall, remember, type Found } from './handles';
 
 export type Profile = {
   quality?: Quality;
+  lens?: { k1: number; k2: number; p1: number; p2: number; skew: number };
+  gpsSigma?: number;
+  gcpSigma?: number;
   accelerator?: 'auto' | 'cpu' | 'cuda' | 'opencl' | 'hybrid';
   mode: 'low' | 'balanced' | 'high' | 'custom';
   threads: number;
@@ -26,16 +29,27 @@ export function webDefaults(device: Device = globalThis.navigator ?? {}) {
   const cpu = Math.max(1, Math.floor(device.hardwareConcurrency || 4));
   const memory = device.deviceMemory || 4;
   const weak = cpu <= 2 || memory <= 4;
-  const ram = weak ? 2 : memory >= 16 && cpu >= 8 ? 8 : 4;
-  const threads = Math.min(cpu, ram);
-  const mode = weak ? 'low' : cpu >= 12 && ram === 8 ? 'high' : 'balanced';
+  const workstation = cpu >= 12 && memory >= 8;
+  // A browser reporting 8 GiB may be masking a larger machine. Keep allocations conservative.
+  const ram = weak ? 2 : workstation ? Math.min(128, Math.floor(memory * 0.625)) : memory >= 16 && cpu >= 8 ? 8 : 4;
+  const threads = workstation ? Math.min(cpu - Math.ceil(cpu / 8), ram * 4) : Math.min(cpu, ram);
+  const mode = weak ? 'low' : workstation ? 'high' : 'balanced';
   const quality: Quality = { dense: memory <= 2 || cpu === 1 ? 640 : weak ? 1800 : 3200, dem: 1, ortho: 1 };
-  return { mode: mode as 'low' | 'balanced' | 'high', threads, ram, side: presets[mode][0], tile: presets[mode][3], quality };
+  return {
+    workstation,
+    mode: mode as 'low' | 'balanced' | 'high',
+    threads,
+    ram,
+    side: presets[mode][0],
+    tile: presets[mode][3],
+    quality,
+  };
 }
 export function machine(profile: Profile, device: Device = globalThis.navigator ?? {}) {
   const auto = webDefaults(device);
   if (profile.mode !== 'custom') return { threads: auto.threads, ram: auto.ram };
-  return { threads: Math.min(profile.threads, device.hardwareConcurrency || 4, profile.ram, 8), ram: profile.ram };
+  const ram = Math.min(128, Math.max(1, Math.floor(profile.ram)));
+  return { threads: Math.max(1, Math.min(Math.floor(profile.threads), device.hardwareConcurrency || 4, ram * 4)), ram };
 }
 export type Params = { name: string; ref: Reference; marks: Marker[]; profile: Profile };
 export const defaults: Params = {
@@ -105,14 +119,23 @@ export async function saveProject(
     step(i);
     // SPEC 116 FR-1169: the thumbnail goes into the .ovfly, a worker cannot read a linked original.
     if (native)
-      await native.image(i, photo.file, photo.link?.index, photo.thumb && new Uint8Array(await photo.thumb.arrayBuffer()));
+      await native.image(
+        i,
+        photo.file,
+        photo.link?.index,
+        photo.thumb && new Uint8Array(await photo.thumb.arrayBuffer()),
+      );
     else if (!link) await write(dir!, i + '.jpg', photo.file);
     else if (photo.thumb) await write(dir!, i + '.jpg', photo.thumb);
   }
   if (native) await native.finish(json);
   else await write(root!, 'project.json', json);
   // Without it, opening the project again asks for the photo folder.
-  if (link) await remember(id, photos.map((p) => p.ref!)).catch(() => {});
+  if (link)
+    await remember(
+      id,
+      photos.map((p) => p.ref!),
+    ).catch(() => {});
   return { id, source: await hash(new Blob([json])) };
 }
 export function filesByName(files: File[]) {
@@ -219,7 +242,11 @@ export async function openProject(
       if (photo.sha256 !== item.sha256) throw Error('Ảnh số ' + (i + 1) + ' đã thay đổi.');
       photos.push({ ...photo, name: item.name, ...(picked && { ref: picked[i].ref }) });
     }
-    if (picked && photos.every((x) => x.ref?.root)) await remember(p.id, photos.map((x) => x.ref!)).catch(() => {});
+    if (picked && photos.every((x) => x.ref?.root))
+      await remember(
+        p.id,
+        photos.map((x) => x.ref!),
+      ).catch(() => {});
     await native?.activate(manifest, source);
   }
   const [side, threads, ram, tile] = presets[p.profile.mode as keyof typeof presets] ?? presets.balanced;

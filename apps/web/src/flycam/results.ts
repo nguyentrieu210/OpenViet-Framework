@@ -32,6 +32,13 @@ export type Result = {
   resumed?: boolean;
   config: {
     quality?: Quality;
+    sourceBlock?: number;
+    extraction?: number;
+    gpuRequested?: boolean;
+    lens?: import('./project').Profile['lens'];
+    camera?: import('colmap-wasm').Camera;
+    gpsSigma?: number;
+    gcpSigma?: number;
     alignmentPixels?: number;
     densePixels?: number;
     orthoPixels?: number;
@@ -65,7 +72,7 @@ export type Result = {
   grid?: { left: number; top: number; gsd: number; width: number; height: number };
   warnings: string[];
   points: number[][];
-  cameras: { index: number; center: number[] }[];
+  cameras: { index: number; center: number[]; rotation?: number[] }[];
   files: Record<string, string>;
   orthoGrid?: Result['grid'];
   demResumed?: boolean;
@@ -113,7 +120,8 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     !Number.isFinite(v.error) ||
     !Number.isFinite(v.seconds) ||
     Object.keys(v.files).some(
-      (f) => !/^(sparse\.zip|cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(f),
+      (f) =>
+        !/^(ortho\.sources|sparse\.zip|cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(f),
     )
   )
     throw Error('Kết quả sai phiên bản, dự án hoặc lần chạy.');
@@ -141,8 +149,18 @@ export function parseResult(json: string, snapshot: { id: string; source: string
   const finite = (x: Record<string, unknown>, ...k: string[]) => k.every((key) => Number.isFinite(x[key]));
   const count = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
   if (
-    !table(v.stages, (x) => typeof x.name === 'string' && !!x.name && finite(x, 'seconds') && (x.seconds as number) >= 0) ||
-    !table(v.fit.markers, (x) => typeof x.id === 'string' && ['control', 'check'].includes(x.role as string) && finite(x, 'dx', 'dy', 'dz') && count(x.rays)) ||
+    !table(
+      v.stages,
+      (x) => typeof x.name === 'string' && !!x.name && finite(x, 'seconds') && (x.seconds as number) >= 0,
+    ) ||
+    !table(
+      v.fit.markers,
+      (x) =>
+        typeof x.id === 'string' &&
+        ['control', 'check'].includes(x.role as string) &&
+        finite(x, 'dx', 'dy', 'dz') &&
+        count(x.rays),
+    ) ||
     !table(v.fit.cameras, (x) => count(x.index) && finite(x, 'dx', 'dy', 'dz')) ||
     ![undefined, 'user', 'exif', 'estimated'].includes(v.config.focalSource) ||
     ![undefined, 'sequence', 'gps', 'all'].includes(v.config.pairing) ||

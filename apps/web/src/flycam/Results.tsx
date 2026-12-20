@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import proj4 from 'proj4';
+import { useEffect, useRef, useState } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
 import type { Result, Run } from './results';
 import { native } from './desktop';
@@ -12,8 +13,69 @@ import type { CloudReply, CloudRequest } from './viewer/cloud.worker';
 export function ModelView({ run }: { run: Run }) {
   return <PointView run={run} />;
 }
-export function OrthoView({ run }: { run: Run }) {
-  return <RasterView run={run} name="ortho" />;
+export function OrthoView({ run, ...sources }: { run: Run } & import('./viewer/RasterView').Sources) {
+  return <RasterView run={run} name="ortho" {...sources} />;
+}
+function TerrainExports({ run }: { run: Run }) {
+  const { grid, fit, config } = run.report;
+  const [note, setNote] = useState('');
+  const [pending, setPending] = useState(false);
+  const worker = useRef<Worker | undefined>(undefined);
+  useEffect(() => () => worker.current?.terminate(), [run]);
+  const dsm = run.files.get('dsm.tif'),
+    dtm = run.files.get('dtm.tif');
+  if (!grid || !fit.epsg || !dsm || !dtm) return null;
+  const build = (classes: boolean) => {
+    const w = (worker.current = new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
+    setPending(true);
+    setNote('Đang tính chiều cao…');
+    const finish = (msg: string) => {
+      w.terminate();
+      setNote(msg);
+      setPending(false);
+    };
+    w.onerror = () => finish('Không thể xử lý lớp cao độ.');
+    w.onmessage = ({ data }) => {
+      if (!data.file) return finish(data.error || 'Không đọc được dữ liệu.');
+      downloadBlob(data.file, data.file.name);
+      finish(data.file.name + ' · ' + data.engine);
+    };
+    w.postMessage({ kind: 'canopy', dsm, dtm, grid, epsg: fit.epsg, classes, gpu: config.gpuRequested });
+  };
+  const bounds = () => {
+    const g = run.report.orthoGrid ?? grid,
+      epsg = fit.epsg!;
+    const project = proj4(
+      '+proj=utm +zone=' + (epsg % 100) + (epsg >= 32700 ? ' +south' : '') + ' +datum=WGS84 +units=m',
+    );
+    const ring = [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 0],
+      [0, 0],
+    ].map(([x, y]) => project.inverse([g.left + x * g.width * g.gsd, g.top - y * g.height * g.gsd]));
+    const geo = {
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [ring] },
+      properties: { epsg, gsd: g.gsd, registered: run.report.registered },
+    };
+    downloadBlob(new Blob([JSON.stringify(geo)], { type: 'application/geo+json' }), 'extent.geojson');
+  };
+  return (
+    <>
+      <button disabled={pending} onClick={() => build(false)}>
+        ↓ chm.tif
+      </button>
+      <button disabled={pending} onClick={() => build(true)}>
+        ↓ classes.tif
+      </button>
+      <button onClick={bounds}>↓ Khung GIS</button>
+      <small role="status">
+        {note} CHM ước tính từ DSM trừ DTM. Lớp 2 ≤ 0,25 m, lớp 3 dưới 2 m, lớp 5 từ 2 m. Có thể gồm công trình.
+      </small>
+    </>
+  );
 }
 export function DemView({ run }: { run: Run }) {
   const layers = (['dsm', 'dtm'] as const).filter((f) => run.files.has(f + '.png'));
@@ -43,7 +105,10 @@ const STAGES: Record<string, string> = {
 const m3 = (v: number) => v.toFixed(3);
 const rmse = (rows: { dx: number; dy: number; dz: number }[]) => {
   const n = Math.max(1, rows.length);
-  return [Math.sqrt(rows.reduce((s, r) => s + r.dx ** 2 + r.dy ** 2, 0) / n), Math.sqrt(rows.reduce((s, r) => s + r.dz ** 2, 0) / n)];
+  return [
+    Math.sqrt(rows.reduce((s, r) => s + r.dx ** 2 + r.dy ** 2, 0) / n),
+    Math.sqrt(rows.reduce((s, r) => s + r.dz ** 2, 0) / n),
+  ];
 };
 /** Stage times, marker and camera residuals of report.json (SPEC 116); old reports have none. */
 function Tables({ r }: { r: Result }) {
@@ -116,7 +181,9 @@ function Tables({ r }: { r: Result }) {
               const [xy, z] = rmse(rows);
               return (
                 <tr key={role}>
-                  <th colSpan={2}>RMSE {label.toLowerCase()} ({rows.length})</th>
+                  <th colSpan={2}>
+                    RMSE {label.toLowerCase()} ({rows.length})
+                  </th>
                   <td colSpan={3}>đứng {m3(z)}</td>
                   <td colSpan={2}>ngang {m3(xy)}</td>
                 </tr>
@@ -188,7 +255,10 @@ export function Report({ run }: { run: Run }) {
           <>
             <dt>Khởi tạo</dt>
             <dd>
-              {[r.config.focalSource && 'Tiêu cự theo ' + FOCAL[r.config.focalSource], r.config.pairing && 'Chọn cặp ' + PAIRING[r.config.pairing]]
+              {[
+                r.config.focalSource && 'Tiêu cự theo ' + FOCAL[r.config.focalSource],
+                r.config.pairing && 'Chọn cặp ' + PAIRING[r.config.pairing],
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </dd>
@@ -229,6 +299,14 @@ export function Report({ run }: { run: Run }) {
             <dd>{r.fit.rejected.join(', ')}</dd>
           </>
         )}
+        {!!r.config.extraction && (
+          <>
+            <dt>Ngân sách xử lý</dt>
+            <dd>
+              Tìm điểm {r.config.extraction} luồng · tối đa {r.config.threads} luồng · {r.config.memoryMiB / 1024} GiB
+            </dd>
+          </>
+        )}
         {!!r.dense && (
           <>
             <dt>Điểm dày</dt>
@@ -239,7 +317,9 @@ export function Report({ run }: { run: Run }) {
                 : r.faces
                   ? ' · ' + r.faces + ' mặt'
                   : ''}
-              {Array.isArray(r.denseEngines) && r.denseEngines.length > 0 && ' · ' + r.denseEngines.map(String).join(', ')}
+              {Array.isArray(r.denseEngines) &&
+                r.denseEngines.length > 0 &&
+                ' · ' + r.denseEngines.map(String).join(', ')}
             </dd>
           </>
         )}
@@ -261,7 +341,8 @@ export function Report({ run }: { run: Run }) {
           <>
             <dt>DEM{r.demResumed ? ' đã dùng lại' : ''}</dt>
             <dd>
-              {r.grid.width} × {r.grid.height} · {r.grid.gsd.toFixed(3)} m/px · phủ {((r.coverage || 0) * 100).toFixed(1)}%
+              {r.grid.width} × {r.grid.height} · {r.grid.gsd.toFixed(3)} m/px · phủ{' '}
+              {((r.coverage || 0) * 100).toFixed(1)}%
             </dd>
           </>
         )}
@@ -301,7 +382,11 @@ function LasExport({ run, done }: { run: Run; done: (s: string) => void }) {
             if (data.type === 'las') downloadBlob(data.blob, 'cloud.las');
             else if (data.type === 'error') done('Không xuất được cloud.las: ' + data.message);
           };
-          worker.onerror = (e) => (worker.terminate(), set(''), done('Không xuất được cloud.las: ' + (e.message || 'không chạy được luồng nền')));
+          worker.onerror = (e) => (
+            worker.terminate(),
+            set(''),
+            done('Không xuất được cloud.las: ' + (e.message || 'không chạy được luồng nền'))
+          );
           worker.postMessage({ type: 'las', file, epsg } satisfies CloudRequest);
         }}
       >
@@ -309,7 +394,9 @@ function LasExport({ run, done }: { run: Run; done: (s: string) => void }) {
       </button>
       {!utmWkt(epsg) && (
         <small>
-          {epsg ? `LAS không kèm WKT vì EPSG:${epsg} không phải WGS 84 / UTM.` : 'Kết quả tương đối: LAS không có hệ tọa độ.'}
+          {epsg
+            ? `LAS không kèm WKT vì EPSG:${epsg} không phải WGS 84 / UTM.`
+            : 'Kết quả tương đối: LAS không có hệ tọa độ.'}
         </small>
       )}
     </>
@@ -371,6 +458,7 @@ export function ExportPane({
                 ↓ {f}
               </button>
             ))}
+            {!native && <TerrainExports key={r.id} run={run} />}
             <LasExport run={run} done={done} />
           </div>
         </div>

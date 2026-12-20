@@ -119,7 +119,7 @@ const unmark = (page) =>
       }),
   );
 
-// SPEC 123: insert a magenta tile from algorithm 6, before projection slope limits.
+// SPEC 123: insert a magenta tile from algorithm 7, before two-band blending.
 const oldTiles = (page, width, height) =>
   page.evaluate(
     ([width, height]) =>
@@ -130,7 +130,7 @@ const oldTiles = (page, width, height) =>
           tx.objectStore('jobs').getAll().onsuccess = ({ target }) => {
             const job = target.result.sort((a, b) => b.date - a.date)[0];
             const data = new Uint8Array(4 * Math.min(256, width) * Math.min(256, height)).map((_, i) => (i % 4 === 1 ? 0 : 255));
-            tx.objectStore('parts').put({ width, height, algo: 6, tiles: [0], data: new Blob([data]) }, [job.id, 'ortho:tiles:0']);
+            tx.objectStore('parts').put({ width, height, algo: 7, tiles: [0], data: new Blob([data]) }, [job.id, 'ortho:tiles:0']);
           };
           tx.oncomplete = () => (open.result.close(), resolve());
           tx.onabort = () => reject(tx.error);
@@ -320,7 +320,7 @@ export async function checkResume(origin, root, src, reference) {
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
-    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 7 tiles come back, and the hashes
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 9 tiles come back, and the hashes
     // below prove the same product.
     assert.ok(
       ortho.some((t) => t.startsWith('Khôi phục Ortho · ')) && ortho.every((t) => !/(Ortho tính lại|Dựng điểm dày)/.test(t)),
@@ -425,8 +425,7 @@ export async function checkResume(origin, root, src, reference) {
     await page.getByLabel('Tự lưu trên máy').uncheck();
     await alignSettings();
     await inDialog('Căn ảnh').click();
-    await expect(status()).toContainText('Tìm điểm', { timeout: 60000 });
-    await button('Dừng').click();
+    await stopAlignment(page);
     await expect(status()).toContainText('Đã dừng');
     await page.reload();
     await expect(button('Chọn ảnh')).toBeVisible();
@@ -457,8 +456,7 @@ export async function checkResume(origin, root, src, reference) {
       assert.deepEqual(await tab.evaluate(apis), ['undefined', 'undefined', 'undefined']);
       const at = () => tab.locator('.fly-status');
       const halt = async () => {
-        await expect(at()).toContainText(/Tìm điểm|Ghép điểm/, { timeout: 60000 });
-        await button('Dừng', tab).click();
+        await stopAlignment(tab);
         await expect(at()).toContainText('Đã dừng');
       };
       const run = async (hint) => {
@@ -500,7 +498,7 @@ export async function checkResume(origin, root, src, reference) {
     assert.deepEqual(errors, []);
     assert.deepEqual(uploads, []);
     console.log(
-      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (algo 6 tiles redone, algo 7 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif (refused for another ortho.png), changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
+      'PASS linked photos: restart, source folder gone, conflict, resume dense and Ortho (algo 7 tiles redone, algo 9 tiles restored), 4 identical hashes and alignment, reopen with report.json following the rebuilt ortho.tif (refused for another ortho.png), changed, missing and picked again (kept after a reload), delete, low quota, opt-out; no API: no photo bytes, labelled to pick again, picked again, copy and old autosave resume',
     );
   } catch (e) {
     if (!page.isClosed()) console.log((await page.locator('body').innerText()).slice(0, 700), errors);
@@ -596,3 +594,16 @@ async function measure(dist, data, mode = 'pick') {
   }
 }
 if (import.meta.url === pathToFileURL(process.argv[1]).href) await measure(...process.argv.slice(2));
+
+export async function stopAlignment(page){
+    // Wait on every frame. On fast hosts the entire feature stage can fall
+    // between two Playwright assertion polls. Stop before the next paint.
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('.fly-status');
+      if (!/Tìm điểm|Đã đọc điểm|Ghép điểm|bình sai/.test(bar?.textContent ?? '')) return false;
+      const stop = [...bar.querySelectorAll('button')].find(b => b.textContent.trim() === 'Dừng');
+      if (!stop || stop.disabled) return false;
+      stop.click();
+      return true;
+    }, undefined, { timeout: 60000 });
+}
