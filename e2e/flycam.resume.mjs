@@ -201,7 +201,7 @@ export async function checkResume(origin, root, src, reference) {
         uploads.push(req.url());
     });
     page = ctx.pages()[0];
-    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
     await page.goto(url);
   };
   const importPhotos = async (dir, linked = false) => {
@@ -320,7 +320,7 @@ export async function checkResume(origin, root, src, reference) {
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
-    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the algo 9 tiles come back, and the hashes
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166): the current algorithm’s tiles come back, and the hashes
     // below prove the same product.
     assert.ok(
       ortho.some((t) => t.startsWith('Khôi phục Ortho · ')) && ortho.every((t) => !/(Ortho tính lại|Dựng điểm dày)/.test(t)),
@@ -449,7 +449,7 @@ export async function checkResume(origin, root, src, reference) {
     const plain = await chromium.launch({ args: ['--disable-gpu'] });
     try {
       const tab = await plain.newPage({ viewport: { width: 1440, height: 900 } });
-      tab.on('pageerror', (e) => errors.push(e.message));
+      tab.on('pageerror', (e) => errors.push(e.stack ?? e.message));
       await tab.addInitScript(noPickers);
       await tab.goto(url);
       const apis = () => [typeof showOpenFilePicker, typeof showDirectoryPicker, typeof DataTransferItem.prototype.getAsFileSystemHandle];

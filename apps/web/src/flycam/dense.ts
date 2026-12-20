@@ -26,6 +26,7 @@ export type Dense = {
   z?: Float32Array;
   ground?: Float32Array;
   coarsened?: boolean;
+  consistency?: { tested: number; outliers: number };
   engines?: string[];
 };
 

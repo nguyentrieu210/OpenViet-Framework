@@ -1,4 +1,5 @@
 import { correct, type Lens } from './stereo';
+import { refine, type Field } from './precision';
 import { canopy } from './workstation';
 import {
   readTiff,
@@ -20,6 +21,8 @@ import type { Result } from './results';
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
+  qa?: Uint8Array;
+  offsets?: number[][];
   detailed?: boolean;
   rows: [number, number];
   width: number;
@@ -83,6 +86,10 @@ export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; defl
 // FR-1185: then the block labels of the Ortho grid on it.
 export type Surface = {
   kind: 'surface';
+  precision?: boolean;
+  memory?: number;
+  gpu?: boolean;
+  thumbs?: (Blob | undefined)[];
   detailed?: boolean;
   z: Float32Array;
   width: number;
@@ -190,6 +197,7 @@ async function band(m: Band) {
       port,
     } = ready.get(v.order)!;
     ready.delete(v.order);
+    const offset = m.offsets?.[v.order];
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
       [cx, cy, cz] = v.center,
       mine = v.order + 1;
@@ -206,7 +214,10 @@ async function band(m: Band) {
       for (let b = Math.max(0, sy - 3); b <= Math.min(blockRows - 1, sy + 3); b++)
         for (let a = Math.max(0, sx - 3); a <= Math.min(columns - 1, sx + 3); a++)
           if (labels[b * columns + a] === mine) n++;
-      share[i] = n / 49;
+      const id = sy * columns + sx;
+      // Reduce the mixing width in disputed areas, retain continuous bilinear transitions.
+      const lock = m.qa ? Math.min(0.88, Math.max(0, (m.qa[id * 3 + 1] - 32) / 64)) : 0;
+      share[i] = ((1 - lock) * n) / 49 + lock * Number(labels[id] === mine);
     }
     for (let row = ya; row < yb; row++) {
       const ty = Math.floor(row / T),
@@ -247,6 +258,7 @@ async function band(m: Band) {
           if (f && seen) {
             // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
             sampleColor(colors, sw, sh, u - sx, y - sy, color, 0);
+            if (offset) for (let c = 0; c < 3; c++) color[c] += offset[c];
             // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
             const before = weights[j] > 0 ? weights[j] : 0;
             if (!detail) {
@@ -279,6 +291,7 @@ async function band(m: Band) {
             if (weights[j] > 0 || rank <= -weights[j]) continue;
             weights[j] = -rank;
             sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
+            if (offset) for (let c = 0; c < 3; c++) out[4 * j + c] += offset[c];
           }
           if (weights[j] < 0) out[4 * j + 3] = 255;
         }
@@ -387,6 +400,12 @@ self.onmessage = async ({
       post({ file: await tiff(grid, epsg, values, classes ? 'classes.tif' : 'chm.tif'), engine });
     } else if (data.kind === 'surface') {
       const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes, data);
+      const estimated = data.views.reduce(
+        (n, { box: [a, b, c, d] }) => n + (2 + Math.ceil((b - a) / data.block)) * (2 + Math.ceil((d - c) / data.block)),
+        0,
+      );
+      const field: Field | undefined =
+        data.thumbs && estimated * 4 < (data.memory ?? 512) * 65536 ? { layers: [] } : undefined;
       const labels = orthoLabels(
         z,
         data.width,
@@ -398,8 +417,20 @@ self.onmessage = async ({
         data.views,
         data.cam,
         !!data.detailed,
+        field,
+        !!data.precision,
       );
-      post({ z, labels }, [z.buffer, labels.buffer]);
+      const analysis = field
+        ? await refine(
+            field,
+            labels,
+            Math.ceil(data.ortho.width / data.block),
+            data.thumbs!,
+            !!data.gpu,
+            !!data.precision,
+          )
+        : undefined;
+      post({ z, labels, analysis }, [z.buffer, labels.buffer]);
     } else if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'retiff') post(await retiff(data));
     else if (data.kind === 'raster') post(await raster(data));

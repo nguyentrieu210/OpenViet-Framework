@@ -85,7 +85,7 @@ const labels = {
   dem: 'Độ phân giải DEM',
   ortho: 'Độ phân giải Ortho',
 };
-export type Stage = Exclude<keyof Quality, 'edits' | 'detailed'>;
+export type Stage = Exclude<keyof Quality, 'edits' | 'detailed' | 'precision'>;
 
 export function QualitySelect({
   field,
@@ -228,6 +228,15 @@ export function Settings({
             />
             Ghép ưu tiên chi tiết (thử nghiệm)
           </label>
+          <label className="fly-check">
+            <input
+              type="checkbox"
+              checked={!p.quality?.detailed && p.quality?.precision !== false}
+              disabled={!!p.quality?.detailed}
+              onChange={(e) => qualityChange({ ...(p.quality ?? original), precision: e.target.checked })}
+            />
+            Tối ưu đường nối 2D và cân màu
+          </label>
           <small>Graph Cut và ghép hai dải tần có thể làm đường nối rõ hơn. Tắt để giữ chuyển màu mềm.</small>
           <h3>Chạy tự động</h3>
         </>
@@ -337,6 +346,19 @@ export function Settings({
           {!native && (
             <details>
               <summary>Hiệu chỉnh camera và ràng buộc tọa độ</summary>
+              <label className="fly-check">
+                <input
+                  type="checkbox"
+                  checked={!!p.selfCalibrate}
+                  disabled={!!p.lens || !!ref.focal}
+                  onChange={(e) => update({ selfCalibrate: e.target.checked })}
+                />
+                Tự hiệu chuẩn và bình sai bổ sung (thử nghiệm)
+              </label>
+              <small>
+                Chỉ áp dụng khi không nhập tiêu cự hoặc hệ số ống kính. Giữ nghiệm ban đầu nếu sai số trên nhóm điểm
+                kiểm tra không giảm.
+              </small>
               <small>
                 Brown theo cạnh dài chuẩn hóa. Độ trượt ngang từ đầu đến cuối khung hình theo tỷ lệ cạnh dài. Giữ 0 nếu
                 chưa hiệu chuẩn.

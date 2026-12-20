@@ -299,11 +299,63 @@ export function Report({ run }: { run: Run }) {
             <dd>{r.fit.rejected.join(', ')}</dd>
           </>
         )}
+        {r.config.calibration !== undefined && (
+          <>
+            <dt>Hiệu chuẩn bổ sung</dt>
+            <dd>
+              {r.config.calibration
+                ? Number(r.config.calibration.before).toFixed(3) +
+                  ' → ' +
+                  Number(r.config.calibration.after).toFixed(3) +
+                  ' px · nhóm kiểm tra'
+                : 'Giữ nghiệm ban đầu'}
+            </dd>
+          </>
+        )}
+        {!!r.config.deformation?.samples && (
+          <>
+            <dt>Biến dạng phép chiếu</dt>
+            <dd title="Tỷ số diện tích so với mặt phẳng ngang. Mẫu co dưới 0,5 lần hoặc giãn trên 1,5 lần. Không phải sai số đo mốc.">
+              {r.config.deformation.folds} đảo chiều · {r.config.deformation.compressed} co ·{' '}
+              {r.config.deformation.stretched} giãn / {r.config.deformation.samples.toLocaleString('vi-VN')} mẫu
+            </dd>
+          </>
+        )}
+        {!!r.config.spillBytes && (
+          <>
+            <dt>Bộ đệm tạm OPFS</dt>
+            <dd>{Math.round(r.config.spillBytes / 1048576)} MiB</dd>
+          </>
+        )}
+        {r.config.atlas && (
+          <>
+            <dt>Phân tích vùng chồng</dt>
+            <dd>
+              {r.config.atlas.gpuViews
+                ? 'WebGPU · ' +
+                  r.config.atlas.gpuViews +
+                  ' ảnh · đỉnh bộ đệm ' +
+                  (r.config.atlas.bufferBytes / 1048576).toFixed(1) +
+                  ' MiB'
+                : 'CPU'}
+              {r.config.orthoAlgorithm === 11 ? ' · đường nối 2D' : ''}
+            </dd>
+          </>
+        )}
         {!!r.config.extraction && (
           <>
             <dt>Ngân sách xử lý</dt>
             <dd>
               Tìm điểm {r.config.extraction} luồng · tối đa {r.config.threads} luồng · {r.config.memoryMiB / 1024} GiB
+            </dd>
+          </>
+        )}
+        {!!r.consistency?.tested && (
+          <>
+            <dt>Chênh cao giữa cặp ảnh</dt>
+            <dd>
+              {((100 * r.consistency.outliers) / r.consistency.tested).toFixed(1)}% vượt ngưỡng ·{' '}
+              {r.consistency.tested.toLocaleString('vi-VN')} mẫu
             </dd>
           </>
         )}

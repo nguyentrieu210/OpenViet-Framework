@@ -20,6 +20,7 @@ export type Result = {
   dense?: number;
   densePairs?: number;
   denseGsd?: number;
+  consistency?: { tested: number; outliers: number };
   denseEngines?: string[];
   denseResumed?: boolean;
   error: number;
@@ -32,6 +33,10 @@ export type Result = {
   resumed?: boolean;
   config: {
     quality?: Quality;
+    deformation?: ReturnType<typeof import('./precision').deformation>;
+    spillBytes?: number;
+    calibration?: { before: number; after: number } | null;
+    atlas?: { gpuViews: number; bufferBytes: number };
     sourceBlock?: number;
     extraction?: number;
     gpuRequested?: boolean;
@@ -88,7 +93,14 @@ export function dropOrtho(run: Run): Run {
   const report: Result = {
     ...run.report,
     orthoGrid: undefined,
-    config: { ...run.report.config, orthoPixels: undefined, orthoAlgorithm: undefined },
+    config: {
+      ...run.report.config,
+      deformation: undefined,
+      spillBytes: undefined,
+      atlas: undefined,
+      orthoPixels: undefined,
+      orthoAlgorithm: undefined,
+    },
     files: Object.fromEntries(Object.entries(run.report.files).filter(([name]) => !name.startsWith('ortho.'))),
   };
   for (const name of run.files.keys()) if (name.startsWith('ortho.')) run.files.delete(name);
@@ -121,7 +133,9 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     !Number.isFinite(v.seconds) ||
     Object.keys(v.files).some(
       (f) =>
-        !/^(ortho\.sources|sparse\.zip|cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(f),
+        !/^(ortho\.(sources|quality)|sparse\.zip|cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(
+          f,
+        ),
     )
   )
     throw Error('Kết quả sai phiên bản, dự án hoặc lần chạy.');

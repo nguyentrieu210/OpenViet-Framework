@@ -17,6 +17,7 @@ import { exifFocal, gpsPairs, strongest, type Photo } from './photos';
 import { machine, type Params, type Snapshot } from './project';
 import type { Result, Run } from './results';
 import type { Progress } from './desktop';
+import { adjust } from './bundle';
 import { calibrate, locate } from './georef';
 import { surface, call, type Shrunk } from './surface';
 import type { Retiff } from './ortho.worker';
@@ -296,7 +297,10 @@ async function align(
       /* keep the estimated focal */
     }
   }
-  const geo = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height, features);
+  const solve = p.selfCalibrate && !p.lens && !params.ref.focal ? await adjust(rec, features, signal) : undefined;
+  if (solve) rec = solve.trial;
+  const corrected = solve ? { ...params, profile: { ...p, lens: solve.lens } } : params;
+  const geo = locate(rec, ids, photos, corrected, rec.camera.width / width, rec.camera.height / height, features);
   const points = rec.points.map((q) => [...geo.transform(q.xyz), ...q.color]);
   const error = rec.points.reduce((s, q) => s + q.error, 0) / points.length;
   if (!Number.isFinite(error) || points.some((q) => !q.every(Number.isFinite)))
@@ -361,7 +365,8 @@ async function align(
       config: {
         mode: p.mode,
         extraction,
-        lens: p.lens,
+        lens: corrected.profile.lens,
+        calibration: p.selfCalibrate ? (solve ? { before: solve.before, after: solve.after } : null) : undefined,
         gpuRequested: p.accelerator !== 'cpu',
         camera: rec.camera,
         gpsSigma: p.gpsSigma,
@@ -569,6 +574,7 @@ export async function processBrowser(
     report.denseGsd = dense.grid?.gsd;
     report.dense = dense.count;
     report.densePairs = dense.pairs;
+    report.consistency = dense.consistency;
     report.denseEngines = dense.engines;
     report.points = dense.sample;
     files.set('cloud.ply', dense.cloud);

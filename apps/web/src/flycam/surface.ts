@@ -5,6 +5,8 @@ import type { Photo } from './photos';
 import type { Result, Run } from './results';
 import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
+import { bandCache } from './atlas';
+import { deformation, inside } from './precision';
 import type { Band, Decode, Raster, Surface } from './ortho.worker';
 
 export type Shrunk = { width: number; height: number; data: Blob };
@@ -57,8 +59,10 @@ export async function surface(
   const dem = scaledGrid(base, quality.dem);
   // Keep the reference blend by default. Never mix tiles from either method.
   const detailed = !!quality.detailed;
-  const ORTHO_ALGORITHM = detailed ? 8 : 9;
+  const precision = !detailed && quality.precision !== false;
+  const ORTHO_ALGORITHM = detailed ? 8 : precision ? 11 : 9;
   const epsg = report.fit.epsg!;
+  let cache: Awaited<ReturnType<typeof bandCache>>;
   const pool: Worker[] = [];
   const worker = (k: number) =>
     (pool[k] ??= new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
@@ -355,10 +359,24 @@ export async function surface(
     // the cameras only, so restored tiles cannot change the colour of the others.
     const block = Math.max(1, Math.round(0.3 / gsd)),
       columns = Math.ceil(width / block);
-    const { z: projection, labels } = await call<{ z: Float32Array; labels: Uint16Array }>(
+    if (fresh && !restored.length)
+      notify({ label: precision ? 'Kiểm tra biến dạng và tối ưu đường nối' : 'Phân tích vùng chồng ảnh', percent: 86 });
+    const {
+      z: projection,
+      labels,
+      analysis,
+    } = await call<{
+      z: Float32Array;
+      labels: Uint16Array;
+      analysis?: Awaited<ReturnType<typeof import('./precision').refine>>;
+    }>(
       worker(0),
       {
         kind: 'surface',
+        precision,
+        gpu: report.config.gpuRequested,
+        memory: report.config.memoryMiB,
+        thumbs: views.map((v) => photos[v.index].thumb),
         detailed,
         z,
         width: dem.width,
@@ -374,15 +392,23 @@ export async function surface(
       } satisfies Surface,
       signal,
     );
+    if (!analysis && precision)
+      report.warnings.push('Thiếu bộ nhớ cho phân tích ảnh chồng. Chỉ áp dụng hiệu chỉnh hình học và chuyển màu mềm.');
+    if (analysis) {
+      report.config.atlas = analysis.stats;
+      files.set('ortho.quality', new File([analysis.qa.slice().buffer], 'ortho.quality'));
+    }
     for (const e of quality.edits ?? []) {
       const source = views.findIndex((v) => v.index === e.index);
       if (source < 0) throw Error('Ảnh nguồn chưa căn.');
       for (let i = 0; i < labels.length; i++) {
         const x = left + ((i % columns) + 0.5) * block * gsd,
           y = top - (Math.floor(i / columns) + 0.5) * block * gsd;
-        if ((x - e.east) ** 2 + (y - e.north) ** 2 <= e.radius ** 2) labels[i] = source + 1;
+        if (e.polygon ? inside(x, y, e.polygon) : (x - e.east) ** 2 + (y - e.north) ** 2 <= e.radius ** 2)
+          labels[i] = source + 1;
       }
     }
+    report.config.deformation = deformation(projection, dem, views, labels, columns, block * gsd);
     report.config.sourceBlock = block;
     files.set('ortho.sources', new File([labels.slice().buffer], 'ortho.sources'));
     // SPEC 118 SC-1184: the labels for ortho_quality.py --labels, on a page the e2e opens with ?orthoLabels only.
@@ -429,6 +455,8 @@ export async function surface(
       saving = Promise.resolve();
     const pending: [number, Uint8ClampedArray<ArrayBuffer>][] = [];
     // All at once and fail fast: a band waits for its photos from every decoder.
+    if (lanes > 1 && width * height * 4 > report.config.memoryMiB * 1048576 * 0.1)
+      cache = await bandCache(width * height * 4);
     const [parts] = await Promise.all([
       Promise.all(
         bands.map(({ r0, r1, list }, k) => {
@@ -437,6 +465,8 @@ export async function surface(
           const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
+            qa: precision ? analysis?.qa : undefined,
+            offsets: precision ? analysis?.offsets : undefined,
             detailed,
             rows: [r0, r1],
             width,
@@ -497,7 +527,7 @@ export async function surface(
                 });
               }
             },
-          );
+          ).then(({ band }) => (cache ? cache.put(k, band) : band));
         }),
       ),
       ...channels.map((c, d) => {
@@ -527,8 +557,20 @@ export async function surface(
     // Free decoder canvases, depth maps and blending arrays before PNG/TIFF export.
     pool.splice(0).forEach((w) => w.terminate());
     await saving;
-    const image = parts.length === 1 ? parts[0].band : new Uint8ClampedArray(4 * width * height);
-    if (parts.length > 1) for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
+    const image =
+      parts.length === 1 && parts[0] instanceof Uint8ClampedArray
+        ? parts[0]
+        : new Uint8ClampedArray(4 * width * height);
+    if (parts.length > 1)
+      for (const [k, { r0 }] of bands.entries()) {
+        signal.throwIfAborted();
+        const part = parts[k];
+        if (part instanceof Uint8ClampedArray) image.set(part, 4 * r0 * width);
+        else
+          for (let off = 0; off < part.size; off += 8388608)
+            image.set(new Uint8Array(await part.slice(off, off + 8388608).arrayBuffer()), 4 * r0 * width + off);
+      }
+    if (cache) report.config.spillBytes = cache.bytes();
     parts.length = 0;
     for (const [t, rgba] of restored) {
       const [x, y, w, h] = rect(t);
@@ -547,5 +589,6 @@ export async function surface(
     lap('ortho');
   } finally {
     pool.forEach((w) => w.terminate());
+    await cache?.close();
   }
 }

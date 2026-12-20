@@ -28,6 +28,7 @@ export type Sources = {
   revise?: (quality: import('../quality').Quality) => void;
 };
 type Live = {
+  overlay?: { image: HTMLCanvasElement; size: number };
   mask?: { x: number; y: number; radius: number };
   home?: () => void;
   actual?: () => void;
@@ -76,6 +77,8 @@ export function RasterView({
   const s = useRef<Live>({ pts, style, version: 0, request: () => {}, measure: async () => undefined });
   const sources = run.files.get('ortho.sources'),
     block = r.config.sourceBlock;
+  const [heat, setHeat] = useState('');
+  const qa = name === 'ortho' ? run.files.get('ortho.quality') : undefined;
   const file = spot && photos?.[spot.index]?.file;
   useEffect(() => {
     if (!file?.size) {
@@ -122,6 +125,41 @@ export function RasterView({
       ? { x: (spot.east - grid.left) / cell, y: (grid.top - spot.north) / cell, radius: radius / cell }
       : undefined;
   // Back-project using the nearest sampled 3D point for a visual hint only.
+  useEffect(() => {
+    let alive = true;
+    const st = s.current;
+    st.overlay = undefined;
+    st.request();
+    if (heat && qa && block) {
+      const w = Math.ceil(grid.width / block),
+        h = Math.ceil(grid.height / block);
+      if (qa.size !== 3 * w * h || w * h > 4000000) return;
+      void qa
+        .arrayBuffer()
+        .then((buf) => {
+          if (!alive) return;
+          const data = new Uint8Array(buf),
+            image = document.createElement('canvas');
+          image.width = w;
+          image.height = h;
+          const ctx = image.getContext('2d')!,
+            pixels = ctx.createImageData(w, h);
+          for (let i = 0; i < w * h; i++) {
+            const count = data[i * 3],
+              risk =
+                heat === 'coverage' ? Math.max(0, 1 - count / 4) : count < 2 ? 1 : Math.min(1, data[3 * i + 1] / 45);
+            pixels.data.set([255 * risk, 195 * (1 - risk), 90, count ? 120 : 165], 4 * i);
+          }
+          ctx.putImageData(pixels, 0, 0);
+          st.overlay = { image, size: block / scale };
+          st.request();
+        })
+        .catch(() => setError('Không đọc được lớp kiểm tra.'));
+    }
+    return () => {
+      alive = false;
+    };
+  }, [qa, heat, block, scale, grid.width, grid.height]);
   const camera = r.cameras.find((c) => c.index === spot?.index);
   const intrinsics = r.config.camera;
   function hint() {
@@ -228,6 +266,19 @@ export function RasterView({
       keep = new Set([...keys, ...under]);
       [...under].sort((a, b) => +b.split('/')[0] - +a.split('/')[0]).forEach(draw);
       keys.filter((k) => tiles.get(k)?.version === version).forEach(draw);
+      if (st.overlay) {
+        const { image, size } = st.overlay;
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          image,
+          -v.x * v.scale,
+          -v.y * v.scale,
+          image.width * size * v.scale,
+          image.height * size * v.scale,
+        );
+        ctx.restore();
+      }
       if (st.mask) {
         ctx.save();
         ctx.beginPath();
@@ -451,10 +502,14 @@ export function RasterView({
     return () => {
       worker.terminate();
       for (const [h] of helpers) h.terminate();
+      // A replacement overlay can schedule paint before the next tile worker mounts.
+      st.request = () => {};
+      levels = undefined;
       cancelAnimationFrame(frame);
       resize.disconnect();
       for (const [type, f] of on) el.removeEventListener(type, f as EventListener);
       for (const t of tiles.values()) t.bitmap.close();
+      tiles.clear();
     };
   }, [png, tif, name, grid.gsd, grid.width]);
   // Redraw for new points or style; measurements follow the points.
@@ -520,6 +575,20 @@ export function RasterView({
             false,
             inspect,
           )}
+        {qa && (
+          <>
+            <select aria-label="Lớp kiểm tra Ortho" value={heat} onChange={(e) => setHeat(e.target.value)}>
+              <option value="">Ảnh ghép</option>
+              <option value="coverage">Độ phủ ảnh</option>
+              <option value="difference">Sai khác màu</option>
+            </select>
+            {heat && (
+              <small>
+                {heat === 'coverage' ? 'Đỏ ít ảnh · xanh từ 4 ảnh' : 'Đỏ sai khác lớn hoặc thiếu ảnh đối chiếu'}
+              </small>
+            )}
+          </>
+        )}
         {inspect && !spot && <small>Nhấp lên bình đồ để xem ảnh ưu tiên.</small>}
         <button type="button" aria-label="Phóng to" onClick={() => s.current.zoom?.(1.5)}>
           +
@@ -670,6 +739,22 @@ export function RasterView({
                 () =>
                   revise({ ...r.config.quality!, edits: [...(r.config.quality!.edits ?? []), { ...spot, radius }] }),
                 !url || radius < 0.3 || radius > 100 || (r.config.quality.edits?.length ?? 0) >= 100,
+              )}
+              {pts.length >= 3 ? (
+                button(
+                  'Ưu tiên trong đa giác đo',
+                  () =>
+                    revise({
+                      ...r.config.quality!,
+                      edits: [
+                        ...(r.config.quality!.edits ?? []),
+                        { ...spot, radius: 2, polygon: pts.map((p) => map(p) as XY) },
+                      ],
+                    }),
+                  !url || pts.length > 512 || !area || (r.config.quality.edits?.length ?? 0) >= 100,
+                )
+              ) : (
+                <small>Để khoanh vùng, tắt Ảnh nguồn, đo ít nhất 3 đỉnh rồi chọn lại ảnh nguồn.</small>
               )}
               {!!r.config.quality.edits?.length &&
                 button('Hoàn tác vùng cuối', () =>

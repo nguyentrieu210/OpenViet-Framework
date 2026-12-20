@@ -3,7 +3,8 @@ import type { Result } from './results';
 
 export type Quality = {
   detailed?: boolean;
-  edits?: { east: number; north: number; radius: number; index: number }[];
+  precision?: boolean;
+  edits?: { east: number; north: number; radius: number; polygon?: [number, number][]; index: number }[];
   dense: 0 | 640 | 1800 | 3200 | 8192;
   dem: 1 | 2 | 4;
   // SPEC 118 FR-1181: Ortho cell = the photos' native cell × this. 0 (before SPEC 118) reads as 1.
@@ -15,6 +16,7 @@ export const standard: Quality = { dense: 1800, dem: 1, ortho: 1 };
 export function validQuality(q: Quality) {
   return (
     !!q &&
+    (q.precision === undefined || typeof q.precision === 'boolean') &&
     (q.detailed === undefined || typeof q.detailed === 'boolean') &&
     (!q.edits ||
       (Array.isArray(q.edits) &&
@@ -24,6 +26,11 @@ export function validQuality(q: Quality) {
             e &&
             Number.isFinite(e.east) &&
             Number.isFinite(e.north) &&
+            (e.polygon === undefined ||
+              (Array.isArray(e.polygon) &&
+                e.polygon.length >= 3 &&
+                e.polygon.length <= 512 &&
+                e.polygon.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)))) &&
             e.radius > 0 &&
             e.radius <= 100 &&
             Number.isInteger(e.index) &&
@@ -40,6 +47,7 @@ export function changedParts(before: Quality, after: Quality) {
   if (before.dem !== after.dem) return ['ortho:', 'result'];
   // Keep the unmodified DEM available while recomputing the projection.
   if (
+    before.precision !== after.precision ||
     !!before.detailed !== !!after.detailed ||
     before.ortho !== after.ortho ||
     JSON.stringify(before.edits) !== JSON.stringify(after.edits)
@@ -185,6 +193,11 @@ export function depthMap(
 
 // SPEC 118 FR-1185: how well a photo sees a point: cos of its ray from the vertical × (1 − distance from
 // the image centre / half diagonal). dx, dy, dz: point − camera centre; (u, v) its pixel in the frame.
+export function projectionScore(change: number) {
+  if (change >= 1 || !Number.isFinite(change)) return 0;
+  const excess = Math.max(0, Math.abs(change) - 0.12);
+  return 1 / (1 + 9 * excess * excess);
+}
 export function viewScore(dx: number, dy: number, dz: number, u: number, v: number, width: number, height: number) {
   const a = u - width / 2,
     b = v - height / 2;
@@ -215,6 +228,8 @@ export function orthoLabels(
   views: { r: number[]; center: number[]; box: number[]; dem: number[] }[],
   cam: Camera,
   cut = true,
+  field?: import('./precision').Field,
+  guard = false,
 ) {
   const columns = Math.ceil(ortho.width / block),
     rows = Math.ceil(ortho.height / block),
@@ -228,6 +243,7 @@ export function orthoLabels(
     covered = new Float32Array(columns * rows),
     labels = new Uint16Array(columns * rows),
     scores: { x: number; y: number; w: number; s: Float32Array }[] = [];
+  if (field) field.heights = heights;
   const dw = Math.ceil(cam.width / DEPTH_STEP);
   for (const [order, v] of views.entries()) {
     const [x0, x1, y0, y1] = v.box,
@@ -236,6 +252,8 @@ export function orthoLabels(
       w = Math.max(0, Math.ceil(x1 / block) - x),
       s = new Float32Array(w * Math.max(0, Math.ceil(y1 / block) - y));
     scores.push({ x, y, w, s });
+    const uv = field ? new Uint32Array(s.length) : undefined;
+    if (uv) field!.layers.push({ x, y, w, s, uv });
     if (!s.length) continue;
     const map = depthMap(z, width, gsd, left, top, v.dem, v.r, v.center, cam);
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
@@ -252,7 +270,20 @@ export function orthoLabels(
       const u = cam.cx + ((dx * r00 + dy * r01 + dz * r02) * cam.focal) / d,
         t = cam.cy + ((dx * r10 + dy * r11 + dz * r12) * cam.focal) / d;
       if (!(u >= 0 && u < cam.width && t >= 0 && t < cam.height)) continue;
-      const score = viewScore(dx, dy, dz, u, t, cam.width, cam.height);
+      let score = viewScore(dx, dy, dz, u, t, cam.width, cam.height);
+      // Relative signed projected area vs. a horizontal patch with the same centre.
+      // Surface row goes south, so the north derivative uses the previous row.
+      if (guard && dz < 0) {
+        const col = b % columns;
+        const east = col + 1 < columns ? heights[b + 1] : -9999,
+          west = col ? heights[b - 1] : -9999;
+        const north = b >= columns ? heights[b - columns] : -9999,
+          south = b + columns < heights.length ? heights[b + columns] : -9999;
+        const slope = (a: number, c: number) =>
+          a === -9999 ? (c === -9999 ? 0 : e - c) : c === -9999 ? a - e : (a - c) * 0.5;
+        const change = (dx * slope(east, west) + dy * slope(north, south)) / (dz * block * ortho.gsd);
+        score *= projectionScore(change);
+      }
       if (hidden(d, map[Math.floor(t / DEPTH_STEP) * dw + Math.floor(u / DEPTH_STEP)])) {
         if (!best[b] && score > covered[b]) {
           covered[b] = score;
@@ -260,6 +291,7 @@ export function orthoLabels(
         }
         continue;
       }
+      if (uv) uv[i] = Math.floor((u * 65536) / cam.width) | (Math.floor((t * 65536) / cam.height) << 16);
       s[i] = score;
       if (s[i] > best[b]) {
         best[b] = s[i];
@@ -713,7 +745,7 @@ export function projectionSurface(
   height: number,
   gsd: number,
   boxes: number[][],
-  flight?: { left: number; top: number; views: { center: number[]; dem: number[] }[] },
+  flight?: { precision?: boolean; left: number; top: number; views: { center: number[]; dem: number[] }[] },
 ) {
   const out = z.slice();
   // shortcut: one median and MAD per ~0.25 m block, from at most 11 × 11 samples of its 1 m window; per cell if block edges show.
@@ -790,7 +822,7 @@ export function projectionSurface(
   // there. The sum of the two horizontal offsets bounds the depth change.
   const span = Math.max(8, Math.round(1 / gsd)),
     cols = Math.ceil(width / span);
-  const limits = new Float32Array(cols * Math.ceil(height / span)).fill(flight ? 0.22 : 1.2);
+  const limits = new Float32Array(cols * Math.ceil(height / span)).fill(flight?.precision ? 0.12 : flight ? 0.22 : 1.2);
   if (flight) {
     for (const {
       center: [cx, cy, cz],
@@ -804,7 +836,13 @@ export function projectionSurface(
           if (h === -9999 || h >= cz) continue;
           const offset = Math.abs(flight.left + (x + 0.5) * gsd - cx) + Math.abs(flight.top - (y + 0.5) * gsd - cy);
           const id = by * cols + bx;
-          limits[id] = Math.max(limits[id], Math.min(1.2, (0.24 * (cz - h)) / Math.max(gsd, offset)));
+          limits[id] = Math.max(
+            limits[id],
+            Math.min(
+              flight.precision ? 0.85 : 1.2,
+              ((flight.precision ? 0.16 : 0.24) * (cz - h)) / Math.max(gsd, offset),
+            ),
+          );
         }
     }
   }
@@ -827,5 +865,24 @@ export function projectionSurface(
     }
   }
   for (let i = 0; i < out.length; i++) out[i] = (out[i] + tmp[i]) * 0.5;
+  // Variable limits can reintroduce a horizontal jump during the vertical pass,
+  // especially where the set of available cameras changes. Finish with the same
+  // symmetric Lipschitz envelope in both directions, without changing the DSM.
+  if (flight?.precision) {
+    tmp.set(out);
+    const rise = gsd * 0.42;
+    for (const step of [1, -1, width, -width]) {
+      const forward = step > 0;
+      for (let k = Math.abs(step); k < out.length; k++) {
+        const i = forward ? k : out.length - 1 - k;
+        if (Math.abs(step) === 1 && k % width === 0) continue;
+        const j = i - step;
+        if (out[i] === -9999 || out[j] === -9999) continue;
+        out[i] = Math.min(out[i], out[j] + rise);
+        tmp[i] = Math.max(tmp[i], tmp[j] - rise);
+      }
+    }
+    for (let i = 0; i < out.length; i++) out[i] = (out[i] + tmp[i]) * 0.5;
+  }
   return out;
 }

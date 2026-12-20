@@ -32,7 +32,16 @@ import {
   type Photo,
 } from './photos';
 import { native, type Progress } from './desktop';
-import { defaults, filesByName, openProject, saveProject, type Params, type Profile, type Snapshot } from './project';
+import {
+  machine,
+  defaults,
+  filesByName,
+  openProject,
+  saveProject,
+  type Params,
+  type Profile,
+  type Snapshot,
+} from './project';
 import { QualitySelect, Settings, type Stage } from './Settings';
 import { quickOff } from './quick';
 import { changedParts, original, type Quality } from './quality';
@@ -49,6 +58,40 @@ import './flycam.css';
 
 const SurveyReport = lazy(() => import('./SurveyReport'));
 const windowsZip = '/downloads/flycam/OpenViet-Flycam-Windows-x64.zip';
+
+function Budget({ profile, percent }: { profile: Profile; percent: number }) {
+  const start = useRef({ at: performance.now(), percent });
+  const previous = useRef(percent);
+  useEffect(() => {
+    // A restored checkpoint can jump from 1 to 86. Never extrapolate that jump.
+    if (percent < previous.current || percent - previous.current > 10 || percent === 86)
+      start.current = { at: performance.now(), percent };
+    previous.current = percent;
+  }, [percent]);
+  const [tick, set] = useState(performance.now());
+  useEffect(() => {
+    const id = setInterval(() => set(performance.now()), 2000);
+    return () => clearInterval(id);
+  }, []);
+  const seconds = Math.max(0, (tick - start.current.at) / 1000),
+    advance = percent - start.current.percent,
+    eta = advance > 1 && percent < 98 && seconds > 10 ? Math.ceil((seconds * (100 - percent)) / advance / 60) : 0;
+  const { threads, ram } = machine(profile);
+  const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+  const label =
+    'Ngân sách ' +
+    threads +
+    ' luồng · ' +
+    ram +
+    ' GiB · ' +
+    (profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động') +
+    (heap ? ' · JS ' + Math.round(heap / 1048576) + ' MiB' : '');
+  return (
+    <small title={label + ' · Thời gian ước tính theo tiến độ, có thể thay đổi theo bước.'}>
+      {Math.floor(percent)}% · {threads} luồng / {ram} GiB{eta ? ' · ~' + eta + ' phút' : ''}
+    </small>
+  );
+}
 
 function Preview({
   photo,
@@ -232,6 +275,15 @@ function QualityStep({
                     onChange={(e) => choose({ ...choice, detailed: e.target.checked })}
                   />
                   Ghép ưu tiên chi tiết (thử nghiệm)
+                </label>
+                <label className="fly-check">
+                  <input
+                    type="checkbox"
+                    checked={!choice.detailed && choice.precision !== false}
+                    disabled={!!choice.detailed}
+                    onChange={(e) => choose({ ...choice, precision: e.target.checked })}
+                  />
+                  Tối ưu đường nối 2D và cân màu
                 </label>
                 <small>Có thể làm đường nối rõ hơn. Tắt để giữ chuyển màu mềm.</small>
               </>
@@ -1604,6 +1656,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
               <>
                 <progress value={state.percent} max={100} aria-label="Tiến độ" />
                 <span>{state.label}</span>
+                {processing && !native && <Budget profile={params.profile} percent={state.percent} />}
                 {processing ? (
                   <button type="button" onClick={stopAction.run}>
                     Dừng
