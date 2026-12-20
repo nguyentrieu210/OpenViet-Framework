@@ -17,7 +17,7 @@ import { exifFocal, gpsPairs, strongest, type Photo } from './photos';
 import { machine, type Params, type Snapshot } from './project';
 import type { Result, Run } from './results';
 import type { Progress } from './desktop';
-import { optimizeRTK, applyRTK } from './rtk';
+import { optimizeRTK, applyRTK, sensorLenses } from './rtk';
 import { adjust } from './bundle';
 import { calibrate, locate } from './georef';
 import { surface, call, type Shrunk } from './surface';
@@ -300,6 +300,7 @@ async function align(
   }
   // Only automatically calibrate a fully registered, homogeneous fixed-RTK block.
   // No control markers, manually fixed focal or user weights enter this branch.
+  let bySensor: ReturnType<typeof sensorLenses>;
   let fixed: Awaited<ReturnType<typeof optimizeRTK>>;
   if (
     params.ref.mode === 'gps' &&
@@ -307,10 +308,10 @@ async function align(
     !p.lens &&
     !params.ref.focal &&
     ids.length >= 8 &&
-    ids.length <= 256 &&
+    ids.length <= 5000 &&
     rec.images.every((im) => im.registered) &&
     ids.every(
-      (i) => photos[i].rtkSigma && photos[i].position?.altitude != null && photos[i].camera === photos[ids[0]].camera,
+      (i) => photos[i].rtkSigma && photos[i].position?.altitude != null && photos[i].focal35 === photos[ids[0]].focal35,
     )
   ) {
     const base = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height);
@@ -329,7 +330,15 @@ async function align(
     fixed = await optimizeRTK(stations, xyz, rec.camera, rec.points, features, signal, (k) =>
       notify({ label: 'Bình sai RTK · lượt ' + (k + 1), percent: 68.5 + 0.07 * k }),
     );
-    if (fixed) applyRTK(fixed, rec, features);
+    if (fixed) {
+      bySensor = sensorLenses(
+        fixed,
+        ids.map((i) => photos[i].camera ?? 'unknown'),
+        rec.points,
+        features,
+      );
+      applyRTK(fixed, rec, features, bySensor);
+    }
   }
   const solve =
     !fixed && p.selfCalibrate && !p.lens && !params.ref.focal ? await adjust(rec, features, signal) : undefined;
@@ -365,7 +374,12 @@ async function align(
         p.gpsSigma +
         ' m.',
     );
-  if (!geo.passed) warnings.push('Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.');
+  if (!geo.passed)
+    warnings.push(
+      geo.fit.mode === 'gps'
+        ? 'Phạm vi căn ảnh co bất thường so với GPS. Đã chặn tạo bản đồ. Kiểm tra ảnh trùng, tuyến bay, GPS và thêm mốc đo.'
+        : 'Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.',
+    );
   if (geo.fit.mode === 'gps')
     warnings.push('Định vị GPS sơ bộ. Sai số hiển thị là độ khớp tâm ảnh, chưa có điểm kiểm độc lập.');
   const model = new File([new Uint8Array(zipSync(toColmapBinary(rec, features), { level: 0 }))], 'sparse.zip');
@@ -412,6 +426,7 @@ async function align(
             ? null
             : undefined,
         rtkBundle: fixed ? true : undefined,
+        sensorLenses: bySensor ? Object.fromEntries(ids.map((id, i) => [id, bySensor![i]])) : undefined,
         gpuRequested: p.accelerator !== 'cpu',
         camera: rec.camera,
         gpsSigma: p.gpsSigma,
@@ -619,6 +634,8 @@ export async function processBrowser(
     report.denseGsd = dense.grid?.gsd;
     report.dense = dense.count;
     report.densePairs = dense.pairs;
+    report.observed = dense.observed;
+    report.extraPairs = dense.extraPairs;
     report.consistency = dense.consistency;
     report.denseEngines = dense.engines;
     report.points = dense.sample;

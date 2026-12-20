@@ -1,3 +1,4 @@
+import { spanGaps, laneLimit } from './blocks';
 import { elevations, fillHoles, scaledGrid } from './quality';
 import { hash } from './photos';
 import { Voxels, sub, dot } from './stereo';
@@ -63,6 +64,7 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
   let before = 0;
   for (const v of z) if (v !== missing) before++;
   fillHoles(z, w, h);
+  if (gsd < 0.25) spanGaps(z, w, h, gsd);
   const ground = z.slice(),
     tmp = new Float32Array(z.length);
   function pass(src: Float32Array, dst: Float32Array, step: number, stride: number, extent: number, low: boolean) {
@@ -108,16 +110,27 @@ async function build(input: Input) {
   const floor = percentile(elevations, 0.002),
     ceiling = percentile(elevations, 0.998);
   const tolerance = Math.max((ceiling - floor) * 0.2, 15 * (grid?.gsd ?? 0));
+  // Additional baselines contribute to the height grid only. Do not grow
+  // the PLY or evict observations from the original pair selection.
   const pairs = [...selected.values()];
+  if (grid && cam.width >= 2400 && input.memory >= 3072) {
+    const depth = percentile(
+      views.map((v) =>
+        percentile(
+          points.slice(0, 500).map((p) => dot(sub(p, v.center), v.r.slice(6))),
+          0.5,
+        ),
+      ),
+      0.5,
+    );
+    const extra = densePairs(views, input.pairs, depth, cam, 3);
+    for (const [key, pair] of extra) if (!selected.has(key)) pairs.push(pair);
+  }
   // SPEC 116 FR-1165: pairs run in parallel lanes, about 48 bytes per pixel each. Their points
   // are fused in pair order, so the DSM and the cloud do not depend on which lane ends first.
   const lanes = Math.max(
     1,
-    Math.min(
-      input.useGPU ? Math.min(input.threads, 1 + Math.floor(input.threads / 4)) : input.threads,
-      pairs.length,
-      Math.floor((input.memory * 1048576) / (48 * cam.width * cam.height)),
-    ),
+    Math.min(input.threads, pairs.length, Math.floor((input.memory * 1048576) / (48 * cam.width * cam.height))),
   );
   const slots: ({ promise: Promise<Lane>; resolve: (v: Lane) => void; reject: (e: unknown) => void } | undefined)[] =
     pairs.map(() => {
@@ -148,11 +161,20 @@ async function build(input: Input) {
     Math.floor((input.memory * 1048576) / 8 / (4 * cam.width * cam.height)),
   );
   Promise.all(
-    pool.map(async (worker) => {
+    pool.map(async (worker, lane) => {
       while (next < pairs.length) {
+        // Only throttle before reserving a job. The first lane always runs,
+        // so memory pressure cannot deadlock the ordered fusion queue.
+        const memory = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } })
+          .memory;
+        if (memory && lane >= laneLimit(lanes, memory.usedJSHeapSize, memory.jsHeapSizeLimit)) {
+          await new Promise<void>((r) => waiting.push(r));
+          continue;
+        }
         const k = next++;
         // Stay at most two rounds ahead of the fusion below.
-        while (k >= consumed + 2 * lanes) await new Promise<void>((r) => waiting.push(r));
+        while (k >= consumed + lanes + (input.memory >= 8192 ? lanes : 1))
+          await new Promise<void>((r) => waiting.push(r));
         const [i, j] = pairs[k];
         // Post right after take(): other lanes may wait for the photos it reserves.
         const given = await photos.take(views[i].index, views[j].index);
@@ -203,12 +225,13 @@ async function build(input: Input) {
         const x = xyz[p],
           y = xyz[p + 1],
           height = xyz[p + 2];
-        fused.add(x, y, height, colors[p], colors[p + 1], colors[p + 2]);
+        if (k < selected.size) fused.add(x, y, height, colors[p], colors[p + 1], colors[p + 2]);
         if (!grid || !z || !counts) continue;
         const col = Math.floor((x - grid.left) / grid.gsd),
           row = Math.floor((grid.top - y) / grid.gsd);
         if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) continue;
         const i = row * grid.width + col;
+        if (k >= selected.size && counts[i] >= 2) continue;
         if (lastPair && !(i & 15) && lastPair[i >> 4] !== k + 1) {
           if (lastPair[i >> 4]) {
             consistency.tested++;
@@ -268,6 +291,8 @@ async function build(input: Input) {
     consistency,
     engines: [...engines],
     pairs: used,
+    extraPairs: pairs.length - selected.size,
+    observed: z ? z.reduce((n, v) => n + Number(v !== missing), 0) / z.length : undefined,
     grid,
     z,
     coarsened,

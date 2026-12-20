@@ -28,7 +28,7 @@ def checkpoints(report, folder, photos):
         raise ValueError("Photo count differs from the reconstruction")
     cameras = {files[a["index"]].name: a for a in report["cameras"]}
     c = config["camera"]
-    lens = config.get("lens") or {}
+    lenses = config.get("sensorLenses") or {}
     side = max(c["width"], c["height"])
     observations = [s.split() for s in (folder / "gcp_list.txt").read_text().splitlines()[1:] if s.strip()]
     errors = {}
@@ -41,6 +41,7 @@ def checkpoints(report, folder, photos):
                     continue
                 used.add(name)
                 pose = cameras[name]
+                lens = lenses.get(str(pose["index"])) or config.get("lens") or {}
                 with Image.open(photos / name) as im:
                     x0 = (float(u) / im.width - .5) * c["width"] / side
                     y0 = (float(v) / im.height - .5) * c["height"] / side

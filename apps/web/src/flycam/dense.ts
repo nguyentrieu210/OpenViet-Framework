@@ -26,6 +26,8 @@ export type Dense = {
   z?: Float32Array;
   ground?: Float32Array;
   coarsened?: boolean;
+  observed?: number;
+  extraPairs?: number;
   consistency?: { tested: number; outliers: number };
   engines?: string[];
 };
@@ -40,6 +42,7 @@ export function densePairs(
   pairs: [number, number, number][],
   depth: number,
   cam: Pick<Camera, 'focal' | 'width' | 'height'>,
+  partners = 2,
 ) {
   const candidates = views.map(() => [] as { score: number; tracks: number; other: number }[]);
   const lookup = new Map(views.map((v, i) => [v.index, i]));
@@ -72,7 +75,7 @@ export function densePairs(
   }
   const selected = new Map<string, [number, number]>();
   for (const [i, links] of candidates.entries()) {
-    for (const { other: j } of links.sort((a, b) => b.score - a.score || b.tracks - a.tracks).slice(0, 2)) {
+    for (const { other: j } of links.sort((a, b) => b.score - a.score || b.tracks - a.tracks).slice(0, partners)) {
       const a = Math.min(i, j),
         b = Math.max(i, j);
       selected.set(a + '-' + b, [a, b]);
@@ -142,7 +145,7 @@ export async function measure(
       center: v.center,
       r: v.r.to1DArray(),
       file: photos[v.index].file,
-      lens: model.summary.config.lens,
+      lens: model.summary.config.sensorLenses?.[v.index] ?? model.summary.config.lens,
     })),
     cam,
     points: model.points.filter((_, i) => i % Math.ceil(model.points.length / 25000) === 0),

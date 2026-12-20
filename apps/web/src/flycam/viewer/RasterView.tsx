@@ -147,7 +147,13 @@ export function RasterView({
           for (let i = 0; i < w * h; i++) {
             const count = data[i * 3],
               risk =
-                heat === 'coverage' ? Math.max(0, 1 - count / 4) : count < 2 ? 1 : Math.min(1, data[3 * i + 1] / 45);
+                heat === 'geometry'
+                  ? data[i * 3 + 2] / 255
+                  : heat === 'coverage'
+                    ? Math.max(0, 1 - count / 4)
+                    : count < 2
+                      ? 1
+                      : Math.min(1, data[3 * i + 1] / 45);
             pixels.data.set([255 * risk, 195 * (1 - risk), 90, count ? 120 : 165], 4 * i);
           }
           ctx.putImageData(pixels, 0, 0);
@@ -580,11 +586,16 @@ export function RasterView({
             <select aria-label="Lớp kiểm tra Ortho" value={heat} onChange={(e) => setHeat(e.target.value)}>
               <option value="">Ảnh ghép</option>
               <option value="coverage">Độ phủ ảnh</option>
+              {r.config.riskFraction != null && <option value="geometry">Rủi ro hình học</option>}
               <option value="difference">Sai khác màu</option>
             </select>
             {heat && (
               <small>
-                {heat === 'coverage' ? 'Đỏ ít ảnh · xanh từ 4 ảnh' : 'Đỏ sai khác lớn hoặc thiếu ảnh đối chiếu'}
+                {heat === 'geometry'
+                  ? 'Đỏ có nguy cơ méo, thiếu cao độ hoặc thiếu ảnh kiểm chứng'
+                  : heat === 'coverage'
+                    ? 'Đỏ ít ảnh · xanh từ 4 ảnh'
+                    : 'Đỏ sai khác lớn hoặc thiếu ảnh đối chiếu'}
               </small>
             )}
           </>

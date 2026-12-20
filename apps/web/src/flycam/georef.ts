@@ -259,7 +259,7 @@ export function locate(
     }
   }
   for (const c of joint) if (c.index !== undefined && gpsSigma) c.sigma = photos[c.index].rtkSigma ?? gpsSigma;
-  const uncertainty = (c: Control) => (c.sigma ?? (c.index === undefined ? gcpSigma : gpsSigma));
+  const uncertainty = (c: Control) => c.sigma ?? (c.index === undefined ? gcpSigma : gpsSigma);
   let frame = similarity(controls);
   if (gpsSigma || (params.profile.gcpSigma && mode === 'gcp')) {
     for (let k = 0; k < 4; k++)
@@ -300,7 +300,16 @@ export function locate(
       ...checks.map((c) => ({ id: c.id, role: 'check' as const, ...table(c), rays: c.rays! })),
     ];
   const passed =
-    mode === 'gps' || (fit.xy <= 0.5 && fit.z <= 0.5 && controls.every((c) => Math.hypot(...error(c)) <= 0.5));
+    mode === 'gps'
+      ? !(
+          features &&
+          collapsedGPS(
+            controls.map((c) => c.target),
+            controls.map((c) => transform(c.local)),
+            fit.xy,
+          )
+        )
+      : fit.xy <= 0.5 && fit.z <= 0.5 && controls.every((c) => Math.hypot(...error(c)) <= 0.5);
   if (!passed) return { ...relative, fit: { ...fit, epsg: undefined }, passed };
   return {
     transform,
@@ -353,4 +362,19 @@ export function calibrate(rec: Reconstruction, features: import('colmap-wasm').F
   }
   if (!(total / n <= 1.5))
     throw Error('Tiêu cự không phù hợp với điểm chung. Kiểm tra thông số hoặc đặt 0 để tự tính.');
+}
+
+// A few distant poses can dominate the least-squares scale while nearly
+// all cameras collapse to one location. Compare robust horizontal spans.
+export function collapsedGPS(target: number[][], fit: number[][], rmse: number) {
+  if (target.length < 8 || target.length !== fit.length || rmse < 10) return false;
+  const span = (rows: number[][]) => {
+    const range = (axis: number) => {
+      const a = rows.map((r) => r[axis]).sort((x, y) => x - y);
+      return a[Math.floor(0.9 * (a.length - 1))] - a[Math.floor(0.1 * (a.length - 1))];
+    };
+    return Math.hypot(range(0), range(1));
+  };
+  const reference = span(target);
+  return reference >= 20 && rmse > reference * 0.2 && span(fit) < reference * 0.25;
 }

@@ -1,0 +1,6 @@
+# Flycam web · hình ảnh, độ cao và dự án lớn
+
+FR-1541 FLY-154 Giữ chi tiết Ortho từ pixel gốc, giới hạn quầng sáng. FLY-155 Xếp hạng nét cục bộ theo vùng. FLY-156 Phạt đường nối trên cạnh tương phản cao. FLY-157 Hạn chế trộn vật thể bất đồng và bóng đôi. FLY-158 Bù sáng cục bộ có chặn, bảo toàn vùng bão hòa.
+FR-1542 FLY-159 Tinh chỉnh vị trí RTK, loại nghiệm bất ổn, không dùng mốc kiểm để giải. FLY-160 Tăng độ phủ DSM, tách hỗ trợ đo và nội suy, giữ nguyên khung. FLY-161 Tách nhóm camera theo thông tin ảnh, không áp chung nội tại cho khối hỗn hợp. FLY-162 Bình sai RTK trên 256 ảnh theo vùng chồng, kiểm tra hội tụ. FLY-163 Cảnh báo vùng khó đo ngay trên ảnh và báo cáo.
+FR-1543 FLY-164 Tăng tốc dựng dày với WebGPU có CPU dự phòng. FLY-165 Điều chỉnh số công việc theo bộ nhớ và tải. FLY-166 Chia 1.000–5.000 ảnh theo vị trí, trao đổi vùng chồng, tránh ma trận đặc toàn cục. FLY-167 Lưu cục bộ trên đĩa, kiểm tra tính toàn vẹn khi tiếp tục, không xóa dữ liệu người dùng. FLY-168 Đo các bộ độc lập, cho phép đối chiếu GeoTIFF Agisoft trên cùng lưới.
+SC-1541 So với b61b8f7 trên Helenenschacht. Mục tiêu khôi phục 2,7% độ nét, phủ DSM 85%, XY 5 cm và Z 15 cm, giữ 0 mẫu giãn, phủ Ortho 95% khi đủ nguồn. Công bố chỉ số không đạt, mẫu loại, RAM, thời gian, phân biệt đo trực tiếp, mô phỏng và số đối chứng công bố.

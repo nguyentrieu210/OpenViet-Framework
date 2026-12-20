@@ -230,12 +230,21 @@ export function gpsPairs(photos: Photo[], k = 10): [number, number][] | undefine
     for (let j = i + 1; j <= Math.min(n - 1, i + 2); j++) add(i, j);
     const p = fixes[i];
     if (!p) continue;
+    if (n > 256) continue;
     const near = fixes
       .flatMap((q, j) =>
         q && j !== i ? [{ j, d: Math.hypot((q.longitude - p.longitude) * cos, q.latitude - p.latitude) }] : [],
       )
       .sort((x, y) => x.d - y.d || x.j - y.j);
     for (const { j } of near.slice(0, k)) add(i, j);
+  }
+  if (n > 256) {
+    const ids = fixes.flatMap((p, i) => (p ? [i] : []));
+    regionNeighbors(
+      ids.map((i) => [fixes[i]!.longitude * cos, fixes[i]!.latitude]),
+      k,
+      (a, b) => add(ids[a], ids[b]),
+    );
   }
   return [...keys].sort((x, y) => x - y).map((key) => [Math.floor(key / n), key % n]);
 }
@@ -437,4 +446,56 @@ export function orderedFlight(files: File[], folder: boolean, path = (f: File) =
   if (!folder) return files;
   const collator = new Intl.Collator('vi', { numeric: true });
   return [...files].sort((left, right) => collator.compare(path(left), path(right)));
+}
+
+// Median splits in metres. Each station owns one core, the surrounding
+// stations provide shared tie points. Stable input IDs break equal distances.
+export function blocks(xy: number[][], limit = 160, halo = 32) {
+  const groups: number[][] = [];
+  const split = (ids: number[]) => {
+    if (ids.length <= limit) {
+      groups.push(ids);
+      return;
+    }
+    const extent = (k: number) => {
+      let a = Infinity,
+        b = -Infinity;
+      for (const i of ids) {
+        a = Math.min(a, xy[i][k]);
+        b = Math.max(b, xy[i][k]);
+      }
+      return b - a;
+    };
+    const k = extent(0) >= extent(1) ? 0 : 1;
+    ids.sort((a, b) => xy[a][k] - xy[b][k] || a - b);
+    const mid = ids.length >> 1;
+    split(ids.slice(0, mid));
+    split(ids.slice(mid));
+  };
+  if (limit < 1 || halo < 0) throw Error('Kích thước vùng không hợp lệ');
+  if (xy.length) split(xy.map((_, i) => i));
+  return groups.map((core) => {
+    const min = [0, 1].map((k) => Math.min(...core.map((i) => xy[i][k])));
+    const max = [0, 1].map((k) => Math.max(...core.map((i) => xy[i][k])));
+    const owner = new Set(core);
+    const extra = xy.flatMap((p, i) =>
+      owner.has(i)
+        ? []
+        : [{ i, d: Math.max(min[0] - p[0], p[0] - max[0], 0) ** 2 + Math.max(min[1] - p[1], p[1] - max[1], 0) ** 2 }],
+    );
+    extra.sort((a, b) => a.d - b.d || a.i - b.i);
+    return { core, ids: core.concat(extra.slice(0, halo).map((a) => a.i)) };
+  });
+}
+
+// Preserve capture-order links in gpsPairs as well, including missing fixes.
+export function regionNeighbors(xy: number[][], k: number, add: (a: number, b: number) => void) {
+  for (const { core, ids } of blocks(xy, 160, Math.max(32, k))) {
+    for (const a of core) {
+      const [x, y] = xy[a];
+      const near = ids.filter((b) => a !== b).map((b) => ({ b, d: (xy[b][0] - x) ** 2 + (xy[b][1] - y) ** 2 }));
+      near.sort((l, r) => l.d - r.d || l.b - r.b);
+      for (const { b } of near.slice(0, k)) add(a, b);
+    }
+  }
 }

@@ -1456,3 +1456,88 @@ test('FLY-152: edge support preserves missing cells, rejects single outliers and
   z[0]=-9999;
   assert.equal(project(stable)[0],-9999);
 });
+
+test('FLY-154–158: flat and saturated colour, bounded edge detail and transient rejection',async()=>{
+ const {restoreDetail,mixConfidence,exposure}=await import('../apps/web/src/flycam/radiometry.ts');
+ const p=new Uint8ClampedArray(64).fill(32),c=new Uint8ClampedArray([32,32,32,255]);
+ restoreDetail(p,4,4,2,2,c);
+ assert.deepEqual([...c],[32,32,32,255]);
+ for(let i=0;i<64;i+=4)if((i/4)%4>=2)p.fill(140,i,i+3);
+ c.fill(110,0,3);restoreDetail(p,4,4,2.22,2,c);
+ assert.ok(c[0]>=104&&c[0]<=116);
+ const fine=new Uint8ClampedArray(64).fill(62);fine.fill(106,20,23);fine.fill(106,36,39);c.fill(84,0,3);restoreDetail(fine,4,4,2,2,c);assert.ok(c[0]>84&&c[0]<=94);
+ assert.equal(mixConfidence(6,80,0),1);
+ assert.equal(mixConfidence(6,0,0),0);
+ assert.equal(mixConfidence(5,30,30),0);
+ assert.ok(mixConfidence(5,50,30)<0.4);
+ assert.equal(exposure(255,-5),255);assert.equal(exposure(0,5),0);
+});
+
+test('FLY-160: bridge short continuous gaps without extending the border or crossing a cliff',async()=>{
+ const {spanGaps}=await import('../apps/web/src/flycam/blocks.ts');
+ const z=Float32Array.from([-9999,10,-9999,10.2,-9999,17,-9999]);
+ assert.equal(spanGaps(z,7,1,.1),1);assert.ok(Math.abs(z[2]-10.1)<.001);
+ assert.deepEqual([z[0],z[4],z[6]],[-9999,-9999,-9999]);
+});
+
+test('FLY-165–166: 5000 stations, bounded spatial cores, overlap and heap pressure',async()=>{
+ const {blocks,regionNeighbors}=await import('../apps/web/src/flycam/photos.ts');const {laneLimit}=await import('../apps/web/src/flycam/blocks.ts');
+ const xy=Array.from({length:5000},(_,i)=>[i%100,Math.floor(i/100)]),parts=blocks(xy);
+ assert.equal(new Set(parts.flatMap(p=>p.core)).size,5000);
+ assert.ok(parts.every(p=>p.ids.length===p.core.length+32&&p.ids.length<=192));
+ const degree=new Uint16Array(xy.length);
+ regionNeighbors(xy,10,(a,b)=>{assert.notEqual(a,b);degree[a]++});
+ assert.ok(degree.every(n=>n===10));
+ assert.deepEqual([30,75,95].map(p=>laneLimit(28,p,100)),[28,14,1]);
+});
+
+test('FLY-162: RTK solves 260 cameras across shared block boundaries', async()=>{
+ const {optimizeRTK}=await import('../apps/web/src/flycam/rtk.ts');
+ const camera={width:1600,height:1200,cx:800,cy:600,focal:1200};
+ const poses=Array.from({length:260},(_,i)=>{
+   const target=[(i%20)*2,Math.floor(i/20)*2,32+i%3];
+   return {target,center:target.map((v,j)=>v+.026*Math.cos(6*i+j)),rotation:[1,0,0,0,-1,0,0,0,-1],sigma:.02};
+ });
+ const features=poses.map(()=>({keypoints:[]}));
+ const points=Array.from({length:1040},(_,j)=>{
+   const x=(j%40)+.3,y=Math.floor(j/40)+.2,z=j%5;
+   const track=[];
+   poses.forEach(({target:[a,b,c]},i)=>{
+    if(Math.hypot(a-x,b-y)>4.4)return;
+    const f=features[i].keypoints;
+    track.push([i,f.length/6]);f.push(800+1200*(x-a)/(c-z),600-1200*(y-b)/(c-z),1,0,0,1)
+   });
+   return {xyz:[x,y,z],track};
+ });
+ const xyz=Float64Array.from(points.flatMap(p=>p.xyz));
+ const result=await optimizeRTK(poses,xyz,camera,points,features,new AbortController().signal,()=>{});
+ assert.ok(result&&result.poses.length===260&&result.after<result.before*.1);
+ assert.ok(result.xyz.every(Number.isFinite));
+});
+
+test('FLY-161: lens corrections must improve the held-out sensor tracks',async()=>{
+ const {sensorLenses}=await import('../apps/web/src/flycam/rtk.ts');
+ const camera={width:1000,height:800,cx:500,cy:400,focal:800};
+ const state={camera,lens:{k1:0,k2:0,p1:0,p2:0,skew:0},poses:[0,1].map(()=>({center:[0,0,0],rotation:[1,0,0,0,1,0,0,0,1]})),xyz:new Float64Array(1200)};
+ const features=[{keypoints:[]},{keypoints:[]}];
+ const points=Array.from({length:400},(_,j)=>{
+   state.xyz.set([3,2,10],3*j);
+   for(const [i,f] of features.entries()){
+    const k=1+(i===0?.005:j%5===0?-.004:.004)*(.24**2+.16**2);
+    f.keypoints.push(500+240*k,400+160*k,1,0,0,1);
+   }
+   return {track:[[0,j],[1,j]]}
+ });
+ const result=sensorLenses(state,['A','B'],points,features);
+ assert.ok(Math.abs(result[0].k1-.005)<1e-9);
+ assert.equal(result[1].k1,0);
+});
+
+test('FLY-163: reject scale collapse despite a distant pose, but keep small flights',async()=>{
+ const {collapsedGPS}=await import('../apps/web/src/flycam/georef.ts');
+ const targets=Array.from({length:24},(_,i)=>[i*9,i%3*40]);
+ const bad=targets.map(([x,y],i)=>i?[x*.02,y*.02]:[185,100]);
+ assert.equal(collapsedGPS(targets,bad,87),true);
+ assert.equal(collapsedGPS(targets,targets,87),false);
+ assert.equal(collapsedGPS(targets,bad,3),false);
+});

@@ -1,3 +1,4 @@
+import { hash } from './photos';
 import { terrain } from './dense';
 import { readParts, writePart, type Key } from './recovery';
 import type { Model } from './browser';
@@ -61,8 +62,9 @@ export async function surface(
   // Keep the reference blend by default. Never mix tiles from either method.
   const detailed = !!quality.detailed;
   const lens = model.summary.config.lens;
+  const sensors = model.summary.config.sensorLenses;
   const precision = !detailed && quality.precision !== false;
-  const ORTHO_ALGORITHM = detailed ? (lens ? 14 : 8) : precision ? 16 : lens ? 15 : 9;
+  const ORTHO_ALGORITHM = detailed ? (lens ? 14 : 8) : precision ? 17 : lens ? 15 : 9;
   const epsg = report.fit.epsg!;
   let cache: Awaited<ReturnType<typeof bandCache>>;
   const pool: Worker[] = [];
@@ -246,6 +248,7 @@ export async function surface(
       // SPEC 118 FR-1181: the photo part a band needs, from the corners of its footprint rows at both
       // ends of the height range, two pixels wider for the bilinear neighbours.
       const crop = (order: number, r0: number, r1: number) => {
+        const lens = sensors?.[views[order].index] ?? model.summary.config.lens;
         const r = views[order].r.to1DArray(),
           [cx, cy, cz] = views[order].center,
           [x0, x1, y0, y1] = boxes[order];
@@ -368,10 +371,14 @@ export async function surface(
       return [x, y, Math.min(T, width - x), Math.min(T, height - y)];
     };
     const restored: [number, Uint8Array][] = [];
-    const saved = await readParts<{ width: number; height: number; tiles: number[]; data: Blob; algo?: number }>(
-      job,
-      'ortho:tiles:',
-    );
+    const saved = await readParts<{
+      width: number;
+      height: number;
+      tiles: number[];
+      data: Blob;
+      algo?: number;
+      digest?: string;
+    }>(job, 'ortho:tiles:');
     // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface; 4: FR-1184 occlusion
     // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035; 6: wider feather; 7: limit projection slope) are dropped and Ortho starts
     // over on the same DEM.
@@ -384,6 +391,10 @@ export async function surface(
         part.tiles.every((t) => Number.isInteger(t) && t >= 0 && t < done.length && !done[t]) &&
         part.tiles.reduce((s, t) => s + 4 * rect(t)[2] * rect(t)[3], 0) === part.data.size;
       if (!ok) throw Error('Vùng ảnh lưu bị hỏng.');
+      if ((part.digest || ORTHO_ALGORITHM === 17) && part.digest !== (await hash(part.data, signal))) {
+        notify({ label: 'Tính lại nhóm ô lưu không khớp', percent: 86 });
+        continue;
+      }
       const bytes = new Uint8Array(await part.data.arrayBuffer());
       let at = 0;
       for (const t of part.tiles) {
@@ -448,7 +459,40 @@ export async function surface(
       report.warnings.push('Thiếu bộ nhớ cho phân tích ảnh chồng. Chỉ áp dụng hiệu chỉnh hình học và chuyển màu mềm.');
     if (analysis) {
       report.config.atlas = analysis.stats;
-      files.set('ortho.quality', new File([analysis.qa.slice().buffer], 'ortho.quality'));
+      const map = analysis.qa.slice();
+      if (precision) {
+        let high = 0;
+        for (let i = 0; i < labels.length; i++) {
+          const x = ((i % columns) + 0.5) * block * gsd,
+            y = (Math.floor(i / columns) + 0.5) * block * gsd;
+          const col = Math.floor(x / dem.gsd),
+            row = Math.floor(y / dem.gsd);
+          const k = row * dem.width + col,
+            view = views[labels[i] - 1];
+          let risk = 1;
+          if (
+            view &&
+            col > 0 &&
+            row > 0 &&
+            col < dem.width - 1 &&
+            row < dem.height - 1 &&
+            z[k] !== -9999 &&
+            projection[k] !== -9999
+          ) {
+            const [a, b, c] = view.center;
+            const strain = Math.abs(
+              ((left + x - a) * (projection[k + 1] - projection[k - 1]) +
+                (top - y - b) * (projection[k - dem.width] - projection[k + dem.width])) /
+                (2 * dem.gsd * Math.max(0.01, c - projection[k])),
+            );
+            risk = Math.min(1, Math.max(strain * 2, Math.abs(z[k] - projection[k]) / 2, map[i * 3] < 2 ? 0.85 : 0));
+          }
+          map[i * 3 + 2] = Math.round(risk * 255);
+          if (risk >= 0.75) high++;
+        }
+        report.config.riskFraction = high / labels.length;
+      }
+      files.set('ortho.quality', new File([map.buffer], 'ortho.quality'));
     }
     report.config.deformation = deformation(projection, dem, views, labels, columns, block * gsd);
     report.config.sourceBlock = block;
@@ -467,7 +511,16 @@ export async function surface(
           for (let ty = Math.floor(Math.max(y0, r0) / T); ty * T < Math.min(y1, r1); ty++)
             for (let tx = Math.floor(x0 / T); tx * T < x1; tx++) needed ||= !done[ty * across + tx];
         return needed
-          ? [{ order, r: orientations[order], center: v.center, file: photos[v.index].file, box: boxes[order] }]
+          ? [
+              {
+                order,
+                lens: sensors?.[v.index],
+                r: orientations[order],
+                center: v.center,
+                file: photos[v.index].file,
+                box: boxes[order],
+              },
+            ]
           : [];
       });
       return { r0, r1, list };
@@ -507,6 +560,7 @@ export async function surface(
           const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
+            precision,
             lens,
             qa: precision ? analysis?.qa : undefined,
             offsets: precision ? analysis?.offsets : undefined,
@@ -549,8 +603,10 @@ export async function surface(
               if (job && pending.length && steps - flushed >= 4 * lanes) {
                 flushed = steps;
                 const batch = pending.splice(0);
-                saving = saving.then(() => {
+                saving = saving.then(async () => {
                   // The first new part replaces the parts of another algorithm.
+                  const data = new Blob(batch.map(([, rgba]) => rgba));
+                  const digest = await hash(data, signal);
                   const discard = fresh || sequence ? [] : ['ortho:'];
                   return writePart(
                     job,
@@ -560,7 +616,8 @@ export async function surface(
                       height,
                       algo: ORTHO_ALGORITHM,
                       tiles: batch.map(([t]) => t),
-                      data: new Blob(batch.map(([, rgba]) => rgba)),
+                      data,
+                      digest,
                     },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
