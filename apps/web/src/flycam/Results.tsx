@@ -301,13 +301,13 @@ export function Report({ run }: { run: Run }) {
         )}
         {r.config.calibration !== undefined && (
           <>
-            <dt>Hiệu chuẩn bổ sung</dt>
+            <dt>{r.config.rtkBundle ? 'Bình sai RTK' : 'Hiệu chuẩn bổ sung'}</dt>
             <dd>
               {r.config.calibration
                 ? Number(r.config.calibration.before).toFixed(3) +
                   ' → ' +
                   Number(r.config.calibration.after).toFixed(3) +
-                  ' px · nhóm kiểm tra'
+                  (r.config.rtkBundle ? ' px · sai số chiếu lại' : ' px · nhóm kiểm tra')
                 : 'Giữ nghiệm ban đầu'}
             </dd>
           </>
@@ -338,7 +338,12 @@ export function Report({ run }: { run: Run }) {
                   (r.config.atlas.bufferBytes / 1048576).toFixed(1) +
                   ' MiB'
                 : 'CPU'}
-              {r.config.orthoAlgorithm === 11 ? ' · đường nối 2D' : ''}
+              {r.config.orthoAlgorithm === 11 ||
+              r.config.orthoAlgorithm === 12 ||
+              r.config.orthoAlgorithm === 13 ||
+              r.config.orthoAlgorithm === 16
+                ? ' · đường nối 2D'
+                : ''}
             </dd>
           </>
         )}

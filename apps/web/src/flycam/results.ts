@@ -35,6 +35,7 @@ export type Result = {
     quality?: Quality;
     deformation?: ReturnType<typeof import('./precision').deformation>;
     spillBytes?: number;
+    rtkBundle?: boolean;
     calibration?: { before: number; after: number } | null;
     atlas?: { gpuViews: number; bufferBytes: number };
     sourceBlock?: number;

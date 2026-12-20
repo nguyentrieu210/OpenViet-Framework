@@ -745,7 +745,13 @@ export function projectionSurface(
   height: number,
   gsd: number,
   boxes: number[][],
-  flight?: { precision?: boolean; left: number; top: number; views: { center: number[]; dem: number[] }[] },
+  flight?: {
+    support?: number[][];
+    precision?: boolean;
+    left: number;
+    top: number;
+    views: { center: number[]; dem: number[] }[];
+  },
 ) {
   const out = z.slice();
   // shortcut: one median and MAD per ~0.25 m block, from at most 11 × 11 samples of its 1 m window; per cell if block edges show.
@@ -787,6 +793,40 @@ export function projectionSurface(
       for (let x = 0; x < w; x++)
         if (pixels[y * w + x] === -9999 && (k || cover[y * w + x]))
           pixels[y * w + x] = heightAt(up.pixels, up.width, up.height, (x + 0.5) / 2, (y + 0.5) / 2);
+  }
+  let edge: { floor: number; reach: number } | undefined;
+  // Unsupported outer cells must not inherit the top of a distant tree.
+  // Fade only outside observed DSM support towards a robust lower terrain estimate.
+  // This is a projection prior only. Colour still requires a real in-frame photo.
+  if (flight?.precision) {
+    const sample: number[] = [];
+    const stride = Math.max(1, Math.ceil(z.length / 50000));
+    for (let i = 0; i < z.length; i += stride) if (z[i] !== -9999) sample.push(z[i]);
+    if (sample.length > 20) {
+      const low = sample.sort((a, b) => a - b)[Math.floor(sample.length * 0.15)];
+      // Bound edge extrapolation by the same robust lower track envelope as dense fusion.
+      const levels = flight.support
+        ?.map((p) => p[2])
+        .filter(Number.isFinite)
+        .sort((a, b) => a - b);
+      const floor =
+        levels && levels.length >= 500
+          ? Math.max(sample[0], low - 6, Math.min(low, levels[Math.floor((levels.length - 1) * 0.002)]))
+          : low;
+      const reach = Math.max(2, Math.min(254, Math.round(6 / gsd)));
+      if (levels && levels.length >= 500) edge = { floor, reach };
+      for (let i = 0; i < z.length; i++) cover[i] = z[i] === -9999 ? reach : 0;
+      for (const step of [1, -1]) {
+        for (let k = 0; k < z.length; k++) {
+          const i = step > 0 ? k : z.length - 1 - k;
+          if (cover[i] === 0) continue;
+          if (k % width) cover[i] = Math.min(cover[i], cover[i - step] + 1);
+          if (k >= width) cover[i] = Math.min(cover[i], cover[i - step * width] + 1);
+        }
+      }
+      for (let i = 0; i < out.length; i++)
+        if (cover[i] && out[i] > floor) out[i] -= (out[i] - floor) * (cover[i] / reach) ** 2;
+    }
   }
   const sigma = 0.3 / gsd,
     weights = Array.from({ length: Math.ceil(3 * sigma) + 1 }, (_, k) => Math.exp(-(k * k) / (2 * sigma * sigma)));
@@ -884,5 +924,68 @@ export function projectionSurface(
     }
     for (let i = 0; i < out.length; i++) out[i] = (out[i] + tmp[i]) * 0.5;
   }
+  if (flight?.support?.length && flight.precision) {
+    // A symmetric upper envelope can propagate the canopy back into empty
+    // margins. Reapply the distance prior before the final downhill pass.
+    if (edge)
+      for (let i = 0; i < out.length; i++) {
+        if (cover[i] && out[i] > edge.floor) out[i] -= (out[i] - edge.floor) * (cover[i] / edge.reach);
+      }
+    groundSupport(out, { width, height, gsd, left: flight.left, top: flight.top }, flight.support);
+    const rise = gsd * 0.42;
+    for (const step of [1, -1, width, -width]) {
+      for (let k = Math.abs(step); k < out.length; k++) {
+        if (Math.abs(step) === 1 && k % width === 0) continue;
+        const i = step > 0 ? k : out.length - 1 - k,
+          j = i - step;
+        if (out[i] !== -9999 && out[j] !== -9999) out[i] = Math.min(out[i], out[j] + rise);
+      }
+    }
+  }
   return out;
+}
+// Keep the projection near coherent triangulated tracks where the push-pull
+// surface bridges a gap from a tree onto the ground. Never write to the DEM.
+export function groundSupport(
+  z: Float32Array,
+  grid: { width: number; height: number; gsd: number; left: number; top: number },
+  points: number[][],
+) {
+  const { width, height, gsd, left, top } = grid;
+  const span = Math.max(1, gsd * 2);
+  const w = Math.ceil((width * gsd) / span),
+    h = Math.ceil((height * gsd) / span);
+  const bins = new Map<number, number[]>();
+  for (const [x, y, v] of points) {
+    if (!Number.isFinite(x + y + v) || v === -9999) continue;
+    const i = Math.floor((x - left) / span),
+      j = Math.floor((top - y) / span);
+    if (i < 0 || i >= w || j < 0 || j >= h) continue;
+    const k = i + j * w;
+    const list = bins.get(k) ?? [];
+    list.push(v);
+    bins.set(k, list);
+  }
+  for (const [id, heights] of bins) {
+    const col = id % w,
+      row = Math.floor(id / w);
+    const nearby: number[] = [];
+    for (let y = Math.max(0, row - 1); y <= Math.min(h - 1, row + 1); y++)
+      for (let x = Math.max(0, col - 1); x <= Math.min(w - 1, col + 1); x++) {
+        const group = bins.get(y * w + x);
+        if (group) for (const v of group) nearby.push(v);
+      }
+    if (nearby.length < 5) continue;
+    nearby.sort((a, b) => a - b);
+    const level = nearby[nearby.length >> 1];
+    if (
+      nearby[Math.floor(0.75 * nearby.length)] - nearby[Math.floor(0.25 * nearby.length)] > 0.65 ||
+      !heights.some((v) => Math.abs(v - level) < 0.25)
+    )
+      continue;
+    const u = Math.min(width - 1, Math.floor(((col + 0.5) * span) / gsd));
+    const v = Math.min(height - 1, Math.floor(((row + 0.5) * span) / gsd));
+    if (z[v * width + u] === -9999) continue;
+    z[v * width + u] = Math.min(z[v * width + u], level);
+  }
 }

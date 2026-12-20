@@ -17,6 +17,7 @@ import { exifFocal, gpsPairs, strongest, type Photo } from './photos';
 import { machine, type Params, type Snapshot } from './project';
 import type { Result, Run } from './results';
 import type { Progress } from './desktop';
+import { optimizeRTK, applyRTK } from './rtk';
 import { adjust } from './bundle';
 import { calibrate, locate } from './georef';
 import { surface, call, type Shrunk } from './surface';
@@ -297,9 +298,44 @@ async function align(
       /* keep the estimated focal */
     }
   }
-  const solve = p.selfCalibrate && !p.lens && !params.ref.focal ? await adjust(rec, features, signal) : undefined;
+  // Only automatically calibrate a fully registered, homogeneous fixed-RTK block.
+  // No control markers, manually fixed focal or user weights enter this branch.
+  let fixed: Awaited<ReturnType<typeof optimizeRTK>>;
+  if (
+    params.ref.mode === 'gps' &&
+    !p.gpsSigma &&
+    !p.lens &&
+    !params.ref.focal &&
+    ids.length >= 8 &&
+    ids.length <= 256 &&
+    rec.images.every((im) => im.registered) &&
+    ids.every(
+      (i) => photos[i].rtkSigma && photos[i].position?.altitude != null && photos[i].camera === photos[ids[0]].camera,
+    )
+  ) {
+    const base = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height);
+    const residuals = new Map(base.fit.cameras?.map((m) => [m.index, m]));
+    const stations = base.views.map(({ index, center, r }) => {
+      const e = residuals.get(index)!;
+      return {
+        center,
+        rotation: r.to1DArray(),
+        target: [center[0] - e.dx, center[1] - e.dy, center[2] - e.dz],
+        sigma: photos[index].rtkSigma!,
+      };
+    });
+    const xyz = new Float64Array(3 * rec.points.length);
+    rec.points.forEach((q, i) => xyz.set(base.transform(q.xyz), 3 * i));
+    fixed = await optimizeRTK(stations, xyz, rec.camera, rec.points, features, signal, (k) =>
+      notify({ label: 'Bình sai RTK · lượt ' + (k + 1), percent: 68.5 + 0.07 * k }),
+    );
+    if (fixed) applyRTK(fixed, rec, features);
+  }
+  const solve =
+    !fixed && p.selfCalibrate && !p.lens && !params.ref.focal ? await adjust(rec, features, signal) : undefined;
   if (solve) rec = solve.trial;
-  const corrected = solve ? { ...params, profile: { ...p, lens: solve.lens } } : params;
+  const calibration = fixed ?? solve;
+  const corrected = calibration ? { ...params, profile: { ...p, lens: calibration.lens } } : params;
   const geo = locate(rec, ids, photos, corrected, rec.camera.width / width, rec.camera.height / height, features);
   const points = rec.points.map((q) => [...geo.transform(q.xyz), ...q.color]);
   const error = rec.points.reduce((s, q) => s + q.error, 0) / points.length;
@@ -317,6 +353,10 @@ async function align(
       (focal === estimated ? '' : ', tự tính ' + estimated + ' px') +
       '.',
   ];
+  if (fixed)
+    warnings.push(
+      'Đã bình sai RTK theo độ chính xác tâm ảnh và hiệu chuẩn ống kính. Cần mốc độc lập để xác nhận độ chính xác bản đồ.',
+    );
   if (p.gpsSigma && params.ref.mode !== 'relative')
     warnings.push(
       'Bình sai tâm ảnh · ' +
@@ -366,7 +406,12 @@ async function align(
         mode: p.mode,
         extraction,
         lens: corrected.profile.lens,
-        calibration: p.selfCalibrate ? (solve ? { before: solve.before, after: solve.after } : null) : undefined,
+        calibration: calibration
+          ? { before: calibration.before, after: calibration.after }
+          : p.selfCalibrate
+            ? null
+            : undefined,
+        rtkBundle: fixed ? true : undefined,
         gpuRequested: p.accelerator !== 'cpu',
         camera: rec.camera,
         gpsSigma: p.gpsSigma,

@@ -1,0 +1,328 @@
+import type { Camera, Features, Reconstruction } from 'colmap-wasm';
+import type { Lens } from './stereo';
+export type Station = { center: number[]; rotation: number[]; target: number[]; sigma: number };
+type State = { poses: Station[]; camera: Camera; lens: Lens; xyz: Float64Array };
+const globals = 7;
+const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+// SPD solve in place. Also used on each 3 x 3 tie point block.
+function factor(A: Float64Array, n: number) {
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let v = A[n * i + j];
+      for (let k = 0; k < j; k++) v -= A[n * i + k] * A[n * j + k];
+      if (i === j) {
+        if (!(v > 0)) return false;
+        A[n * i + j] = Math.sqrt(v);
+      } else A[n * i + j] = v / A[n * j + j];
+    }
+  }
+  return true;
+}
+function solve(A: Float64Array, b: Float64Array) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < i; k++) b[i] -= A[i * n + k] * b[k];
+    b[i] /= A[i * n + i];
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    for (let k = i + 1; k < n; k++) b[i] -= A[k * n + i] * b[k];
+    b[i] /= A[i * n + i];
+  }
+}
+function rotated(r: number[], x: number, y: number, z: number) {
+  const theta = Math.hypot(x, y, z);
+  if (theta < 1e-12) return r;
+  const a = Math.sin(theta) / theta,
+    b = (1 - Math.cos(theta)) / (theta * theta),
+    out = r.slice();
+  for (let i = 0; i < 3; i++) {
+    const u = r[i],
+      v = r[i + 3],
+      w = r[i + 6],
+      p = y * w - z * v,
+      q = z * u - x * w,
+      t = x * v - y * u;
+    out[i] = u + a * p + b * (y * t - z * q);
+    out[i + 3] = v + a * q + b * (z * p - x * t);
+    out[i + 6] = w + a * t + b * (x * q - y * p);
+  }
+  return out;
+}
+function project(s: State, j: number, i: number) {
+  const { camera: c, lens: l } = s,
+    { rotation: r, center: t } = s.poses[i];
+  const X = s.xyz[j * 3] - t[0],
+    Y = s.xyz[j * 3 + 1] - t[1],
+    Z = s.xyz[j * 3 + 2] - t[2];
+  const d = r[6] * X + r[7] * Y + r[8] * Z;
+  const a = (r[0] * X + r[1] * Y + r[2] * Z) / d,
+    b = (r[3] * X + r[4] * Y + r[5] * Z) / d;
+  const side = Math.max(c.width, c.height),
+    x = (c.focal * a + c.cx - c.width / 2) / side,
+    y = (c.focal * b + c.cy - c.height / 2) / side;
+  const h = x * x + y * y,
+    k = 1 + l.k1 * h + l.k2 * h * h;
+  const u = c.width / 2 + side * (x * k + 2 * l.p1 * x * y + l.p2 * (h + 2 * x * x));
+  const v = c.height / 2 + side * (y * k + 2 * l.p2 * x * y + l.p1 * (h + 2 * y * y));
+  return { d, a, b, x, y, h, k, side, u, v };
+}
+// Treat fixed solutions as a station-level prior across correlated track observations.
+// Cap leverage beyond eight reported standard deviations.
+function prior(p: Station) {
+  // A single bad fix must not pull an entire strip off the block.
+  const sigma = Math.max(0.008, p.sigma),
+    delta = p.target.map((x, k) => x - p.center[k]);
+  const r = Math.sqrt(dot(delta, delta)) / sigma;
+  return {
+    cost: 64 * (r <= 8 ? r * r : 16 * r - 64),
+    weight: (64 * Math.min(1, 8 / Math.max(1e-10, r))) / (sigma * sigma),
+    delta,
+  };
+}
+function evaluate(s: State, points: Reconstruction['points'], features: Features[], errors?: Float64Array) {
+  let loss = 0,
+    sum = 0,
+    count = 0;
+  for (const p of s.poses) loss += prior(p).cost;
+  for (let j = 0; j < points.length; j++) {
+    let error = 0;
+    for (const [i, k] of points[j].track) {
+      const { d, u, v } = project(s, j, i),
+        f = features[i].keypoints;
+      const e = Math.hypot(f[6 * k] - u, f[6 * k + 1] - v);
+      if (!(d > 0 && Number.isFinite(e))) return { loss: Infinity, rms: Infinity };
+      error += e;
+      sum += e * e;
+      count++;
+      loss += e <= 1.5 ? e * e : 3 * e - 2.25;
+    }
+    if (errors) errors[j] = error / points[j].track.length;
+  }
+  return { loss, rms: Math.sqrt(sum / count) };
+}
+
+// Eliminate each XYZ block. Only camera variables enter the reduced system.
+// A second pass reconstructs the XYZ increments without keeping a flight-sized Jacobian.
+async function step(
+  s: State,
+  points: Reconstruction['points'],
+  features: Features[],
+  lambda: number,
+  signal: AbortSignal,
+) {
+  const n = s.poses.length * 6 + globals,
+    A = new Float64Array(n * n),
+    rhs = new Float64Array(n);
+  const { camera: c, lens: l } = s;
+  const B = new Float64Array(9),
+    q = new Float64Array(3),
+    cross = new Float64Array(3 * n),
+    tmp = new Float64Array(3);
+  const indices = new Int32Array(n),
+    seen = new Uint8Array(n);
+  const next = s.xyz.slice();
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < points.length; j++) {
+      if (j % 4096 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        signal.throwIfAborted();
+      }
+      B.fill(0);
+      q.fill(0);
+      let size = 0;
+      for (const [i, key] of points[j].track) {
+        const p = s.poses[i],
+          r = p.rotation,
+          f = features[i].keypoints;
+        const { d, a, b, x, y, h, k, side, u, v } = project(s, j, i);
+        const ex = f[6 * key] - u,
+          ey = f[6 * key + 1] - v;
+        const weight = Math.min(1, 1.5 / Math.max(1e-10, Math.hypot(ex, ey)));
+        const radial = 2 * l.k1 + 4 * l.k2 * h,
+          xy = x * y * radial + 2 * l.p1 * x + 2 * l.p2 * y;
+        const offset = globals + 6 * i;
+        for (let axis = 0; axis < 2; axis++) {
+          const gx = axis ? xy : k + x * x * radial + 2 * l.p1 * y + 6 * l.p2 * x;
+          const gy = axis ? k + y * y * radial + 2 * l.p2 * x + 6 * l.p1 * y : xy;
+          const e = axis ? ey : ex,
+            t = gx * a + gy * b,
+            m = axis ? y : x;
+          const P = [0, 1, 2].map((z) => (c.focal * (gx * r[z] + gy * r[3 + z] - t * r[6 + z])) / d);
+          const C = [
+            t,
+            gx,
+            gy,
+            side * m * h,
+            side * m * h * h,
+            side * (axis ? h + 2 * y * y : 2 * x * y),
+            side * (axis ? 2 * x * y : h + 2 * x * x),
+            -P[0],
+            -P[1],
+            -P[2],
+            -c.focal * (gy + t * b),
+            c.focal * (gx + t * a),
+            c.focal * (gy * a - gx * b),
+          ];
+          for (let h = 0; h < 3; h++) {
+            q[h] += P[h] * weight * e;
+            for (let z = 0; z < 3; z++) B[3 * h + z] += P[h] * P[z] * weight;
+          }
+          for (let h = 0; h < C.length; h++) {
+            const row = h < globals ? h : offset + h - globals,
+              w = C[h] * weight;
+            if (!seen[row]) {
+              indices[size++] = row;
+              seen[row] = 1;
+            }
+            for (let z = 0; z < 3; z++) cross[3 * row + z] += P[z] * w;
+            if (pass) continue;
+            rhs[row] += w * e;
+            for (let z = 0; z <= h; z++) A[n * row + (z < globals ? z : offset + z - globals)] += w * C[z];
+          }
+        }
+      }
+      for (let z = 0; z < 3; z++) B[4 * z] += lambda * B[4 * z] + 1e-9;
+      if (!factor(B, 3)) return;
+      for (let h = 0; h < size; h++) {
+        const row = indices[h];
+        if (pass) {
+          for (let z = 0; z < 3; z++) q[z] -= cross[3 * row + z] * rhs[row];
+        } else {
+          for (let z = 0; z < 3; z++) tmp[z] = cross[3 * row + z];
+          solve(B, tmp);
+          for (let z = 0; z < 3; z++) rhs[row] -= tmp[z] * q[z];
+          for (let t = 0; t < size; t++) {
+            const col = indices[t];
+            if (col <= row)
+              A[n * row + col] -= tmp[0] * cross[3 * col] + tmp[1] * cross[3 * col + 1] + tmp[2] * cross[3 * col + 2];
+          }
+        }
+      }
+      if (pass) {
+        solve(B, q);
+        for (let z = 0; z < 3; z++) next[3 * j + z] += q[z];
+      }
+      for (let h = 0; h < size; h++) {
+        const row = indices[h];
+        seen[row] = 0;
+        cross[3 * row] = cross[3 * row + 1] = cross[3 * row + 2] = 0;
+      }
+    }
+    if (!pass) {
+      s.poses.forEach((p, i) => {
+        const { weight, delta } = prior(p);
+        for (let z = 0; z < 3; z++) {
+          const row = globals + 6 * i + z;
+          A[n * row + row] += weight;
+          rhs[row] += weight * delta[z];
+        }
+      });
+      for (let i = 0; i < n; i++) A[i * n + i] += lambda * A[i * n + i] + 1e-9;
+      if (!factor(A, n)) return;
+      solve(A, rhs);
+    }
+  }
+  const poses = s.poses.map((p, i) => {
+    const k = globals + 6 * i;
+    return {
+      ...p,
+      center: p.center.map((v, j) => v + rhs[k + j]),
+      rotation: rotated(p.rotation, rhs[k + 3], rhs[k + 4], rhs[k + 5]),
+    };
+  });
+  return {
+    poses,
+    xyz: next,
+    camera: { ...c, focal: c.focal + rhs[0], cx: c.cx + rhs[1], cy: c.cy + rhs[2] },
+    lens: { ...l, k1: l.k1 + rhs[3], k2: l.k2 + rhs[4], p1: l.p1 + rhs[5], p2: l.p2 + rhs[6] },
+  };
+}
+
+export async function optimizeRTK(
+  poses: Station[],
+  xyz: Float64Array,
+  camera: Camera,
+  points: Reconstruction['points'],
+  features: Features[],
+  signal: AbortSignal,
+  progress: (i: number) => void,
+) {
+  if (
+    poses.length < 8 ||
+    poses.length > 256 ||
+    points.length < 100 ||
+    poses.some((v) => !(v.sigma > 0 && v.sigma <= 0.15))
+  )
+    return;
+  let s: State = { poses, camera, xyz, lens: { k1: 0, k2: 0, p1: 0, p2: 0, skew: 0 } };
+  const start = evaluate(s, points, features);
+  let score = start,
+    lambda = 0.00001;
+  if (!Number.isFinite(start.loss)) return;
+  for (let iter = 0; iter < 14; iter++) {
+    progress(iter);
+    const trial = await step(s, points, features, lambda, signal);
+    if (!trial) break;
+    const metric = evaluate(trial, points, features);
+    if (metric.loss >= score.loss) {
+      lambda *= 10;
+      continue;
+    }
+    const change = 1 - metric.loss / score.loss;
+    score = metric;
+    s = trial;
+    lambda = Math.max(1e-10, lambda * 0.2);
+    if (change < 1e-6) break;
+  }
+  const { camera: c, lens: l } = s;
+  const errors = new Float64Array(points.length);
+  const end = evaluate(s, points, features, errors);
+  if (!(
+    end.loss < start.loss &&
+    end.rms <= start.rms * 1.03 &&
+    Math.abs(c.focal / camera.focal - 1) < 0.1 &&
+    Math.hypot(c.cx - camera.cx, c.cy - camera.cy) < 0.05 * Math.max(c.width, c.height) &&
+    Math.abs(l.k1) < 0.4 &&
+    Math.abs(l.k2) < 0.8 &&
+    Math.hypot(l.p1, l.p2) < 0.03
+  ))
+    return;
+  return { ...s, errors, before: start.rms, after: end.rms };
+}
+
+export function applyRTK(
+  result: NonNullable<Awaited<ReturnType<typeof optimizeRTK>>>,
+  rec: Reconstruction,
+  features: Features[],
+) {
+  const { camera: c, lens: l, poses, xyz, errors } = result;
+  const origin = poses[0].center;
+  rec.camera = c;
+  poses.forEach(({ rotation: r, center }, i) => {
+    const delta = origin.map((x, k) => x - center[k]);
+    rec.images[i].R = new Float64Array(r);
+    rec.images[i].t = [dot(r, delta), dot(r.slice(3), delta), dot(r.slice(6), delta)];
+  });
+  rec.points.forEach((p, j) => {
+    p.xyz = [xyz[j * 3] - origin[0], xyz[j * 3 + 1] - origin[1], xyz[j * 3 + 2] - origin[2]];
+    p.error = errors[j];
+  });
+  const side = Math.max(c.width, c.height);
+  for (const { keypoints: f } of features)
+    for (let k = 0; k < f.length; k += 6) {
+      const a = (f[k] - c.width / 2) / side,
+        b = (f[k + 1] - c.height / 2) / side;
+      let x = a,
+        y = b;
+      for (let j = 0; j < 10; j++) {
+        const r = x * x + y * y,
+          m = 1 + r * (l.k1 + l.k2 * r);
+        const u = (a - 2 * l.p1 * x * y - l.p2 * (r + 2 * x * x)) / m;
+        y = (b - 2 * l.p2 * x * y - l.p1 * (r + 2 * y * y)) / m;
+        x = u;
+      }
+      f[k] = x * side + c.width / 2;
+      f[k + 1] = y * side + c.height / 2;
+    }
+}

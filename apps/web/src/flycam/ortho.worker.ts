@@ -1,5 +1,5 @@
-import { correct, type Lens } from './stereo';
-import { refine, type Field } from './precision';
+import { warp, correct, type Lens } from './stereo';
+import { inside, limitRays, refine, type Field } from './precision';
 import { canopy } from './workstation';
 import {
   readTiff,
@@ -21,6 +21,7 @@ import type { Result } from './results';
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
+  lens?: Lens;
   qa?: Uint8Array;
   offsets?: number[][];
   detailed?: boolean;
@@ -86,6 +87,9 @@ export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number; defl
 // FR-1185: then the block labels of the Ortho grid on it.
 export type Surface = {
   kind: 'surface';
+  edits?: import('./quality').Quality['edits'];
+  indices: number[];
+  support?: number[][];
   precision?: boolean;
   memory?: number;
   gpu?: boolean;
@@ -125,7 +129,7 @@ async function shrink({ file, side, lens }: { file: Blob; side: number; lens?: L
 
 // Resize a photo to `cam` with the high-quality filter, then hand each band its part. At most one
 // photo per decoder waits in each band worker, which acknowledges each one after use.
-async function decode({ lens, cam, ports, views, z, demWidth, demGsd, left, top }: Decode) {
+async function decode({ cam, ports, views, z, demWidth, demGsd, left, top }: Decode) {
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
   source.imageSmoothingQuality = 'high';
@@ -140,7 +144,6 @@ async function decode({ lens, cam, ports, views, z, demWidth, demGsd, left, top 
     const bitmap = await createImageBitmap(v.file);
     try {
       source.drawImage(bitmap, 0, 0, cam.width, cam.height);
-      correct(source, lens);
     } finally {
       bitmap.close();
     }
@@ -255,9 +258,21 @@ async function band(m: Band) {
           if (!(u >= 0 && u < camWidth && y >= 0 && y < camHeight)) continue;
           // SPEC 118 FR-1184: a nearer part of the surface hides the cell from this photo.
           const seen = !hidden(depth, map[Math.floor(y / DEPTH_STEP) * mapWidth + Math.floor(u / DEPTH_STEP)]);
+          // Sample the original image once. Reject projections beyond the real
+          // sensor, instead of extending a clamped border into missing ground.
+          let rawU = u,
+            rawY = y;
+          if (m.lens) {
+            const size = Math.max(camWidth, camHeight);
+            const [a, b] = warp((u - camWidth / 2) / size, (y - camHeight / 2) / size, m.lens);
+            rawU = a * size + camWidth / 2;
+            rawY = b * size + camHeight / 2;
+            if (!(rawU >= sx && rawU < sx + sw && rawY >= sy && rawY < sy + sh && rawU < camWidth && rawY < camHeight))
+              continue;
+          }
           if (f && seen) {
             // SPEC 118 FR-1182: bilinear only, in the part that starts at photo pixel (sx, sy).
-            sampleColor(colors, sw, sh, u - sx, y - sy, color, 0);
+            sampleColor(colors, sw, sh, rawU - sx, rawY - sy, color, 0);
             if (offset) for (let c = 0; c < 3; c++) color[c] += offset[c];
             // The weights of the label photos that see the cell sum to 1: a running mean in camera order.
             const before = weights[j] > 0 ? weights[j] : 0;
@@ -270,8 +285,8 @@ async function band(m: Band) {
             }
             // Two-band Laplacian blend. Average low frequencies, carry detail
             // from the strongest source only. Alpha stores peak share until output.
-            const ix = Math.max(0, Math.min(sw - 1, Math.floor(u - sx))),
-              iy = Math.max(0, Math.min(sh - 1, Math.floor(y - sy)));
+            const ix = Math.max(0, Math.min(sw - 1, Math.floor(rawU - sx))),
+              iy = Math.max(0, Math.min(sh - 1, Math.floor(rawY - sy)));
             const at = 4 * (iy * sw + ix),
               dx = ix > 0 && ix + 1 < sw ? 4 : 0,
               dy = iy > 0 && iy + 1 < sh ? 4 * sw : 0;
@@ -290,7 +305,7 @@ async function band(m: Band) {
             const rank = viewScore(dx, dy, dz, u, y, camWidth, camHeight) + (seen ? 2 : 0);
             if (weights[j] > 0 || rank <= -weights[j]) continue;
             weights[j] = -rank;
-            sampleColor(colors, sw, sh, u - sx, y - sy, out, 4 * j);
+            sampleColor(colors, sw, sh, rawU - sx, rawY - sy, out, 4 * j);
             if (offset) for (let c = 0; c < 3; c++) out[4 * j + c] += offset[c];
           }
           if (weights[j] < 0) out[4 * j + 3] = 255;
@@ -430,6 +445,25 @@ self.onmessage = async ({
             !!data.precision,
           )
         : undefined;
+      const {
+        left,
+        top,
+        block,
+        ortho: { gsd },
+      } = data;
+      const columns = Math.ceil(data.ortho.width / block);
+      for (const e of data.edits ?? []) {
+        const source = data.indices.indexOf(e.index);
+        if (source < 0) throw Error('Ảnh nguồn chưa căn.');
+        for (let i = 0; i < labels.length; i++) {
+          const x = left + ((i % columns) + 0.5) * block * gsd,
+            y = top - (Math.floor(i / columns) + 0.5) * block * gsd;
+          if (e.polygon ? inside(x, y, e.polygon) : (x - e.east) ** 2 + (y - e.north) ** 2 <= e.radius ** 2)
+            labels[i] = source + 1;
+        }
+      }
+      if (data.precision)
+        limitRays(z, data, data.views, labels, Math.ceil(data.ortho.width / data.block), data.block * data.ortho.gsd);
       post({ z, labels, analysis }, [z.buffer, labels.buffer]);
     } else if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'retiff') post(await retiff(data));
