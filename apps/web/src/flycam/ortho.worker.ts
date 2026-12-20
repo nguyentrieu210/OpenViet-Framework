@@ -309,7 +309,7 @@ self.onmessage = async ({
 }: MessageEvent<Band | Decode | Raster | Retiff | Surface | { kind: 'shrink'; file: Blob; side: number }>) => {
   try {
     if (data.kind === 'surface') {
-      const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes);
+      const z = projectionSurface(data.z, data.width, data.height, data.gsd, data.boxes, data);
       const labels = orthoLabels(z, data.width, data.gsd, data.left, data.top, data.ortho, data.block, data.views, data.cam);
       post({ z, labels }, [z.buffer, labels.buffer]);
     } else if (data.kind === 'shrink') post(await shrink(data));

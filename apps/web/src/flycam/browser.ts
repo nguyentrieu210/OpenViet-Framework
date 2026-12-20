@@ -4,7 +4,6 @@ import { Matrix } from 'ml-matrix';
 import { measure, type Dense } from './dense';
 import {
   extractFeatures,
-  defaultWorkers,
   reconstruct,
   SiftMatcher,
   exhaustivePairs,
@@ -152,8 +151,8 @@ async function align(
     )
   )
     throw Error('Kiểm tra cạnh ảnh, luồng và RAM.');
-  const budget = machine(p, defaultWorkers());
-  const threads = Math.min(budget.threads, defaultWorkers(), budget.ram, ids.length);
+  const budget = machine(p);
+  const threads = Math.min(budget.threads, ids.length);
   const side = Math.min(3200, p.side);
   const limit = p.mode === 'low' ? 1400 : p.mode === 'balanced' ? 2400 : 4096;
   const features: Features[] = [];
@@ -529,6 +528,13 @@ export async function processBrowser(
         'Đã dựng điểm dày và lưới cao độ',
         ['pair:'],
       );
+      // Let Chromium release the in-memory PLY before it creates the Ortho
+      // Blobs. Only reuse the committed copy of this exact cloud.
+      if (dense.cloud.size >= 256 * 1024 * 1024) {
+        const savedCloud = await readPart<Pick<Dense, 'cloud' | 'hash'>>(job, 'dense');
+        if (savedCloud?.hash === dense.hash && savedCloud?.cloud?.size === dense.cloud.size)
+          dense.cloud = savedCloud.cloud;
+      }
     }
     lap('dense');
     model.dense = dense;
@@ -541,20 +547,37 @@ export async function processBrowser(
     files.set('cloud.ply', dense.cloud);
     if (geo.fit.epsg && phase !== 'dense') {
       const reuse = report.denseResumed ? (last ?? (await readPart<Run>(job, 'result'))) : undefined;
-      await surface(
-        model,
-        photos,
-        phase === 'ortho' || (phase === 'auto' && params.profile.outputs.includes('ortho')),
-        signal,
-        notify,
-        report,
-        files,
-        job,
-        quality,
-        lap,
-        reuse,
-        dropShown,
-      );
+      const wantOrtho = phase === 'ortho' || (phase === 'auto' && params.profile.outputs.includes('ortho'));
+      let current = quality;
+      // Chromium may accept a Blob over its memory limit but fail the first read.
+      // Retry only the projection, without mixing saved tiles of another grid.
+      for (;;) {
+        const retry = current !== quality;
+        await surface(
+          model, photos, wantOrtho, signal, notify, report, files, retry ? undefined : job,
+          current, lap, retry ? { report, files, local: false } : reuse, retry ? undefined : dropShown,
+        );
+        if (!wantOrtho) break;
+        try {
+          for (const name of ['ortho.png', 'ortho.tif']) {
+            signal.throwIfAborted();
+            await files.get(name)!.slice(0, 1).arrayBuffer();
+          }
+          break;
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!(error instanceof DOMException) || error.name !== 'NotReadableError') throw error;
+          if (current.ortho === 4)
+            throw Error('Không đủ bộ nhớ xuất Ortho. Mở cửa sổ thường và giảm chất lượng điểm dày.');
+          files.delete('ortho.png');
+          files.delete('ortho.tif');
+          current = { ...current, ortho: current.ortho === 2 ? 4 : 2 };
+          report.config.quality = current;
+          const label = 'Bộ nhớ xuất ảnh không đủ. Tạo lại Ortho với ô ×' + current.ortho + ', giữ nguyên DEM.';
+          report.warnings.push(label);
+          notify({ label, percent: 86 });
+        }
+      }
     }
   }
   notify({ label: 'Xác minh tệp kết quả', percent: 99 });

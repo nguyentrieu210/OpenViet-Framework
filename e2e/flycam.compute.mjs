@@ -108,29 +108,29 @@ export async function checkCompute() {
         if (!voxels.some((p) => near(p, [100.2, 200.2, 10.2, 21, 30, 40]))) throw Error('voxel mean');
         if (!voxels.some((p) => near(p, [99.9, 200.1, 10.1, 255, 0, 0]))) throw Error('voxel neighbour');
         if (!voxels.some((p) => near(p, [300.1, 200.1, 10.1, 2, 3, 4]))) throw Error('voxel after growth');
-        // Workers follow the machine: min(cores - 1, RAM / 0.8 GB, cap), RAM = max(4, memory / 2).
+        // SPEC 123: the automatic pool follows CPU and RAM. Custom also respects the CPU limit.
         const { machine } = await get('project');
         const as = (cores, memory) => {
           Object.defineProperty(navigator, 'hardwareConcurrency', { value: cores, configurable: true });
           Object.defineProperty(navigator, 'deviceMemory', { value: memory, configurable: true });
         };
         const budgets = [];
-        for (const [cores, memory, cap] of [
-          [8, 16, 6],
-          [16, 8, 6],
-          [16, 32, 12],
-          [2, 4, 6],
+        for (const [cores, memory] of [
+          [8, 16],
+          [16, 8],
+          [16, 32],
+          [2, 4],
         ]) {
           as(cores, memory);
-          budgets.push(machine({ mode: 'balanced' }, cap));
+          budgets.push(machine({ mode: 'balanced' }));
         }
-        budgets.push(machine({ mode: 'custom', threads: 3, ram: 5 }, 6));
+        budgets.push(machine({ mode: 'custom', threads: 3, ram: 5 }));
         if (JSON.stringify(budgets) !== JSON.stringify([
-          { threads: 6, ram: 8 },
-          { threads: 5, ram: 4 },
-          { threads: 12, ram: 16 },
-          { threads: 1, ram: 4 },
-          { threads: 3, ram: 5 },
+          { threads: 8, ram: 8 },
+          { threads: 4, ram: 4 },
+          { threads: 8, ram: 8 },
+          { threads: 2, ram: 2 },
+          { threads: 2, ram: 5 },
         ]))
           throw Error('machine ' + JSON.stringify(budgets));
         // SPEC 116 FR-1165: the SIMD matcher equals the JavaScript one bit for bit,

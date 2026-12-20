@@ -847,6 +847,30 @@ test('SPEC 118 FR-1183: the Ortho projection surface keeps an inclined plane and
   assert.deepEqual(dropped(rows), dropped(columns, true));
 });
 
+test('SPEC 123: canopy steps limit projection slope without altering DSM elevations or NoData', async () => {
+  const { projectionSurface } = await import('../apps/web/src/flycam/quality.ts');
+  const w = 260, h = 220, gsd = 0.05;
+  const z = Float32Array.from({ length: w * h }, (_, i) =>
+    i % w < 3 ? -9999 : i % w > 130 && i / w > 110 ? 478 : 460);
+  const original = z.slice();
+  const projected = projectionSurface(z, w, h, gsd, [[3, w, 0, h]]);
+  assert.deepEqual(z, original);
+  assert.equal(projected[0], -9999);
+  assert.ok(projected.at(-1) > projected[w - 1]);
+  const oblique = projectionSurface(z, w, h, gsd, [[3, w, 0, h]], {
+    left: 0, top: 0, views: [{ center: [60, 60, 510], dem: [0, w, 0, h] }],
+  });
+  assert.ok(oblique.at(-1) - oblique[w - 1] < projected.at(-1) - projected[w - 1]);
+  assert.deepEqual(z, original);
+  for (let i = 0; i < projected.length; i++) {
+    for (const delta of [1, w]) {
+      if (i < delta || (delta === 1 && i % w === 0)) continue;
+      const a = projected[i], b = projected[i - delta];
+      if (a !== -9999 && b !== -9999) assert.ok(Math.abs(a - b) <= 1.2 * gsd + 0.0001);
+    }
+  }
+});
+
 test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing to 1 across a seam; a tall box hides the ground behind it from an oblique photo, another photo fills it, and with none the oblique photo fills it; cells outside every frame stay empty; a steep wall facing a photo does not hide itself', async () => {
   const { depthMap, hidden } = await import('../apps/web/src/flycam/quality.ts');
   const posted = (globalThis.workerPosted = []);
@@ -1271,4 +1295,24 @@ test('SPEC 118 T023: growing the voxel index preserves PLY order across page bou
   v.forEach((...point) => hash.update(JSON.stringify(point)));
   // Reference output from cde83c8, including negative coordinates and two rehashes.
   assert.equal(hash.digest('hex'), 'af187a86e15ccfa7ecf2d401a4f17127b8fa2e864f168c7544a2c02fb1f193bf');
+});
+
+test('SPEC 123: independent alignment, CPU and memory limits, no inherited custom override', async () => {
+  const { webDefaults, machine } = await import('../apps/web/src/flycam/project.ts?web');
+  for (const [cpu, memory, side, threads, ram, dense] of [
+    [16, 32, 3200, 8, 8, 3200],
+    [8, 16, 1800, 8, 8, 3200],
+    [6, 8, 1800, 4, 4, 3200],
+    [2, 4, 960, 2, 2, 1800],
+    [1, 2, 960, 1, 2, 640],
+    [undefined, undefined, 960, 2, 2, 1800],
+  ]) {
+    const hints = { hardwareConcurrency: cpu, deviceMemory: memory };
+    const p = webDefaults(hints);
+    assert.deepEqual([p.side, p.threads, p.ram, p.quality], [side, threads, ram, { dense, dem: 1, ortho: 1 }]);
+    for (const mode of ['low', 'balanced', 'high']) assert.deepEqual(machine({ ...p, mode }, hints), { threads, ram });
+  }
+  const manual = { mode: 'custom', threads: 12, ram: 6 };
+  assert.deepEqual(machine(manual, { hardwareConcurrency: 3 }), { threads: 3, ram: 6 });
+  assert.deepEqual(machine(manual, { hardwareConcurrency: 16 }), { threads: 6, ram: 6 });
 });
