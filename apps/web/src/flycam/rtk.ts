@@ -304,6 +304,11 @@ export async function optimizeRTK(
     lambda = Math.max(1e-10, lambda * 0.2);
     if (change < 1e-6) break;
   }
+  if (poses.length >= 32) {
+    const local = localRotations(s, points, features),
+      metric = metricOf(local);
+    if (metric.loss < score.loss && metric.rms <= score.rms) s = local;
+  }
   const { camera: c, lens: l } = s;
   const errors = new Float64Array(points.length);
   const end = metricOf(s, errors);
@@ -323,7 +328,10 @@ export async function optimizeRTK(
 // Calibrate the remaining radial residual per sensor against the shared
 // rectified pinhole. Hold out whole tracks and cap displacement at the edge.
 export function sensorLenses(s: State, groups: string[], points: Reconstruction['points'], features: Features[]) {
-  if (new Set(groups).size < 2) return;
+  // Permit a residual correction on a single sensor only with ample
+  // support. The held-out observations never contribute to the fit.
+  const single = new Set(groups).size < 2;
+  if (single && groups.length < 32) return;
   const rows = new Map<string, { xx: number; xy: number; test: number; gain: number; count: number }>();
   for (let pass = 0; pass < 2; pass++) {
     for (let j = 0; j < points.length; j++) {
@@ -353,7 +361,7 @@ export function sensorLenses(s: State, groups: string[], points: Reconstruction[
   }
   const lenses = groups.map((id) => {
     const r = rows.get(id);
-    if (!r || r.count < 60 || r.gain < 0.005 * r.test || !r.xx) return s.lens;
+    if (!r || r.count < (single ? 300 : 60) || r.gain <= (single ? 0.02 : 0.005) * r.test || !r.xx) return s.lens;
     return { ...s.lens, k1: s.lens.k1 + Math.max(-0.01, Math.min(0.01, r.xy / r.xx)) };
   });
   return lenses.some((l) => l !== s.lens) ? lenses : undefined;
@@ -469,4 +477,62 @@ async function regional(
   const after = evaluate(state, points, features, errors);
   if (after.rms <= before.rms * 1.03 && after.loss < before.loss)
     return { ...state, errors, before: before.rms, after: after.rms };
+}
+
+// One local rotation adjustment per station after the shared solve. RTK
+// centres and intrinsics remain fixed. Verify whole tracks withheld here.
+function localRotations(s: State, points: Reconstruction['points'], features: Features[]) {
+  const rows = s.poses.map(() => ({
+    N: new Float64Array(9),
+    rhs: new Float64Array(3),
+    n: 0,
+    tests: 0,
+    pre: 0,
+    post: 0,
+  }));
+  const trial = { ...s, poses: s.poses.slice() };
+  for (let j = 0; j < points.length; j++)
+    if (j % 5 !== 0)
+      for (const [i, k] of points[j].track) {
+        const { a, b, u, v, d } = project(s, j, i),
+          r = rows[i],
+          key = features[i].keypoints;
+        const du = key[6 * k] - u,
+          dv = key[6 * k + 1] - v;
+        if (!(d > 0 && Math.hypot(du, dv) < 3)) continue;
+        const jac = [
+          [-a * b, 1 + a * a, -b],
+          [-1 - b * b, a * b, a],
+        ];
+        for (let x = 0; x < 3; x++) {
+          r.rhs[x] += (jac[0][x] * du + jac[1][x] * dv) / s.camera.focal;
+          for (let y = 0; y < 3; y++) r.N[3 * x + y] += jac[0][x] * jac[0][y] + jac[1][x] * jac[1][y];
+        }
+        r.n++;
+      }
+  rows.forEach(({ N, rhs, n }, i) => {
+    if (n < 120) return;
+    for (let k = 0; k < 3; k++) N[k * 4] += 0.01 * n;
+    if (!factor(N, 3)) return;
+    solve(N, rhs);
+    if (Math.hypot(...rhs) * s.camera.focal > 0.4) return;
+    const p = s.poses[i];
+    trial.poses[i] = { ...p, rotation: rotated(p.rotation, rhs[0], rhs[1], rhs[2]) };
+  });
+  for (let j = 0; j < points.length; j += 5)
+    for (const [i, k] of points[j].track) {
+      const r = rows[i],
+        key = features[i].keypoints;
+      const err = (state: State) => {
+        const { u, v } = project(state, j, i);
+        return Math.min(9, (key[6 * k] - u) ** 2 + (key[6 * k + 1] - v) ** 2);
+      };
+      r.pre += err(s);
+      r.post += err(trial);
+      r.tests++;
+    }
+  rows.forEach((r, i) => {
+    if (r.tests < 30 || !(r.post < 0.99 * r.pre)) trial.poses[i] = s.poses[i];
+  });
+  return trial;
 }

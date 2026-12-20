@@ -64,7 +64,7 @@ export async function surface(
   const lens = model.summary.config.lens;
   const sensors = model.summary.config.sensorLenses;
   const precision = !detailed && quality.precision !== false;
-  const ORTHO_ALGORITHM = detailed ? (lens ? 14 : 8) : precision ? 17 : lens ? 15 : 9;
+  const ORTHO_ALGORITHM = detailed ? (lens ? 14 : 8) : precision ? 18 : lens ? 15 : 9;
   const epsg = report.fit.epsg!;
   let cache: Awaited<ReturnType<typeof bandCache>>;
   const pool: Worker[] = [];
@@ -391,7 +391,7 @@ export async function surface(
         part.tiles.every((t) => Number.isInteger(t) && t >= 0 && t < done.length && !done[t]) &&
         part.tiles.reduce((s, t) => s + 4 * rect(t)[2] * rect(t)[3], 0) === part.data.size;
       if (!ok) throw Error('Vùng ảnh lưu bị hỏng.');
-      if ((part.digest || ORTHO_ALGORITHM === 17) && part.digest !== (await hash(part.data, signal))) {
+      if ((part.digest || ORTHO_ALGORITHM === 18) && part.digest !== (await hash(part.data, signal))) {
         notify({ label: 'Tính lại nhóm ô lưu không khớp', percent: 86 });
         continue;
       }

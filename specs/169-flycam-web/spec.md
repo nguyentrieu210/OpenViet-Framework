@@ -1,0 +1,4 @@
+# Độ tin cậy hình học Flycam Web
+FR-1691 FLY-169 Giao hội mốc bằng trung vị các cặp tia đủ góc, giữ nghiệm cũ khi thiếu bằng chứng. FLY-170 Ưu tiên góc giao hội có ích khi chọn cặp bổ sung. FLY-171 Kháng sai thô khi hợp nhất độ cao. FLY-172 Dùng thêm cặp ở biên thiếu quan sát, không kéo rộng biên bằng nội suy.
+FR-1692 FLY-173 Kiểm định sai số méo dư theo nhóm ảnh. FLY-174 Bình sai cục bộ có kiểm chứng và giới hạn dịch điểm. FLY-175 Bảo vệ biên cao độ thay đổi mạnh. FLY-176 Hạn chế đường nối qua vùng DSM kém tin cậy. FLY-177 Bản đồ XY và Z của mốc kiểm. FLY-178 So sánh độc lập hai bộ bay, báo riêng số đo thực và nội suy.
+SC-1691 Không dùng mốc kiểm để fit. Giữ toàn bộ mốc trong báo cáo. So với f67c04b, mục tiêu XY ≤5 cm, Z ≤10 cm, phủ DSM ≥85%, không thêm biến dạng mạnh. Phân biệt kết quả thử với khả năng sản xuất.

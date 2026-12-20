@@ -1,3 +1,4 @@
+import { intersectMedian } from './blocks';
 import { Matrix, SingularValueDecomposition as SVD, determinant, solve } from 'ml-matrix';
 import { warp } from './stereo';
 import proj4 from 'proj4';
@@ -203,6 +204,7 @@ export function locate(
     for (const m of params.marks) {
       const lhs = Matrix.zeros(3, 3),
         rhs = Matrix.zeros(3, 1);
+      const directions: { o: number[]; d: number[] }[] = [];
       let n = 0;
       for (const [i, x, y] of m.observations) {
         const v = views.find((view) => view.index === i);
@@ -232,13 +234,14 @@ export function locate(
         const d = rotate(v.r.transpose(), [u - camera.cx, t - camera.cy, camera.focal]);
         const ray = Matrix.columnVector(mul(d, 1 / Math.hypot(...d)));
         const projection = Matrix.eye(3).sub(ray.mmul(ray.transpose()));
+        directions.push({ o: v.center, d: ray.to1DArray() });
         lhs.add(projection);
         rhs.add(projection.mmul(Matrix.columnVector(v.center)));
         n++;
       }
       if (n < 2 || new SVD(lhs).condition > 1e6)
         throw Error('Mốc ' + m.id + ' cần hai ảnh đã căn có góc nhìn khác nhau.');
-      const local = solve(lhs, rhs).to1DArray();
+      const local = intersectMedian(directions, solve(lhs, rhs).to1DArray());
       (m.role === 'check' ? checks : controls).push({ local, target: m.xyz, id: m.id, rays: n, sigma: m.sigma });
     }
     if (!checks.length) throw Error('Cần ít nhất một điểm kiểm độc lập.');
@@ -290,7 +293,7 @@ export function locate(
   fit.residuals = checks.map((c, i) => ({ id: c.id, distance_m: Math.hypot(...residuals[i]) }));
   const table = (c: Control) => {
     const [dx, dy, dz] = error(c);
-    return { dx, dy, dz };
+    return { dx, dy, dz, east: c.target[0], north: c.target[1] };
   };
   if (joint.some((c) => c.index !== undefined))
     fit.cameras = joint.filter((c) => c.index !== undefined).map((c) => ({ index: c.index!, ...table(c) }));

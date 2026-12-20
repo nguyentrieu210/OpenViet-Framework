@@ -440,6 +440,22 @@ self.onmessage = async ({
         field,
         !!data.precision,
       );
+      // Penalise seams across poorly supported cells and canopy/roof edges.
+      // Never infer a missing elevation from the projection used for display.
+      if (field && data.precision) {
+        const risk = (field.risk = new Uint8Array(labels.length));
+        const cols = Math.ceil(data.ortho.width / data.block),
+          scale = (data.block * data.ortho.gsd) / data.gsd;
+        for (let i = 0; i < labels.length; i++) {
+          const x = Math.floor(((i % cols) + 0.5) * scale),
+            y = Math.floor((Math.floor(i / cols) + 0.5) * scale);
+          if (x >= data.width || y >= data.height) continue;
+          const k = y * data.width + x,
+            h = data.z[k];
+          if (h === -9999) risk[i] = 1;
+          else if (Math.abs(h - z[k]) > 1.5) risk[i] = 2;
+        }
+      }
       const analysis = field
         ? await refine(
             field,

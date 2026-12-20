@@ -32,10 +32,13 @@ def checkpoints(report, folder, photos):
     side = max(c["width"], c["height"])
     observations = [s.split() for s in (folder / "gcp_list.txt").read_text().splitlines()[1:] if s.strip()]
     errors = {}
+    robust = {}
+    accepted = []
     with (folder / "latlon-easting_northing.csv").open(encoding="utf-8-sig") as f:
         for row in csv.DictReader(f, delimiter=";"):
             a, b = np.zeros((3, 3)), np.zeros(3)
             used = set()
+            rays = []
             for _, _, _, u, v, name, marker in observations:
                 if marker != row["Name"] or name not in cameras or name in used:
                     continue
@@ -57,16 +60,50 @@ def checkpoints(report, folder, photos):
                 ray = np.array(pose["rotation"]).reshape(3, 3).T @ [
                     x*side + c["width"]/2 - c["cx"], y*side + c["height"]/2 - c["cy"], c["focal"]]
                 projection = np.eye(3) - np.outer(ray, ray) / np.dot(ray, ray)
+                rays.append((np.asarray(pose["center"]), ray / np.linalg.norm(ray)))
                 a += projection
                 b += projection @ pose["center"]
             if len(used) < 2 or np.linalg.cond(a) > 1e8:
                 raise ValueError("Insufficient independent rays at " + row["Name"])
             truth = [float(row[k]) for k in ("Easting", "Northing", "Elevation")]
-            errors[row["Name"]] = ((np.linalg.solve(a, b) - truth)*100).tolist()
+            base = np.linalg.solve(a, b)
+            errors[row["Name"]] = ((base - truth)*100).tolist()
+            # Keep the original metric intact alongside the alternate estimate.
+            sample = rays[::max(1, (len(rays)+63)//64)]
+            pairs, seen = [], set()
+            for i, (o, d) in enumerate(sample):
+                for j, (q, e) in enumerate(sample[:i]):
+                    cosine = d @ e
+                    det = 1 - cosine*cosine
+                    if det < np.sin(np.pi/30)**2:
+                        continue
+                    u, v = d @ (q-o), e @ (q-o)
+                    t, h = (u-cosine*v)/det, (cosine*u-v)/det
+                    if t > 0 and h > 0:
+                        pairs.append((o+q+t*d+h*e)/2)
+                        seen.update([i, j])
+            def residual(x):
+                values = []
+                for o, d in sample:
+                    depth = (x-o) @ d
+                    values.append(np.linalg.norm(x-o-d*depth)/depth if depth > 0 else np.inf)
+                return sorted(values)[len(values)//2]
+            estimate = base
+            if len(pairs) >= 4 and len(seen) >= max(4, len(sample)*.6):
+                candidate = np.median(pairs, axis=0)
+                err = residual(candidate)
+                if np.isfinite(err) and err <= 1.3*residual(base)+1e-10:
+                    estimate = candidate
+                    accepted.append(row["Name"])
+            robust[row["Name"]] = ((estimate-truth)*100).tolist()
     if len(errors) != 5:
         raise ValueError("Expected all five checkpoints")
     e = np.array(list(errors.values()))
-    return dict(errors_cm=errors, horizontal_cm=np.sqrt(np.mean(np.sum(e[:, :2]**2, axis=1))),
+    m = np.array(list(robust.values()))
+    alt = dict(errors_cm=robust, selected=accepted,
+               horizontal_cm=np.sqrt(np.mean(np.sum(m[:, :2]**2, axis=1))),
+               vertical_cm=np.sqrt(np.mean(m[:, 2]**2)))
+    return dict(pair_median=alt, errors_cm=errors, horizontal_cm=np.sqrt(np.mean(np.sum(e[:, :2]**2, axis=1))),
                 vertical_cm=np.sqrt(np.mean(e[:, 2]**2)))
 
 

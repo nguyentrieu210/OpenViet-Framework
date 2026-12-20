@@ -635,6 +635,7 @@ export async function processBrowser(
     report.dense = dense.count;
     report.densePairs = dense.pairs;
     report.observed = dense.observed;
+    report.conflicts = dense.conflicts;
     report.extraPairs = dense.extraPairs;
     report.consistency = dense.consistency;
     report.denseEngines = dense.engines;

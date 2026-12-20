@@ -31,6 +31,7 @@ export type Result = {
   faces?: number;
   coverage?: number;
   observed?: number;
+  conflicts?: { kept: number; missing: number };
   extraPairs?: number;
   resumed?: boolean;
   config: {
@@ -75,7 +76,16 @@ export type Result = {
     rejected?: string[];
     residuals?: { id: string; distance_m: number }[];
     /** Residuals in metres in the result system (SPEC 116). */
-    markers?: { id: string; role: 'control' | 'check'; dx: number; dy: number; dz: number; rays: number }[];
+    markers?: {
+      id: string;
+      role: 'control' | 'check';
+      dx: number;
+      dy: number;
+      dz: number;
+      east?: number;
+      north?: number;
+      rays: number;
+    }[];
     cameras?: { index: number; dx: number; dy: number; dz: number }[];
   };
   stages?: { name: string; seconds: number }[];

@@ -1,6 +1,6 @@
 import { atlasEngine } from './atlas';
 export type Layer = { x: number; y: number; w: number; s: Float32Array; uv: Uint32Array };
-export type Field = { layers: Layer[]; heights?: Float32Array };
+export type Field = { layers: Layer[]; risk?: Uint8Array; heights?: Float32Array };
 export function inside(x: number, y: number, points: number[][]) {
   let hit = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
@@ -101,7 +101,8 @@ function expand(labels: Uint16Array, w: number, field: Field, qa: Uint8Array) {
                 0.024 +
                 0.001 * (qa[3 * i + 1] + qa[3 * j + 1]) +
                 0.0007 * (qa[3 * i + 2] + qa[3 * j + 2]) +
-                0.06 * Math.min(1, Math.abs(z[i] - z[j]));
+                0.06 * Math.min(1, Math.abs(z[i] - z[j])) +
+                (field.risk ? 0.028 * (field.risk[i] + field.risk[j]) : 0);
               const keep = old === labels[j] ? 0 : penalty,
                 change = a === labels[j] ? 0 : penalty;
               if (xx < 0 || yy < 0 || xx >= tw || yy >= th) {
