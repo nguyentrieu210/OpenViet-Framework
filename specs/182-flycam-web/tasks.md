@@ -1,0 +1,1 @@
+- [x] T001 FR-1821 FR-1822 SC-1821 FLY-182 `apps/web/src/flycam/Publish.tsx` `apps/web/src/flycam/Results.tsx` `apps/web/src/flycam/s3.worker.ts` `e2e/flycam.s3.mjs` `specs/182-flycam-web/spec.md` `specs/182-flycam-web/tasks.md` `specs/182-flycam-web/plan.md` `specs/182-flycam-web/research.md` | check: ZIP WebP, S3
