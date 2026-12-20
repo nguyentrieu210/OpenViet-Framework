@@ -1,0 +1,148 @@
+.ov3 {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: #102131;
+  color: #e8f2fa;
+  font: 13px/1.55 system-ui;
+  text-align: left;
+  overflow: hidden;
+}
+.ov3 header,
+.ov3 footer,
+.ov3tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  background: #162f40;
+}
+.ov3 header b {
+  color: #6ee4d4;
+  margin-right: 8px;
+}
+.ov3 button,
+.ov3 select,
+.ov3 input[type='number'] {
+  background: #203d50;
+  color: #edfbff;
+  border: 1px solid #426073;
+  border-radius: 6px;
+  padding: 5px 9px;
+  font: inherit;
+  max-width: 180px;
+}
+.ov3 button {
+  cursor: pointer;
+}
+.ov3 button[aria-pressed='true'],
+.ov3 header button:first-of-type,
+.ov3 button:hover:enabled {
+  background: #75e4cd;
+  color: #0b2c35;
+}
+.ov3 button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ov3body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ov3 aside {
+  width: 235px;
+  background: #132938;
+  padding: 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ov3 section {
+  padding: 12px 0;
+  border-top: 1px solid #365268;
+  margin-top: 10px;
+}
+.ov3 small,
+.ov3 p {
+  display: block;
+  color: #b1ccda;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.ov3 input {
+  accent-color: #59cfbe;
+  max-width: 100%;
+}
+.ov3 input[type='range'] {
+  width: 100%;
+}
+.ov3stage {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+.ov3canvas {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.ov3tools,
+.ov3stats,
+.ov3empty {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  background: #142d3de8;
+  border-radius: 8px;
+  max-width: calc(100% - 24px);
+}
+.ov3stats {
+  padding: 12px;
+  top: auto;
+  bottom: 12px;
+}
+.ov3empty {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-align: center;
+  background: transparent;
+  width: 95%;
+}
+.ov3empty b {
+  font-size: 20px;
+}
+.ov3 footer {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 780px) {
+  .ov3body {
+    flex-direction: column-reverse;
+  }
+  .ov3 aside {
+    width: auto;
+    max-height: 22%;
+    padding: 6px 12px;
+  }
+  .ov3 header,
+  .ov3tools {
+    gap: 3px;
+    padding: 4px;
+  }
+  .ov3 button,
+  .ov3 select {
+    padding: 4px;
+    font-size: 11px;
+  }
+  .ov3 header b {
+    display: none;
+  }
+  .ov3stats {
+    font-size: 11px;
+  }
+}

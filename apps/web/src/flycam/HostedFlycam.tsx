@@ -223,7 +223,7 @@ function QualityStep({
   );
 }
 
-type Props = { active: boolean; onCloud?: () => void; onMap?: (file: File) => void };
+type Props = { onThree?: (files: File[]) => void; active: boolean; onCloud?: () => void; onMap?: (file: File) => void };
 export default function HostedFlycam(props: Props) {
   return props.onCloud ? <AccountFlycam {...props} /> : <Workspace {...props} owner="standalone" />;
 }
@@ -234,7 +234,7 @@ function AccountFlycam(props: Props) {
   return <Workspace key={owner} {...props} owner={owner} />;
 }
 type Log = { time: string; text: string };
-function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string }) {
+function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: string }) {
   const workbench = useContext(WorkbenchContext);
   const checkpoint = useRef<Job | undefined>(undefined);
   // SPEC 118 T039: the report id of the run whose result the checkpoint's autosave holds.
@@ -852,6 +852,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       off: busy ? 'Đang xử lý' : !snapshot ? 'Mở hoặc lưu dự án trước' : '',
       run: () => output.current?.click(),
     },
+    three: {
+      id: 'three',
+      title: 'Mở trong OpenViệt 3D',
+      glyph: 'database',
+      off: busy || !run?.files.has('cloud.ply') ? 'Cần đám mây điểm' : '',
+      run: () => {
+        const cloud=run?.files.get('cloud.ply');
+        if(cloud)onThree?.([new File([cloud],'cloud.ply')]);
+      },
+    },
     geojson: {
       id: 'geojson',
       title: 'Xuất GeoJSON (' + count + ')',
@@ -950,7 +960,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       { id: 'layout.reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: space.reset },
     ],
     'Quy trình': [steps[0], autoRun, alignRun, ...steps.slice(1), ...resume, stopAction],
-    'Công cụ': [tools.audit, ...(onMap ? [tools.map] : []), file.geojson],
+    'Công cụ': [tools.audit, ...(onThree ? [file.three] : []), ...(onMap ? [tools.map] : []), file.geojson],
     'Trợ giúp': [
       ...(workbench ? [{ id: 'palette', title: 'Tìm lệnh', glyph: 'identify', key: 'Ctrl+K', run: workbench.openPalette } as Action] : []),
       { id: 'notices', title: 'Giấy phép thư viện', glyph: 'info', href: notices, run: () => {} },
@@ -1286,7 +1296,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
             groups={[
               ['Tệp', [steps[0], file.folder, file.open, file.save, file.result, file.close]],
               ['Quy trình', [autoRun, alignRun, ...steps.slice(2, -1), ...resume, stopAction, steps[steps.length - 1]]],
-              ['Công cụ', [tools.audit, file.geojson, ...(onMap ? [tools.map] : [])]],
+              ['Công cụ', [tools.audit, ...(onThree ? [file.three] : []), file.geojson, ...(onMap ? [tools.map] : [])]],
               ['Chế độ xem', docs],
             ]}
           />

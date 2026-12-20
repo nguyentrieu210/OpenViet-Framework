@@ -133,6 +133,17 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     if(!dual)setFilesMode(false);
     if(fileTool?.id==='openviet_gis')keepFiles(true);
   },[dual,fileTool?.id]);
+  const [models,setModels]=useState<File[]>();
+  useEffect(()=>{
+    if(!tools.some(t=>t.id==='openviet_3d'))return
+    const open=(e:Event)=>{
+      const files=(e as CustomEvent<File[]>).detail
+      if(!Array.isArray(files)||!files.length||!files.every(f=>f instanceof File))return
+      setModels(files);navigate('/app?app=openviet_3d')
+    }
+    window.addEventListener('ov:open-3d',open)
+    return ()=>window.removeEventListener('ov:open-3d',open)
+  },[tools])
   const [incoming,setIncoming]=useState<File>();
   const canMap=tools.some(tool=>tool.id==='openviet_gis');
   useEffect(()=>{if(!canMap)setIncoming(undefined);},[canMap]);
@@ -174,8 +185,10 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
       <SpatialView key={tool.id} tool={tool} online={online && tool.id==='openviet_gis'} dark={theme==='dark'} bind={bind}
         onFlycam={tool.id==='openviet_gis' && local.some(t=>t.id==='openviet_flycam')
           ? ()=>navigate('/app?app=openviet_flycam') : undefined}
-        incoming={tool.id==='openviet_gis'?incoming:undefined} consumed={()=>setIncoming(undefined)}
-        onMap={tool.id==='openviet_flycam' && canMap ? file=>{
+        incoming={tool.id==='openviet_gis'?incoming:undefined} inputs={tool.id==='openviet_3d'?models:undefined}
+        consumed={()=>tool.id==='openviet_3d'?setModels(undefined):setIncoming(undefined)}
+        onThree={tools.some(t=>t.id==='openviet_3d')? files=>{setModels(files);navigate('/app?app=openviet_3d')}:undefined}
+        onMap={(tool.id==='openviet_flycam'||tool.id==='openviet_3d') && canMap ? file=>{
           if(dual){keepFiles(true);setFilesMode(true)}
           setIncoming(file);
           navigate('/app?app=openviet_gis');

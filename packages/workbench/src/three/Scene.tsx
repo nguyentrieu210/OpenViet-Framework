@@ -1,0 +1,548 @@
+import { useEffect, useRef, useState, useMemo } from 'react';
+import * as T from 'three';
+import { useIdentity } from '../identity/IdentityContext';
+import { catalog, crsLabel } from '../gis/displayCrs';
+import { local, type XYZ } from '../gis/pointCloud';
+import { engine, load, release, type Layer, type Source } from './engine';
+import { storage } from './store';
+import { analyze, geo } from './analysis';
+import './scene.css';
+type Props = { active: boolean; incoming?: File[]; consumed?: () => void; onMap?: (file: File) => void };
+export default function Scene(props: Props) {
+  const { principal, token, serverUrl } = useIdentity();
+  if (!principal) return null;
+  const owner = JSON.stringify([serverUrl, principal.tenant_id, principal.user_id]);
+  return <Studio key={owner} {...props} owner={owner} token={token} />;
+}
+type Engine = Awaited<ReturnType<typeof engine>>;
+type Store = Awaited<ReturnType<typeof storage>>;
+const fmt = (v: number) => v.toLocaleString('vi-VN', { maximumFractionDigits: 3 });
+function original(q: T.Vector3, o: XYZ, epsg: number): XYZ {
+  if (epsg === 3857) {
+    const r = 6378137,
+      d = Math.PI / 180;
+    const [lon, lat, z] = original(q, [o[0] / r / d, Math.atan(Math.sinh(o[1] / r)) / d, o[2]], 4326);
+    return [r * lon * d, r * Math.asinh(Math.tan(lat * d)), z];
+  }
+  if (epsg !== 4326) return [q.x + o[0], q.y + o[1], q.z + o[2]];
+  const to = local(4326, o),
+    a = to([o[0] + 0.00001, o[1], o[2]])[0],
+    b = to([o[0], o[1] + 0.00001, o[2]])[1];
+  let x = o[0],
+    y = o[1],
+    z = o[2];
+  for (let i = 0; i < 6; i++) {
+    const p = to([x, y, z]);
+    x += ((q.x - p[0]) * 0.00001) / a;
+    y += ((q.y - p[1]) * 0.00001) / b;
+    z += q.z - p[2];
+  }
+  return [x, y, z];
+}
+export function Studio({
+  active,
+  incoming,
+  consumed,
+  onMap,
+  owner,
+  token,
+}: Props & { owner: string; token: string }) {
+  const host = useRef<HTMLDivElement>(null),
+    file = useRef<HTMLInputElement>(null),
+    app = useRef<Engine | undefined>(undefined),
+    store = useRef<Store | undefined>(undefined);
+  const [ready, setReady] = useState(false),
+    [busy, setBusy] = useState(false),
+    [msg, say] = useState('Khởi tạo…'),
+    [sync, status] = useState(''),
+    [cloud, enable] = useState(false);
+  const [layers, set] = useState<Layer[]>([]),
+    all = useRef<Layer[]>([]),
+    origin = useRef<XYZ | undefined>(undefined),
+    abort = useRef(new AbortController());
+  const [epsg, crs] = useState(0),
+    [wire, lines] = useState(false),
+    [mode, tool] = useState('view'),
+    [marks, mark] = useState<XYZ[]>([]),
+    [base, level] = useState('');
+  const start = useRef([0, 0]),
+    last = useRef<File[] | undefined>(undefined),
+    [revision, tick] = useState(0);
+  const closed = mode === 'area',
+    grid = layers.find((l) => l.visible && l.grid)?.grid;
+  const calculation = useMemo(() => {
+    if (marks.length < (closed ? 3 : 2)) return;
+    try {
+      return analyze(marks, epsg, closed, grid, base === '' ? undefined : Number(base));
+    } catch (e) {
+      return String(e);
+    }
+  }, [marks, epsg, closed, grid, base]);
+  function change(next: Layer[]) {
+    all.current = next;
+    set(next);
+    tick((v) => v + 1);
+  }
+  async function add(sources: Source[], signal: AbortSignal, restore = false) {
+    setBusy(true);
+    say('Đang đọc dữ liệu…');
+    const added: Layer[] = [];
+    let ref = origin.current,
+      code = all.current[0]?.epsg;
+    try {
+      if (sources.length + all.current.length > 24) throw Error('Tối đa 24 lớp.');
+      for (const src of sources) {
+        if (src.files.length > 128) throw Error('Tối đa 128 tệp mỗi lớp.');
+        const data = await load(src, ref, code, signal, () => {
+          if (!signal.aborted) app.current?.draw();
+        });
+        added.push(data.layer);
+        signal.throwIfAborted();
+        ref = data.origin;
+        code = data.layer.epsg;
+        if (added.concat(all.current).reduce((n, l) => n + l.count, 0) > 5000000)
+          throw Error('Vượt ngân sách 5 triệu đỉnh hiển thị.');
+      }
+      if (!added.length) {
+        say('Sẵn sàng');
+        return;
+      }
+      const next = all.current.concat(added);
+      origin.current = ref;
+      crs(code || 0);
+      for (const l of added) {
+        l.root.visible = l.visible;
+        app.current!.scene.add(l.root);
+      }
+      app.current!.fit(next.filter((l) => l.visible).map((l) => l.root));
+      if (restore) {
+        all.current = next;
+        set(next);
+      } else change(next);
+      say('Đã mở ' + added.length + ' lớp');
+    } catch (e) {
+      added.forEach((l) => l.cleanup());
+      if (!signal.aborted) say(String(e));
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+  async function open(files: File[]) {
+    if (!files.length || busy || !ready) return;
+    try {
+      const tiles = files.find((f) => /^tileset\.json$/i.test(f.name));
+      if (tiles) {
+        if (tiles.size > 1048576) throw Error('Tileset quá lớn');
+        const uri = JSON.parse(await tiles.text()).root?.content?.uri;
+        const root = files.find((f) => f.name === uri && /\.glb$/i.test(f.name));
+        if (!root) throw Error('Chọn kèm GLB gốc của tileset.');
+        files = [root];
+      }
+      const main = files.filter((f) => /\.(obj|fbx|glb|gltf|ply|stl|las|laz|tiff?)$/i.test(f.name));
+      if (!main.length) throw Error('Chưa chọn nguồn hỗ trợ.');
+      const side = files.filter((f) => !main.includes(f));
+      if (side.length && main.length > 1) throw Error('Mở riêng mỗi mô hình cùng vật liệu.');
+      await add(
+        main.map((f) => ({ files: [f, ...side], epsg, id: crypto.randomUUID(), visible: true, opacity: 1 })),
+        abort.current.signal,
+      );
+    } catch (e) {
+      say(String(e));
+    }
+  }
+  useEffect(() => {
+    const a = new AbortController();
+    abort.current = a;
+    const node = host.current!;
+    void (async () => {
+      const api = await engine(node);
+      if (a.signal.aborted) {
+        api.dispose();
+        return;
+      }
+      app.current = api;
+      say('Sẵn sàng');
+      try {
+        const db = await storage(owner);
+        if (a.signal.aborted) return;
+        store.current = db;
+        const saved = await db.restore();
+        if (a.signal.aborted) return;
+        enable(localStorage.getItem(db.scope) === 'on');
+        if (saved.length) await add(saved, a.signal, true);
+      } catch (e) {
+        store.current = undefined;
+        status('Không tự lưu được · ' + String(e));
+      }
+      if (!a.signal.aborted) setReady(true);
+    })().catch((e) => say(String(e)));
+    return () => {
+      a.abort();
+      all.current.forEach((l) => l.cleanup());
+      app.current?.dispose();
+      app.current = undefined;
+      all.current = [];
+    };
+  }, [owner]);
+  useEffect(() => {
+    if (ready && active && !busy && incoming && incoming !== last.current) {
+      last.current = incoming;
+      consumed?.();
+      void open(incoming);
+    }
+  }, [incoming, active, busy, ready]);
+  const queue = useRef(Promise.resolve());
+  useEffect(() => {
+    const db = store.current;
+    if (!ready || !db) return;
+    const a = new AbortController();
+    async function send() {
+      if (!cloud || a.signal.aborted) return;
+      if (!navigator.onLine) {
+        status('Đã lưu máy · Chờ mạng');
+        return;
+      }
+      status('Đang đồng bộ…');
+      try {
+        await db!.remote(token, a.signal).push();
+        if (!a.signal.aborted) status('Đã đồng bộ');
+      } catch (e) {
+        if (!a.signal.aborted) status('Chờ đồng bộ · ' + String(e));
+      }
+    }
+    if (revision) {
+      status('Đang lưu…');
+      queue.current = queue.current
+        .then(() => db.save(layers))
+        .then(() => {
+          if (!a.signal.aborted) {
+            status('Đã lưu máy');
+            void send();
+          }
+        })
+        .catch((e) => status('Lỗi lưu · ' + String(e)));
+    } else void send();
+    const retry = () => void queue.current.then(send);
+    window.addEventListener('online', retry);
+    return () => {
+      a.abort();
+      window.removeEventListener('online', retry);
+    };
+  }, [revision, cloud, token, ready]);
+  useEffect(() => {
+    const api = app.current;
+    if (!api) return;
+    for (const l of layers) {
+      l.root.visible = l.visible;
+      l.root.traverse((o) => {
+        if (o instanceof T.Mesh || o instanceof T.Points)
+          for (const m of [o.material].flat()) {
+            m.userData.original ??= [m.opacity, m.transparent];
+            m.opacity = m.userData.original[0] * l.opacity;
+            m.transparent = l.opacity < 1 || m.userData.original[1];
+            if ('wireframe' in m) m.wireframe = wire;
+          }
+      });
+    }
+    api.draw();
+  }, [layers, wire, active]);
+  useEffect(() => {
+    const api = app.current;
+    if (!api || !marks.length || !origin.current) return;
+    const pts = marks.map(local(epsg, origin.current)).map((v) => new T.Vector3(...v));
+    if (closed) pts.push(pts[0]);
+    const g = new T.BufferGeometry().setFromPoints(pts);
+    const line = new T.Line(g, new T.LineBasicMaterial({ color: 0xffc04d, depthTest: false }));
+    line.add(
+      new T.Points(
+        g,
+        new T.PointsMaterial({ size: 8, sizeAttenuation: false, color: 0xffc04d, depthTest: false }),
+      ),
+    );
+    api.scene.add(line);
+    api.draw();
+    return () => {
+      api.scene.remove(line);
+      release(line);
+      if (app.current === api) api.draw();
+    };
+  }, [marks, closed]);
+  const visible = layers.filter((l) => l.visible).map((l) => l.root);
+  const calc = typeof calculation === 'object' ? calculation : undefined;
+  async function pull() {
+    if (!store.current) return;
+    setBusy(true);
+    try {
+      const sources = await store.current.remote(token, abort.current.signal).pull();
+      await add(sources, abort.current.signal);
+    } catch (e) {
+      say(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="ov3">
+      <header>
+        <b>OpenViệt 3D</b>
+        <button disabled={!ready || busy} onClick={() => file.current?.click()}>
+          ＋ Mở tệp
+        </button>
+        <input
+          hidden
+          multiple
+          type="file"
+          ref={file}
+          onChange={(e) => {
+            void open(Array.from(e.target.files || []));
+            e.target.value = '';
+          }}
+        />
+        <select
+          aria-label="Hệ tọa độ"
+          value={epsg}
+          disabled={!!layers.length || busy}
+          onChange={(e) => crs(+e.target.value)}
+        >
+          <option value={0}>Tọa độ cục bộ</option>
+          {catalog.map((c) => (
+            <option key={c.code} value={c.code}>
+              {crsLabel(c)}
+            </option>
+          ))}
+        </select>
+        <button onClick={() => app.current?.fit(visible)}>Toàn cảnh</button>
+        <button onClick={() => app.current?.fit(visible, true)}>Nhìn từ trên</button>
+        <button aria-pressed={wire} onClick={() => lines(!wire)}>
+          Khung lưới
+        </button>
+      </header>
+      <div className="ov3body">
+        <aside>
+          <strong>Lớp dữ liệu · {layers.length}</strong>
+          {!layers.length && <p>Chọn mô hình cùng các tệp vật liệu. Với DEM, chọn hệ chiếu theo mét.</p>}
+          {layers.map((l) => (
+            <section key={l.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={l.visible}
+                  disabled={busy}
+                  onChange={() => {
+                    mark([]);
+                    change(layers.map((i) => (i === l ? { ...l, visible: !l.visible } : i)));
+                  }}
+                />
+                {l.files[0].name}
+              </label>
+              <small>
+                {fmt(l.count)} / {fmt(l.total)} đỉnh
+              </small>
+              <input
+                aria-label="Độ mờ"
+                type="range"
+                min=".05"
+                max="1"
+                step=".05"
+                value={l.opacity}
+                onChange={(e) => change(layers.map((i) => (i === l ? { ...l, opacity: +e.target.value } : i)))}
+              />
+              <button onClick={() => app.current?.fit([l.root])}>Định vị</button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  app.current!.scene.remove(l.root);
+                  l.cleanup();
+                  mark([]);
+                  if (layers.length === 1) {
+                    origin.current = undefined;
+                    crs(0);
+                  }
+                  change(layers.filter((i) => i !== l));
+                }}
+              >
+                Gỡ
+              </button>
+            </section>
+          ))}
+          <section>
+            <label>
+              <input
+                type="checkbox"
+                disabled={!store.current}
+                checked={cloud}
+                onChange={(e) => {
+                  localStorage.setItem(store.current!.scope, e.target.checked ? 'on' : 'off');
+                  enable(e.target.checked);
+                }}
+              />
+              Đồng bộ Cloud riêng tư
+            </label>
+            <small>{sync}</small>
+            <button disabled={busy || !!layers.length || !store.current} onClick={() => void pull()}>
+              Mở bản Cloud mới nhất
+            </button>
+          </section>
+        </aside>
+        <div
+          className="ov3stage"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            void open(Array.from(e.dataTransfer.files));
+          }}
+        >
+          <div
+            className="ov3canvas"
+            tabIndex={0}
+            ref={host}
+            onKeyDown={(e) => {
+              const a = app.current;
+              if (!a) return;
+              const v = a.camera.position.clone().sub(a.controls.target);
+              if (['+', '-', '='].includes(e.key)) v.multiplyScalar(e.key === '-' ? 1.15 : 0.87);
+              else if (e.key.startsWith('Arrow'))
+                v.applyAxisAngle(
+                  e.key === 'ArrowUp' || e.key === 'ArrowDown' ? new T.Vector3(1, 0, 0) : a.camera.up,
+                  ['ArrowLeft', 'ArrowUp'].includes(e.key) ? 0.1 : -0.1,
+                );
+              else return;
+              e.preventDefault();
+              a.camera.position.copy(v.add(a.controls.target));
+              a.controls.update();
+            }}
+            onPointerDown={(e) => (start.current = [e.clientX, e.clientY])}
+            onPointerUp={(e) => {
+              if (
+                mode === 'view' ||
+                busy ||
+                e.button ||
+                !origin.current ||
+                Math.hypot(e.clientX - start.current[0], e.clientY - start.current[1]) > 4
+              )
+                return;
+              const q = app.current!.pick(
+                e.clientX,
+                e.clientY,
+                grid ? layers.filter((l) => l.grid === grid).map((l) => l.root) : visible,
+              );
+              if (!q) {
+                say('Chưa chọn trúng bề mặt');
+                return;
+              }
+              const point = original(q, origin.current, epsg);
+              if (marks.length < 500) mark([...marks, point]);
+              say(point.map((v) => v.toFixed(epsg === 4326 ? 7 : 3)).join(' · '));
+            }}
+          />
+          {!layers.length && (
+            <div className="ov3empty">
+              <b>Kéo mô hình vào đây</b>
+              <p>
+                OBJ + MTL · GLB · glTF · FBX · STL · PLY
+                <br />
+                LAS · LAZ · GeoTIFF DEM · 3D Tiles (ô gốc)
+              </p>
+            </div>
+          )}
+          <div className="ov3tools">
+            {[
+              ['view', 'Xoay'],
+              ['line', 'Đo dài / Mặt cắt'],
+              ['area', 'Diện tích / Đào đắp'],
+            ].map(([k, t]) => (
+              <button
+                key={k}
+                aria-pressed={mode === k}
+                onClick={() => {
+                  tool(k);
+                  mark([]);
+                }}
+              >
+                {t}
+              </button>
+            ))}
+            {mode !== 'view' && (
+              <>
+                <button onClick={() => mark(marks.slice(0, -1))}>Lùi</button>
+                <button onClick={() => mark([])}>Xóa đo</button>
+              </>
+            )}
+          </div>
+          {mode !== 'view' && (
+            <div className="ov3stats">
+              {grid && <small>Đo trên DEM đầu tiên đang hiện</small>}
+              {closed && grid && (
+                <label>
+                  Cốt (m){' '}
+                  <input
+                    type="number"
+                    placeholder="Thấp nhất"
+                    value={base}
+                    onChange={(e) => level(e.target.value)}
+                  />
+                </label>
+              )}
+              {!calculation
+                ? 'Chọn ' + (closed ? 'ít nhất 3' : 'ít nhất 2') + ' điểm'
+                : typeof calculation === 'string'
+                  ? calculation
+                  : calc && (
+                      <>
+                        <div>
+                          Dài {fmt(calc.sd)} · Ngang {fmt(calc.hd)} · ΔH {fmt(calc.dh)} {calc.unit}
+                        </div>
+                        {calc.area !== undefined && (
+                          <div>
+                            Diện tích {fmt(calc.area)} {calc.unit}²
+                          </div>
+                        )}
+                        {calc.earth && (
+                          <div>
+                            Cốt {fmt(calc.earth.base)} m · Đào {fmt(calc.earth.cut)} m³ · Đắp{' '}
+                            {fmt(calc.earth.fill)} m³ · Bỏ {calc.earth.skipped} ô
+                          </div>
+                        )}
+                        {!!calc.section.length && (
+                          <button
+                            onClick={() => {
+                              const url = URL.createObjectURL(
+                                new Blob([
+                                  'distance_m,height_m\n' +
+                                    calc.section.map((p) => p.d + ',' + (p.z ?? '')).join('\n'),
+                                ]),
+                              );
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = 'mat-cat.csv';
+                              a.click();
+                              setTimeout(() => URL.revokeObjectURL(url), 1000);
+                            }}
+                          >
+                            Mặt cắt CSV · {calc.section.length} mẫu
+                          </button>
+                        )}
+                        {onMap && (
+                          <button
+                            disabled={!epsg}
+                            onClick={() =>
+                              void geo(marks, epsg, closed)
+                                .then(onMap)
+                                .catch((e) => say(String(e)))
+                            }
+                          >
+                            Gửi GIS
+                          </button>
+                        )}
+                      </>
+                    )}
+            </div>
+          )}
+        </div>
+      </div>
+      <footer role="status">
+        {app.current?.backend} · {msg}
+      </footer>
+    </div>
+  );
+}

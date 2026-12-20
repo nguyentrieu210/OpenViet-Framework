@@ -24,6 +24,7 @@ import {projectModule} from './projectStore';
 import {LocalProjectView,type LocalSession} from './LocalProjectView';
 
 export type Bind=(send:(command:string)=>void,map?:MapRequest)=>()=>void;
+const ThreeImport=lazy(()=>import('./ProjectImport'));
 const FlightImport=lazy(()=>import('./FlightImport'));
 type Props={active:boolean;dark:boolean;bind:Bind;incoming?:File;consumed?:()=>void};
 type Catalog={owner:string;org:string;projects:GisProject[];project:string};
@@ -172,7 +173,9 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
   return <ProjectContext.Provider value={m}>
     <MeasureProvider scope={JSON.stringify([user,org,project])} project={m.doc.projectCrs}>
       {active&&!local&&incoming&&consumed&&!!project&&!m.loading&&!m.busy&&!m.failure&&!m.doc.working&&!m.doc.pending&&!m.doc.dirty&&
-        <Suspense fallback={null}><FlightImport projects={projects} select={select} file={incoming} close={consumed} project={projects.find(v=>v.id===project)?.name??'Dự án hiện tại'}/></Suspense>}
+        <Suspense fallback={null}>{incoming.name==='3D.geojson'
+          ? <ThreeImport file={incoming} title="Nhập đường hoặc vùng đo 3D" close={consumed}/>
+          : <FlightImport projects={projects} select={select} file={incoming} close={consumed} project={projects.find(v=>v.id===project)?.name??'Dự án hiện tại'}/>}</Suspense>}
       {m.modalDraft&&m.layer&&<FeatureDialog/>}
       {m.exportId&&<LayerExport key={m.exportId}/>}
       {m.properties&&<LayerProperties key={m.properties}/> }
