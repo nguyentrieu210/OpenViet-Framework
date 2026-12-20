@@ -163,7 +163,7 @@ async function band(m: Band) {
     const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
       [cx, cy, cz] = v.center,
       mine = v.order + 1;
-    // SPEC 118 FR-1185 (plan.md): the photo's weight per block is the share of its label in the block's 3 × 3,
+    // SPEC 118 FR-1185 (plan.md): the photo's weight per block is the share of its label in the block's 7 × 7,
     // bilinear between block centres to the cells, so two photos blend across a seam.
     const bx0 = Math.max(0, Math.floor(x0 / block) - 1),
       by0 = Math.max(0, Math.floor(ya / block) - 1),
@@ -173,9 +173,9 @@ async function band(m: Band) {
       const sx = bx0 + (i % bw),
         sy = by0 + Math.floor(i / bw);
       let n = 0;
-      for (let b = Math.max(0, sy - 1); b <= Math.min(blockRows - 1, sy + 1); b++)
-        for (let a = Math.max(0, sx - 1); a <= Math.min(columns - 1, sx + 1); a++) if (labels[b * columns + a] === mine) n++;
-      share[i] = n / 9;
+      for (let b = Math.max(0, sy - 3); b <= Math.min(blockRows - 1, sy + 3); b++)
+        for (let a = Math.max(0, sx - 3); a <= Math.min(columns - 1, sx + 3); a++) if (labels[b * columns + a] === mine) n++;
+      share[i] = n / 49;
     }
     for (let row = ya; row < yb; row++) {
       const ty = Math.floor(row / T),
@@ -284,6 +284,7 @@ async function raster({ grid, epsg, name, values }: Raster) {
   const canvas = new OffscreenCanvas(grid.width, grid.height);
   canvas.getContext('2d')!.putImageData(new ImageData(rgba, grid.width, grid.height), 0, 0);
   const png = new File([await canvas.convertToBlob()], name + '.png', { type: 'image/png' });
+  canvas.width = canvas.height = 0;
   // SPEC 118 FR-1181: the colour ortho is Deflate compressed; DSM and DTM stay as SPEC 116 wrote them.
   return { png, tif: await tiff(grid, epsg, values, name + '.tif', !(values instanceof Float32Array)), low, high, valid };
 }

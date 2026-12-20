@@ -123,7 +123,7 @@ async function build(input: Input) {
       Math.floor((input.memory * 1048576) / (48 * cam.width * cam.height)),
     ),
   );
-  const slots = pairs.map(() => {
+  const slots: ({ promise: Promise<Lane>; resolve: (v: Lane) => void; reject: (e: unknown) => void } | undefined)[] = pairs.map(() => {
     let resolve!: (v: Lane) => void, reject!: (e: unknown) => void;
     const promise = new Promise<Lane>((a, b) => ((resolve = a), (reject = b)));
     promise.catch(() => {});
@@ -145,10 +145,10 @@ async function build(input: Input) {
   let next = 0,
     consumed = 0;
   const waiting: (() => void)[] = [];
-  // A quarter of the memory budget holds decoded photos that later pairs need.
+  // An eighth of the memory budget holds decoded photos that later pairs need.
   const photos = sharedPhotos(
     pairs.map(([i, j]) => [views[i].index, views[j].index]),
-    Math.floor((input.memory * 1048576) / 4 / (4 * cam.width * cam.height)),
+    Math.floor((input.memory * 1048576) / 8 / (4 * cam.width * cam.height)),
   );
   Promise.all(
     pool.map(async (worker) => {
@@ -159,7 +159,7 @@ async function build(input: Input) {
         const [i, j] = pairs[k];
         // Post right after take(): other lanes may wait for the photos it reserves.
         const given = await photos.take(views[i].index, views[j].index);
-        slots[k].resolve(
+        slots[k]!.resolve(
           await new Promise<Lane>((resolve, reject) => {
             worker.onmessage = ({ data }) =>
               data.decoded != null
@@ -179,14 +179,16 @@ async function build(input: Input) {
         );
       }
     }),
-  ).catch((e) => slots.forEach((s) => s.reject(e)));
+  ).catch((e) => slots.forEach((s) => s?.reject(e)));
   const fused = new Voxels(voxel, points[0].slice(0, 3));
   const engines = new Set<string>();
   let raw = 0,
     used = 0;
   try {
     for (const [k, slot] of slots.entries()) {
-      const lane = await slot.promise;
+      const lane = await slot!.promise;
+      // A fulfilled promise owns both transferred buffers until its slot is released.
+      slots[k] = undefined;
       consumed++;
       waiting.splice(0).forEach((r) => r());
       self.postMessage({
@@ -252,7 +254,7 @@ async function build(input: Input) {
   return {
     cloud,
     // SPEC 116 FR-1166: hashed here, where the cloud was written, never on the main thread.
-    hash: await hash(cloud, undefined, 2 ** 30),
+    hash: await hash(cloud),
     count,
     sample,
     engines: [...engines],
