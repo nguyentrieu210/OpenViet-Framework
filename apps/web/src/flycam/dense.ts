@@ -27,6 +27,7 @@ export type Dense = {
   ground?: Float32Array;
   coarsened?: boolean;
   observed?: number;
+  conflicts?: { kept: number; missing: number };
   extraPairs?: number;
   consistency?: { tested: number; outliers: number };
   engines?: string[];
@@ -69,7 +70,13 @@ export function densePairs(
       dot(a.r.slice(6), b.r.slice(6)) < 0.8
     )
       continue;
-    const score = Math.log(overlap) - 6 * Math.abs(ratio - 0.19);
+    // Only re-rank supplementary baselines; keep the original cloud pairs.
+    const transverse = Math.sqrt(Math.max(0, base * base - dot(d, a.r.slice(6)) ** 2));
+    const angle = 2 * Math.atan(transverse / (2 * depth));
+    const score =
+      Math.log(overlap) -
+      6 * Math.abs(ratio - 0.19) -
+      (partners > 2 ? 1.5 * Math.max(0, 1 - angle / (Math.PI / 30)) : 0);
     candidates[i].push({ score, tracks, other: j });
     candidates[j].push({ score, tracks, other: i });
   }

@@ -147,6 +147,7 @@ function Tables({ r }: { r: Result }) {
           </tfoot>
         </table>
       )}
+      <CheckMap report={r} />
       {!!r.fit.markers?.length && (
         <table aria-label="Sai số mốc">
           <caption>Sai số mốc (m, trong hệ của kết quả)</caption>
@@ -348,7 +349,8 @@ export function Report({ run }: { run: Run }) {
               r.config.orthoAlgorithm === 12 ||
               r.config.orthoAlgorithm === 13 ||
               r.config.orthoAlgorithm === 16 ||
-              r.config.orthoAlgorithm === 17
+              r.config.orthoAlgorithm === 17 ||
+              r.config.orthoAlgorithm === 18
                 ? ' · đường nối 2D'
                 : ''}
             </dd>
@@ -368,6 +370,15 @@ export function Report({ run }: { run: Run }) {
             <dd>
               {((100 * r.consistency.outliers) / r.consistency.tested).toFixed(1)}% vượt ngưỡng ·{' '}
               {r.consistency.tested.toLocaleString('vi-VN')} mẫu
+            </dd>
+          </>
+        )}
+        {r.conflicts && Number.isSafeInteger(r.conflicts.kept) && Number.isSafeInteger(r.conflicts.missing) && (
+          <>
+            <dt>Ô bất đồng cao độ</dt>
+            <dd>
+              {r.conflicts.kept.toLocaleString('vi-VN')} ô có lân cận xác nhận ·{' '}
+              {r.conflicts.missing.toLocaleString('vi-VN')} ô loại trước lọc và nội suy
             </dd>
           </>
         )}
@@ -535,5 +546,57 @@ export function ExportPane({
         </div>
       )}
     </div>
+  );
+}
+
+function CheckMap({ report }: { report: Result }) {
+  const points = report.fit.markers?.filter(
+    (m) => m.role === 'check' && Number.isFinite(m.east) && Number.isFinite(m.north),
+  );
+  if (!points?.length) return null;
+  let left = Infinity,
+    right = -Infinity,
+    top = -Infinity,
+    bottom = Infinity,
+    maxXY = 0.001;
+  for (const m of points) {
+    left = Math.min(left, m.east!);
+    right = Math.max(right, m.east!);
+    top = Math.max(top, m.north!);
+    bottom = Math.min(bottom, m.north!);
+    maxXY = Math.max(maxXY, Math.hypot(m.dx, m.dy));
+  }
+  const scale = Math.min(238 / Math.max(1, right - left), 126 / Math.max(1, top - bottom)),
+    gain = 26 / maxXY;
+  return (
+    <details open>
+      <summary>Sai số tại mốc kiểm độc lập</summary>
+      <svg role="img" aria-label="Bản đồ sai số mốc kiểm, hướng Bắc lên trên" width="100%" viewBox="0 0 320 204">
+        {points.map((m, i) => {
+          const x = 160 + (m.east! - left - (right - left) / 2) * scale,
+            y = 102 + (top - m.north! - (top - bottom) / 2) * scale;
+          const ex = x + m.dx * gain,
+            ey = y - m.dy * gain;
+          return (
+            <g key={i}>
+              <title>
+                {m.id} · XY {(Math.hypot(m.dx, m.dy) * 100).toFixed(1)} cm · Z {(m.dz * 100).toFixed(1)} cm
+              </title>
+              <line x1={x} y1={y} x2={ex} y2={ey} stroke="currentColor" strokeWidth="1.5" />
+              <circle cx={x} cy={y} r="4" fill={m.dz > 0 ? '#dc6710' : m.dz < 0 ? '#158cbf' : '#777'} />
+              <circle cx={ex} cy={ey} r="2" fill="currentColor" />
+              <text x={x} y={y - 8} textAnchor="middle" fontSize="10" fill="currentColor">
+                {m.id.slice(0, 12)}
+              </text>
+            </g>
+          );
+        })}
+        <path d="M3 196v6 M3 199h26 M29 196v6" stroke="currentColor" />
+      </svg>
+      <small>
+        Bắc ↑ · Từ chấm màu tới chấm nhỏ là lệch XY phóng đại, đoạn mẫu ứng với {(maxXY * 100).toFixed(1)} cm. Cam cao,
+        xanh thấp, xám đúng cao độ.
+      </small>
+    </details>
   );
 }

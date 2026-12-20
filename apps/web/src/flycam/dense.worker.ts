@@ -1,4 +1,4 @@
-import { spanGaps, laneLimit } from './blocks';
+import { resolveConflicts, fuseHeight, spanGaps, laneLimit } from './blocks';
 import { elevations, fillHoles, scaledGrid } from './quality';
 import { hash } from './photos';
 import { Voxels, sub, dot } from './stereo';
@@ -103,6 +103,7 @@ async function build(input: Input) {
   // Audit every 16th DSM cell across distinct pairs, excluding observations
   // repeated by the same pair. No full additional depth map per source.
   const lastPair = z ? new Uint32Array(Math.ceil(z.length / 16)) : undefined;
+  const other = z && input.memory >= 3072 && cam.width >= 2400 ? new Float32Array(z.length).fill(NaN) : undefined;
   const consistency = { tested: 0, outliers: 0 };
   // Bound gross mismatches over repeating textures by the independently
   // registered height envelope. Local, unreferenced models have no up axis.
@@ -124,6 +125,20 @@ async function build(input: Input) {
       0.5,
     );
     const extra = densePairs(views, input.pairs, depth, cam, 3);
+    // A fourth partner can rescue the outer strip. Bound added work.
+    const fringe = densePairs(views, input.pairs, depth, cam, 4);
+    for (const [key, pair] of fringe) {
+      if (extra.size >= Math.ceil(views.length * 2.35)) break;
+      if (
+        pair.some((i) => {
+          const [x, y] = views[i].center;
+          const u = (x - grid.left) / (grid.gsd * grid.width),
+            v = (grid.top - y) / (grid.gsd * grid.height);
+          return Math.min(u, 1 - u, v, 1 - v) < 0.24;
+        })
+      )
+        extra.set(key, pair);
+    }
     for (const [key, pair] of extra) if (!selected.has(key)) pairs.push(pair);
   }
   // SPEC 116 FR-1165: pairs run in parallel lanes, about 48 bytes per pixel each. Their points
@@ -239,6 +254,10 @@ async function build(input: Input) {
           }
           lastPair[i >> 4] = k + 1;
         }
+        if (other) {
+          fuseHeight(z, counts, other, i, height, Math.max(0.25, grid.gsd * 12));
+          continue;
+        }
         if (!counts[i]) z[i] = height;
         else {
           // After initial support, limit the leverage of inconsistent stereo samples.
@@ -251,6 +270,8 @@ async function build(input: Input) {
   } finally {
     pool.forEach((w) => w.terminate());
   }
+  const conflicts =
+    other && z && grid ? resolveConflicts(z, other, grid.width, Math.max(0.25, grid.gsd * 12)) : undefined;
   if (raw < 1000) throw Error('Không đủ điểm dày khớp hai chiều. Kiểm tra độ phủ, độ nét và tiêu cự.');
   const chunks: Blob[] = [],
     sample: number[][] = [],
@@ -289,6 +310,7 @@ async function build(input: Input) {
     count,
     sample,
     consistency,
+    conflicts,
     engines: [...engines],
     pairs: used,
     extraPairs: pairs.length - selected.size,

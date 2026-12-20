@@ -1541,3 +1541,33 @@ test('FLY-163: reject scale collapse despite a distant pose, but keep small flig
  assert.equal(collapsedGPS(targets,targets,87),false);
  assert.equal(collapsedGPS(targets,bad,3),false);
 });
+
+test('FLY-169: forward intersections, weak geometry and a corrupted ray',async()=>{
+ const {intersectMedian}=await import('../apps/web/src/flycam/blocks.ts');
+ const rays=[-6,-4,-2,0,2,4,6].map(x=>({o:[x,0,0],d:[-x,0,10].map(v=>v/Math.hypot(x,10))}));
+ const base=[0,0,9.5];
+ const a=intersectMedian(rays,base);
+ assert.ok(Math.hypot(a[0],a[1],a[2]-10)<1e-9);
+ rays[0].d=[0,0,1];assert.ok(Math.abs(intersectMedian(rays,base)[2]-10)<1e-9);
+ assert.equal(intersectMedian(rays.slice(0,3),base),base);
+ assert.equal(intersectMedian(Array(7).fill(rays[0]),base),base);
+});
+
+test('FLY-171: contradictory heights do not form a fictitious middle surface',async()=>{
+ const {fuseHeight}=await import('../apps/web/src/flycam/blocks.ts');
+ const z=new Float32Array(1),n=new Uint16Array(1),alt=new Float32Array(1).fill(NaN);
+ for(const h of [33,20,20.1,32,33]) fuseHeight(z,n,alt,0,h,.25);
+ assert.ok(Math.abs(z[0]-20.05)<1e-5);assert.equal(n[0],2);
+ assert.ok(Number.isNaN(alt[0]));
+});
+
+test('FLY-171–175: neighbouring observations can confirm one hypothesis but not bridge cliffs',async()=>{
+ const {resolveConflicts}=await import('../apps/web/src/flycam/blocks.ts');
+ const z=new Float32Array(25).fill(40),a=new Float32Array(25).fill(NaN);
+ z[12]=20;a[12]=40.1;
+ assert.deepEqual(resolveConflicts(z,a,5,.25),{kept:1,missing:0});
+ assert.equal(z[12],a[12]);
+ z.fill(20,0,13);
+ assert.deepEqual(resolveConflicts(z,a,5,.25),{kept:0,missing:1});
+ assert.equal(z[12],-9999);
+});
