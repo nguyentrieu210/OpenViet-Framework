@@ -1464,7 +1464,8 @@ export class GisClient {
       if(bits&2)check((bits===7||layer.canGeometry)&&layer.nativeCrs===4326&&f.geometry?.type===layer.geometryType);
       return {op_type:bits===7?'create':'update',feature_id,...(bits&1?{properties:f.properties}:{}),...(bits&2?{geometry:f.geometry}:{})};
     });
-    await this.commit(layer,layer,id,ops,signal,'Đồng bộ thay đổi cục bộ',lease);
+    const receipt=await this.commit(layer,layer,id,ops,signal,'Đồng bộ thay đổi cục bộ',lease);
+    return pin(receipt.resulting_content_revision);
   }
   async deltaReceipt(layer:GisLayer,id:string,base:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal){
     const matches=(await this.editHistory(layer,signal)).filter(r=>r.operation===id);

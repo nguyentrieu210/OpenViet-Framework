@@ -83,7 +83,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   }
   const [draft, edit] = useState<Draft|null>(null);
   const lease=useRef<(items:{bits:number;feature:GisFeature}[])=>string|undefined>(()=>undefined);
-  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh,data.revokeWindow,
+  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh,data.reconcile,data.revokeWindow,
     items=>lease.current(items));
   const localRows=useMemo(()=>applyDelta(data.layers,delta.batch),[data.layers,delta.batch]);
   const layers=useMemo(()=>prefs.size?localRows.map(row=>personalLayer(row,prefs.get(row.meta.id))):localRows,[localRows,prefs]);
@@ -315,7 +315,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       await delta.save(layer.meta,action,target);
       edit(null);
       draw(null);
-      if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
+      // Saving a sketch preserves the view. Only explicit navigation should reframe it.
       if(action==='add')open('details');
       select(action==='remove'?null:{layerId:layer.meta.id,featureId:target.id});
     }catch(e){
