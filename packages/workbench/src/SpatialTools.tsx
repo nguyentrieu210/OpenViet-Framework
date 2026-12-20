@@ -1,12 +1,12 @@
 import { Component, lazy, createContext, Suspense, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { navigate } from './identity/navigation';
 
-type LocalProps = {active:boolean; onCloud:()=>void; onFlycam?:()=>void; onMap?:(file:File)=>void; incoming?:File; consumed?:()=>void};
+type LocalProps = {onThree?:(files:File[])=>void;inputs?:File[];active:boolean; onCloud:()=>void; onFlycam?:()=>void; onMap?:(file:File)=>void; incoming?:File; consumed?:()=>void};
 export const SpatialTools = createContext<{cartography?:import('./gis/cartography').Cartography;gis:ComponentType<LocalProps>; flycam:ComponentType<LocalProps>} | null>(null);
 export const spatialTools = [
   {id:'openviet_gis', title:'OpenViet GIS', badge:'GIS', detail:'Quản lý lớp bản đồ, chỉnh sửa đối tượng và tra cứu thuộc tính.'},
   {id:'openviet_cad', title:'OpenViet CAD', badge:'CAD', detail:'Mở và chỉnh sửa bản vẽ trên máy trong Framework.'},
-  {id:'openviet_3d', title:'OpenViet 3D', badge:'3D', detail:'Xem mô hình và đám mây điểm từ tệp trên máy.'},
+  {id:'openviet_3d', title:'OpenViet 3D', badge:'3D', detail:'Mở nhiều lớp, đo địa hình, xem kết quả Flycam và chuyển đường đo sang GIS.'},
   {id:'openviet_flycam', title:'OpenViet Flycam', badge:'Flycam', detail:'Xem bộ ảnh, đọc tọa độ GPS và xuất GeoJSON để mở trong GIS.'},
 ] as const;
 
@@ -50,6 +50,7 @@ function FileFrame({id,title,active,onPalette}:{id:string;title:string;active:bo
   </>;
 }
 
+const ThreeScene=lazy(()=>import('./three/Scene'));
 const OnlineGis=lazy(()=>import('./gis/OnlineGis'));
 export function SpatialView({tool,active,onPalette,online,dark,bind,...transfer}:{online:boolean;dark:boolean;bind:import('./gis/OnlineGis').Bind;tool:typeof spatialTools[number];onPalette:()=>void} & Omit<LocalProps,'onCloud'>) {
   const tools=useContext(SpatialTools);
@@ -57,7 +58,7 @@ export function SpatialView({tool,active,onPalette,online,dark,bind,...transfer}
   const View=tool.id==='openviet_gis'?tools.gis:tool.id==='openviet_flycam'?tools.flycam:null;
   return <div className="ovf-service-view" data-tool={tool.id} hidden={!active} inert={!active}>
     <ToolBoundary><Suspense fallback={<div className="ovf-service-notice" role="status">Đang mở {tool.title}…</div>}>
-      {online ? <OnlineGis incoming={transfer.incoming} consumed={transfer.consumed} active={active} dark={dark} bind={bind}/> : View ? <View active={active} {...transfer} onCloud={()=>navigate('/cloud?tab=apps')} /> :
+      {online ? <OnlineGis incoming={transfer.incoming} consumed={transfer.consumed} active={active} dark={dark} bind={bind}/> : tool.id==='openviet_3d'? <ThreeScene active={active} incoming={transfer.inputs} consumed={transfer.consumed} onMap={transfer.onMap}/> : View ? <View active={active} {...transfer} onCloud={()=>navigate('/cloud?tab=apps')} /> :
         <FileFrame active={active} id={tool.id} title={tool.title} onPalette={onPalette}/>}
     </Suspense></ToolBoundary>
   </div>;

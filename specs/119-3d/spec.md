@@ -1,0 +1,12 @@
+# OpenViet 3D trong Workbench
+- FR-001 (3D-001) Engine dùng chung với GIS, quản lý vòng đời GPU, hỗ trợ chuột và bàn phím.
+- FR-002 (3D-002) Đọc OBJ, STL, PLY, LAS, LAZ, FBX, ô gốc 3D Tiles. Báo rõ giới hạn từng nguồn.
+- FR-003 (3D-003) Đọc GLB, glTF, MTL và texture chỉ từ tệp đã chọn. Cấm tham chiếu mạng.
+- FR-004 (3D-004) Đọc tuần tự đám mây lớn, octree và LOD khi đổi khung nhìn. Giới hạn mẫu và tài nguyên.
+- FR-005 (3D-005) WebGPU khi có hỗ trợ, WebGL dự phòng, giải mã LAZ bằng WASM trong Worker.
+- FR-006 (3D-006) Đo SD, HD, chênh cao và diện tích. Mặt cắt, đào đắp theo cao độ trên DEM, bỏ NoData.
+- FR-007 (3D-007) Giữ gốc tọa độ, đọc DEM GeoTIFF, đổi VN-2000 và WGS84, phân biệt đơn vị nguồn.
+- FR-008 (3D-008) Thêm, ẩn, hiện, xóa, chỉnh độ mờ và định vị từng lớp trong cùng cảnh.
+- FR-009 (3D-009) Chuyển kết quả Flycam sang 3D và đường đo sang GIS trong Workbench.
+- FR-010 (3D-010) Tự lưu riêng theo tài khoản trong OPFS, phục hồi sau tải lại. Đồng bộ thay đổi theo lớp khi bật Cloud, thử lại khi có mạng, không ghi đè xung đột.
+- SC-001 So sánh cùng dữ liệu tổng hợp trên Chromium. Ghi thời gian đến cảnh đầu tiên, số điểm, bộ nhớ JS và lỗi. Không suy diễn tốc độ GPU thật từ phần mềm.

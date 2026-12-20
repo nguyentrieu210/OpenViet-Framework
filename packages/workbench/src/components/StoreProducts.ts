@@ -132,8 +132,8 @@ export const promos: StoreProduct[] = [
   {
     id: 'openviet_3d', title: 'OpenViệt 3D', ...images(viewer, viewerSmall, viewerMedium, 1860), aspect: 1860/845, caption: 'Mô hình và đám mây điểm',
     features: [
-      ['Tệp cục bộ', 'Mở mô hình PLY, STL hoặc OBJ ngay trên máy, tối đa 64 MiB mỗi tệp.'],
-      ['Đám mây điểm', 'Xem dữ liệu điểm khảo sát từ tệp PLY hoặc kiểm tra bề mặt mô hình dạng lưới tam giác.'],
+      ['Tệp cục bộ', 'Mở OBJ, STL, GLB, glTF, FBX, PLY, LAS, LAZ và DEM trong Workbench.'],
+      ['Đám mây điểm', 'Xem nhiều lớp, đọc tuần tự LAS và PLY điểm lớn, đo mặt cắt và đào đắp trên DEM.'],
       ['Điều hướng', 'Kéo để xoay, cuộn để thu phóng và kéo bằng chuột phải để dịch khung nhìn.'],
       ['Góc nhìn', 'Đưa mô hình về toàn cảnh, nhìn từ trên hoặc bật khung lưới để kiểm tra cấu trúc bề mặt.'],
     ],

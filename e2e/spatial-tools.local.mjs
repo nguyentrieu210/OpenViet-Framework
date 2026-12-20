@@ -267,7 +267,8 @@ try{
   await tool('Hoàn tác').click();
   await page.getByTestId('gis-local-feature').first().click();
   console.log('Attribute filter, CSV, distance, draw, undo, redo and GeoJSON export passed.');
-  for(const id of ['3d','cad']){
+  await rail('3d').click();await expect(view('3d').locator('.ov3 canvas')).toBeVisible({timeout:30000});
+  for(const id of ['cad']){
     await rail(id).click();
     const f=view(id).locator('iframe');
     await expect(f).toBeVisible({timeout:40000});

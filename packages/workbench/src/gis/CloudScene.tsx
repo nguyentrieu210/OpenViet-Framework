@@ -163,6 +163,7 @@ export default function CloudScene(){
       <button onClick={()=>turn([0,.62,1])}>Đặt lại góc</button></div>
     <div className="ovg-space-actions">
       <input aria-label="Vùng dữ liệu 3D" value={region} placeholder="xmin ymin xmax ymax" onChange={e=>bounds(e.target.value)}/>
+      <button disabled={!files.length} onClick={()=>window.dispatchEvent(new CustomEvent('ov:open-3d',{detail:files}))}>Mở trong OpenViệt 3D</button>
       <button disabled={!files.length} onClick={()=>run({files,region,limit})}>Lọc vùng</button>
       {busy&&<button onClick={()=>{run(undefined);wait(false)}}>Hủy đọc</button>}
     </div>
