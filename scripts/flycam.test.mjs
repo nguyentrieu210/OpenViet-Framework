@@ -1541,3 +1541,33 @@ test('FLY-163: reject scale collapse despite a distant pose, but keep small flig
  assert.equal(collapsedGPS(targets,targets,87),false);
  assert.equal(collapsedGPS(targets,bad,3),false);
 });
+
+test('FLY-179: changes to DSM output never modify projection or observations',async()=>{
+ const {recoverMeasured}=await import('../apps/web/src/flycam/blocks.ts');
+ const w=17,n=w*w,i=8*w+8,raw=new Float32Array(n).fill(-9999);
+ for(const k of [0,3,-3,3*w,-3*w,w+2]) raw[i+k]=42;
+ const projection=raw.slice(),original=raw.slice(),output=new Float32Array(n);
+ projection[i]=-9999;projection[i+3]=43;
+ const prior=projection.slice();
+ assert.equal(recoverMeasured(raw,projection,output,w,w,.02),1);
+ assert.equal(output[i],42);
+ assert.equal(output[i+3],43);
+ output[i+3]=12;
+ assert.deepEqual(raw,original);
+ assert.deepEqual(projection,prior);
+ assert.throws(()=>recoverMeasured(raw,projection,projection,w,w,.02));
+});
+
+test('FLY-180: no extrapolation, fill propagation, cliff or unsupported measurements',async()=>{
+ const {recoverMeasured}=await import('../apps/web/src/flycam/blocks.ts');
+ const w=17,n=w*w,i=8*w+8,raw=new Float32Array(n).fill(10),grid=raw.slice(),out=new Float32Array(n);
+ grid[i]=grid[0]=-9999;
+ for(const value of [-9999,NaN,24]){
+   raw[i]=value;
+   assert.equal(recoverMeasured(raw,grid,out,w,w,.02),0);
+   assert.equal(out[i],-9999);assert.equal(out[0],-9999);
+ }
+ raw.fill(-9999);
+ for(const k of [0,1,-1,2,-2,3,-3])raw[i+k]=10;
+ assert.equal(recoverMeasured(raw,grid,out,w,w,.02),0);
+});

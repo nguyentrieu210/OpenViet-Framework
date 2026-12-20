@@ -417,6 +417,14 @@ export function Report({ run }: { run: Run }) {
             </dd>
           </>
         )}
+        {r.recoveredMeasurements != null &&
+          Number.isSafeInteger(r.recoveredMeasurements) &&
+          r.recoveredMeasurements >= 0 && (
+            <>
+              <dt>DSM · điểm đo phục hồi</dt>
+              <dd>{r.recoveredMeasurements.toLocaleString('vi-VN')} ô · Bề mặt chiếu Ortho riêng</dd>
+            </>
+          )}
         {r.orthoGrid && (
           <>
             <dt>Ortho</dt>
