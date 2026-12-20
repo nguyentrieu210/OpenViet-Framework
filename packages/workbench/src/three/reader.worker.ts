@@ -144,7 +144,7 @@ async function decode(f: File) {
       return { points, total: n };
     }
   }
-  guard(f.size <= 128 * Mi, 'Lưới và LAZ tối đa 128 MiB. Dùng LAS hoặc PLY điểm để đọc tuần tự.');
+  guard(f.size <= 256 * Mi, 'Lưới PLY tối đa 256 MiB. Dùng STL nhị phân hoặc 3D Tiles cho mô hình lớn.');
   const data = await f.arrayBuffer();
   if (/\.la[sz]$/i.test(f.name)) {
     const c = await lasCloud(data, 100000, '', undefined, () => createLaz({ locateFile: () => wasm }));

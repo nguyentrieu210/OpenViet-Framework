@@ -1,3 +1,5 @@
+import { tiles } from './tiles';
+import { stream, streamable } from './stream';
 import * as T from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -58,7 +60,7 @@ const leaf = (s: string) => decodeURIComponent(s.replaceAll('\\', '/').split('/'
 async function model(files: File[], urls: string[], redraw: () => void) {
   const f = files[0],
     manager = new T.LoadingManager(redraw);
-  if (files.reduce((s, f) => s + f.size, 0) > 128 * 1024 ** 2) throw Error('Mô hình kèm vật liệu tối đa 128 MiB.');
+  if (files.reduce((s, f) => s + f.size, 0) > 256 * 1024 ** 2) throw Error('Mô hình kèm vật liệu tối đa 256 MiB.');
   // Resolve every child against the user's selection, never the application origin.
   manager.setURLModifier((url) => {
     if (
@@ -100,7 +102,7 @@ async function model(files: File[], urls: string[], redraw: () => void) {
         : await part?.arrayBuffer();
       if (!raw || raw.byteLength < b.byteLength) throw Error('Thiếu buffer glTF');
       size += raw.byteLength;
-      if (size > 128 * 1024 ** 2) throw Error('glTF vượt giới hạn');
+      if (size > 256 * 1024 ** 2) throw Error('glTF vượt giới hạn');
       b.offset = buffers.reduce((sum, p) => sum + Math.ceil(p.byteLength / 4) * 4, 0);
       buffers.push(raw);
     }
@@ -225,6 +227,8 @@ export async function load(
   const file = src.files[0],
     urls: string[] = [],
     root = new T.Group();
+  if (/^tileset[.]json$/i.test(file.name)) return tiles(src, anchor, crs, signal, redraw, model, release);
+  if (await streamable(file)) return stream(src, anchor, crs, signal, redraw);
   let grid: Dem | undefined,
     count = 0,
     total = 0,
@@ -340,6 +344,32 @@ export async function engine(host: HTMLElement) {
   const paint = () => {
     frame = 0;
     if (!host.clientWidth || !host.clientHeight) return;
+    camera.updateMatrixWorld();
+    let stats;
+    for (const o of scene.children) {
+      o.userData.update?.(camera, host.clientHeight);
+      if (o.visible && o.userData.stats) stats = o.userData.stats;
+    }
+    const text = stats ? JSON.stringify(stats) : '';
+    if (r.domElement.dataset.stream !== text) {
+      r.domElement.dataset.stream = text;
+      const label = host.parentElement?.querySelector('[data-stream-status]');
+      if (label)
+        label.textContent = !stats
+          ? ''
+          : stats.error
+            ? 'Chỉ có tổng quan · ' + stats.error
+            : stats.tiles !== undefined
+              ? '3D Tiles · ' + stats.tiles + ' ô hiện'
+              : !stats.ready
+                ? 'Đang lập chỉ mục ' + stats.percent + '%'
+                : stats.detail
+                  ? stats.detail.toLocaleString('vi') +
+                    ' / ' +
+                    stats.visible.toLocaleString('vi') +
+                    ' điểm vùng nhìn'
+                  : 'Sẵn sàng · Phóng gần để tải chi tiết';
+    }
     scene.traverseVisible((o) => {
       if (o instanceof T.Points && o.userData.lod) {
         const g = o.geometry,
@@ -364,7 +394,10 @@ export async function engine(host: HTMLElement) {
   resize.observe(host);
   function fit(objects: T.Object3D[], top = false) {
     const box = new T.Box3();
-    objects.forEach((o) => box.expandByObject(o));
+    objects.forEach((o) => {
+      if (o.userData.bounds) box.union(o.userData.bounds.getBoundingBox(new T.Box3()));
+      else box.expandByObject(o);
+    });
     if (box.isEmpty()) return;
     const size = box.getSize(new T.Vector3()).length() || 1;
     box.getCenter(controls.target);
@@ -387,7 +420,10 @@ export async function engine(host: HTMLElement) {
       new T.Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
       camera,
     );
-    const h = ray.intersectObjects(roots)[0];
+    const h = ray.intersectObjects(roots).find((hit) => {
+      for (let o: T.Object3D | null = hit.object; o; o = o.parent) if (!o.visible) return false;
+      return true;
+    });
     if (!h) return;
     return h.object instanceof T.Points
       ? h.object.localToWorld(new T.Vector3().fromBufferAttribute(h.object.geometry.attributes.position, h.index!))

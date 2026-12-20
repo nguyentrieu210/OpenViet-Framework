@@ -83,16 +83,16 @@ export function Studio({
     set(next);
     tick((v) => v + 1);
   }
-  async function add(sources: Source[], signal: AbortSignal, restore = false) {
+  async function add(sources: Source[], signal: AbortSignal, restore = false, merge?: () => Promise<void>) {
     setBusy(true);
     say('Đang đọc dữ liệu…');
     const added: Layer[] = [];
-    let ref = origin.current,
-      code = all.current[0]?.epsg;
+    let ref = merge ? undefined : origin.current,
+      code = merge ? undefined : all.current[0]?.epsg;
     try {
-      if (sources.length + all.current.length > 24) throw Error('Tối đa 24 lớp.');
+      if (sources.length + (merge ? 0 : all.current.length) > 24) throw Error('Tối đa 24 lớp.');
       for (const src of sources) {
-        if (src.files.length > 128) throw Error('Tối đa 128 tệp mỗi lớp.');
+        if (src.files.length > 4096) throw Error('Tối đa 4096 tệp mỗi lớp.');
         const data = await load(src, ref, code, signal, () => {
           if (!signal.aborted) app.current?.draw();
         });
@@ -100,18 +100,29 @@ export function Studio({
         signal.throwIfAborted();
         ref = data.origin;
         code = data.layer.epsg;
-        if (added.concat(all.current).reduce((n, l) => n + l.count, 0) > 5000000)
+        if (added.concat(merge ? [] : all.current).reduce((n, l) => n + l.count, 0) > 5000000)
           throw Error('Vượt ngân sách 5 triệu đỉnh hiển thị.');
       }
-      if (!added.length) {
+      if (!added.length && !merge) {
         say('Sẵn sàng');
         return;
       }
-      const next = all.current.concat(added);
+      if (merge) {
+        await merge();
+        signal.throwIfAborted();
+        for (const old of all.current) {
+          app.current!.scene.remove(old.root);
+          old.cleanup();
+        }
+        mark([]);
+      }
+      const next = merge ? added : all.current.concat(added);
       origin.current = ref;
       crs(code || 0);
       for (const l of added) {
         l.root.visible = l.visible;
+        l.root.userData.alpha = l.opacity;
+        l.root.userData.wire = wire;
         app.current!.scene.add(l.root);
       }
       app.current!.fit(next.filter((l) => l.visible).map((l) => l.root));
@@ -132,11 +143,19 @@ export function Studio({
     try {
       const tiles = files.find((f) => /^tileset\.json$/i.test(f.name));
       if (tiles) {
-        if (tiles.size > 1048576) throw Error('Tileset quá lớn');
-        const uri = JSON.parse(await tiles.text()).root?.content?.uri;
-        const root = files.find((f) => f.name === uri && /\.glb$/i.test(f.name));
-        if (!root) throw Error('Chọn kèm GLB gốc của tileset.');
-        files = [root];
+        await add(
+          [
+            {
+              files: [tiles, ...files.filter((f) => f !== tiles)],
+              epsg,
+              id: crypto.randomUUID(),
+              visible: true,
+              opacity: 1,
+            },
+          ],
+          abort.current.signal,
+        );
+        return;
       }
       const main = files.filter((f) => /\.(obj|fbx|glb|gltf|ply|stl|las|laz|tiff?)$/i.test(f.name));
       if (!main.length) throw Error('Chưa chọn nguồn hỗ trợ.');
@@ -204,7 +223,12 @@ export function Studio({
       }
       status('Đang đồng bộ…');
       try {
-        await db!.remote(token, a.signal).push();
+        const merged = await db!.remote(token, a.signal).push();
+        if (merged && !a.signal.aborted) {
+          status('Hợp nhất lớp Cloud…');
+          await add(merged.sources, a.signal, false, merged.ack);
+          return;
+        }
         if (!a.signal.aborted) status('Đã đồng bộ');
       } catch (e) {
         if (!a.signal.aborted) status('Chờ đồng bộ · ' + String(e));
@@ -224,8 +248,14 @@ export function Studio({
     } else void send();
     const retry = () => void queue.current.then(send);
     window.addEventListener('online', retry);
+    const poll = cloud
+      ? window.setInterval(() => {
+          if (navigator.onLine && !document.hidden) retry();
+        }, 90000)
+      : undefined;
     return () => {
       a.abort();
+      clearInterval(poll);
       window.removeEventListener('online', retry);
     };
   }, [revision, cloud, token, ready]);
@@ -234,6 +264,8 @@ export function Studio({
     if (!api) return;
     for (const l of layers) {
       l.root.visible = l.visible;
+      l.root.userData.alpha = l.opacity;
+      l.root.userData.wire = wire;
       l.root.traverse((o) => {
         if (o instanceof T.Mesh || o instanceof T.Points)
           for (const m of [o.material].flat()) {
@@ -336,7 +368,9 @@ export function Studio({
                 {l.files[0].name}
               </label>
               <small>
-                {fmt(l.count)} / {fmt(l.total)} đỉnh
+                {l.root.userData.bounds
+                  ? '3D Tiles · ' + (l.files.length - 1) + ' tệp'
+                  : (l.root.userData.stats ? 'Xem trước · ' : '') + fmt(l.count) + ' / ' + fmt(l.total) + ' đỉnh'}
               </small>
               <input
                 aria-label="Độ mờ"
@@ -435,13 +469,17 @@ export function Studio({
               say(point.map((v) => v.toFixed(epsg === 4326 ? 7 : 3)).join(' · '));
             }}
           />
+          <small
+            data-stream-status=""
+            style={{ position: 'absolute', bottom: 4, right: 8, pointerEvents: 'none', background: '#102131cc' }}
+          />
           {!layers.length && (
             <div className="ov3empty">
               <b>Kéo mô hình vào đây</b>
               <p>
                 OBJ + MTL · GLB · glTF · FBX · STL · PLY
                 <br />
-                LAS · LAZ · GeoTIFF DEM · 3D Tiles (ô gốc)
+                LAS · LAZ · GeoTIFF DEM · 3D Tiles (JSON + GLB)
               </p>
             </div>
           )}

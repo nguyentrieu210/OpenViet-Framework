@@ -5,11 +5,15 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const dist = resolve(process.argv[2] || 'apps/web/dist'),
   legacy = process.env.OVF_SPATIAL_DIR;
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--enable-precise-memory-info'] });
+const args = ['--enable-unsafe-swiftshader', '--enable-precise-memory-info'];
+const opts = { viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' };
+const browser = process.env.OV_SURVEY
+  ? await chromium.launchPersistentContext('', { args, ...opts })
+  : await chromium.launch({ args });
 const base = 'http://127.0.0.1:18934',
   errors = [],
   uploads = [];
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+const page = await browser.newPage(opts);
 const principal = { user_id: 'example', roles: ['admin'], tenant_id: '00000000-0000-4000-8000-000000000001' };
 page.on('pageerror', (e) => {
   errors.push(e.message);
@@ -129,123 +133,184 @@ async function bench(n, old = false) {
   else assert.match(result.state, /bench.ply/);
 }
 try {
-  if (legacy)
+  if (process.env.OV_SURVEY) {
+    await (await import('./camera.mjs')).survey(page, ui, base, errors);
+  } else {
+    if (legacy)
+      for (const n of [100000, 6000000]) {
+        await page.goto(base + '/spatial/3d/index.html');
+        await page.waitForSelector('canvas');
+        await bench(n, true);
+      }
+    const app = base + '/app?app=openviet_3d';
+    await page.goto(app);
+    await expect(status).toContainText('Sẵn sàng', { timeout: 20000 });
     for (const n of [100000, 6000000]) {
-      await page.goto(base + '/spatial/3d/index.html');
-      await page.waitForSelector('canvas');
-      await bench(n, true);
+      await bench(n);
+      await expect(ui.locator('aside')).toContainText('Đã lưu máy', { timeout: 20000 });
+      if (n > 5000000) {
+        await page.reload();
+        await expect(ui.locator('aside')).toContainText('bench.ply', { timeout: 20000 });
+        await expect(ui.locator('aside')).toContainText('6.000.000');
+      }
+      await button('Gỡ').click();
+      await expect(ui.locator('aside')).toContainText('Đã lưu máy');
     }
-  const app = base + '/app?app=openviet_3d';
-  await page.goto(app);
-  await expect(status).toContainText('Sẵn sàng', { timeout: 20000 });
-  for (const n of [100000, 6000000]) {
-    await bench(n);
-    await expect(ui.locator('aside')).toContainText('Đã lưu máy', { timeout: 20000 });
-    if (n > 5000000) {
-      await page.reload();
-      await expect(ui.locator('aside')).toContainText('bench.ply', { timeout: 20000 });
-      await expect(ui.locator('aside')).toContainText('6.000.000');
+    const open = async (name, buffer) => {
+      await ui.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+      await expect(ui.locator('aside')).toContainText(name);
+      await expect(ui.locator('aside')).toContainText('Đã lưu máy');
+    };
+    const tri = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+    const json = {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+      bufferViews: [{ buffer: 0, byteLength: 36 }],
+      buffers: [{ byteLength: 36 }],
+    };
+    const meta = Buffer.from(JSON.stringify(json)),
+      pad = 4 * Math.ceil(meta.length / 4);
+    const glb = Buffer.alloc(28 + pad + 36, 32);
+    [0x46546c67, 2, glb.length, pad, 0x4e4f534a].forEach((x, i) => glb.writeUInt32LE(x, 4 * i));
+    meta.copy(glb, 20);
+    glb.writeUInt32LE(36, 20 + pad);
+    glb.writeUInt32LE(0x004e4942, 24 + pad);
+    tri.copy(glb, 28 + pad);
+    if (process.env.OV_FBX) {
+      await open('bunny.fbx', await readFile(process.env.OV_FBX));
+      await button('Gỡ').click();
+      console.log('FBX passed');
     }
-    await button('Gỡ').click();
-    await expect(ui.locator('aside')).toContainText('Đã lưu máy');
-  }
-  const open = async (name, buffer) => {
-    await ui.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
-    await expect(ui.locator('aside')).toContainText(name);
-    await expect(ui.locator('aside')).toContainText('Đã lưu máy');
-  };
-  const tri = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
-  const json = {
-    asset: { version: '2.0' },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0 }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
-    bufferViews: [{ buffer: 0, byteLength: 36 }],
-    buffers: [{ byteLength: 36 }],
-  };
-  const meta = Buffer.from(JSON.stringify(json)),
-    pad = 4 * Math.ceil(meta.length / 4);
-  const glb = Buffer.alloc(28 + pad + 36, 32);
-  [0x46546c67, 2, glb.length, pad, 0x4e4f534a].forEach((x, i) => glb.writeUInt32LE(x, 4 * i));
-  meta.copy(glb, 20);
-  glb.writeUInt32LE(36, 20 + pad);
-  glb.writeUInt32LE(0x004e4942, 24 + pad);
-  tri.copy(glb, 28 + pad);
-  await open('triangle.glb', glb);
-  await button('Gỡ').click();
-  json.buffers[0].uri = 'data:application/octet-stream;base64,' + tri.toString('base64');
-  await open('triangle.gltf', Buffer.from(JSON.stringify(json)));
-  await button('Gỡ').click();
-  const stl = Buffer.alloc(134);
-  stl.writeUInt32LE(1, 80);
-  tri.copy(stl, 96);
-  await open('triangle.stl', stl);
-  await button('Gỡ').click();
-  if (process.env.OVF_LEGACY_GIS) {
-    await open(
-      'survey.laz',
-      await readFile(
-        resolve(process.env.OVF_LEGACY_GIS, 'apps/frontend/src/fixtures/point-cloud/ellipsoid-1.4.laz'),
-      ),
+    const tile = { boundingVolume: { sphere: [0, 0, 0, 2] }, geometricError: 0, content: { uri: 'detail.glb' } };
+    const tree = {
+      asset: { version: '1.1' },
+      root: { ...tile, refine: 'ADD', geometricError: 1, content: { uri: 'root.glb' }, children: [tile] },
+    };
+    await ui.locator('input[type=file]').setInputFiles(
+      [
+        ['tileset.json', Buffer.from(JSON.stringify(tree))],
+        ['root.glb', glb],
+        ['detail.glb', glb],
+      ].map(([name, buffer]) => ({ name, buffer, mimeType: 'application/octet-stream' })),
     );
+    await expect(ui.locator('[data-stream-status]')).toContainText('2 ô hiện');
+    await expect(ui.locator('aside')).toContainText('Đã lưu máy');
     await button('Gỡ').click();
+    await open('triangle.glb', glb);
+    await button('Gỡ').click();
+    json.buffers[0].uri = 'data:application/octet-stream;base64,' + tri.toString('base64');
+    await open('triangle.gltf', Buffer.from(JSON.stringify(json)));
+    await button('Gỡ').click();
+    const stl = Buffer.alloc(134);
+    stl.writeUInt32LE(1, 80);
+    tri.copy(stl, 96);
+    const large = Buffer.alloc(84 + 175000 * 50);
+    large.writeUInt32LE(175000, 80);
+    // A grid avoids projecting 175,000 identical faces into the same pixels.
+    for (let i = 0; i < 175000; i++) {
+      const x = i % 500,
+        y = Math.floor(i / 500);
+      Buffer.from(new Float32Array([x, y, 0, x + 1, y, 0, x, y + 1, 0]).buffer).copy(large, 96 + 50 * i);
+    }
+    await open('large.stl', large);
+    await expect(ui.locator('[data-stream-status]')).toContainText('Sẵn sàng');
+    await button('Gỡ').click();
+    await open('triangle.stl', stl);
+    await button('Gỡ').click();
+    if (process.env.OVF_LEGACY_GIS) {
+      await open(
+        'survey.laz',
+        await readFile(
+          resolve(process.env.OVF_LEGACY_GIS, 'apps/frontend/src/fixtures/point-cloud/ellipsoid-1.4.laz'),
+        ),
+      );
+      await button('Gỡ').click();
+    }
+    await open('a.obj', Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'));
+    await open('b.obj', Buffer.from('v 0 0 1\nv 1 0 1\nv 0 1 1\nf 1 2 3\n'));
+    await button('Khung lưới').click();
+    await button('Nhìn từ trên').click();
+    assert.equal(uploads.length, 0);
+    await ui.getByLabel('Đồng bộ Cloud riêng tư').check();
+    await expect(ui.locator('aside')).toContainText('Đã đồng bộ');
+    assert.equal(uploads.length, 3);
+    await ui.locator('aside input[type=checkbox]').first().uncheck();
+    await expect.poll(() => uploads.length).toBe(4);
+    assert.equal(uploads.filter((u) => u.name.endsWith('.bin')).length, 2);
+    await expect(ui.locator('aside')).toContainText('Đã đồng bộ');
+    const remote = JSON.parse(uploads.at(-1).body.toString());
+    remote.version = '00000000-0000-4000-8000-000000000333';
+    remote.layers[1].opacity = 0.4;
+    const payload = Buffer.from(JSON.stringify(remote));
+    uploads.push({
+      name: 'ov3d-' + remote.version + '.json',
+      owned: true,
+      id: String(uploads.length),
+      size: payload.length,
+      modified: new Date().toISOString(),
+      body: payload,
+    });
+    await ui.locator('aside input[type=checkbox]').first().check();
+    await expect(ui.locator('input[type=range]').last()).toHaveValue('0.4', { timeout: 12000 });
+    await expect(ui.locator('aside')).toContainText('Đã đồng bộ');
+    await expect(ui.locator('aside input[type=checkbox]').first()).toBeChecked();
+    assert.equal(uploads.filter((u) => u.name.endsWith('.bin')).length, 2);
+    console.log('Concurrent layer edits merged without re-upload');
+    await ui.getByLabel('Đồng bộ Cloud riêng tư').uncheck();
+    await button('Gỡ').first().click();
+    await button('Gỡ').click();
+    await button('Mở bản Cloud mới nhất').click();
+    await expect(button('Gỡ')).toHaveCount(2);
+    await button('Gỡ').first().click();
+    await button('Gỡ').click();
+    const { writeArrayBuffer } = await import(createRequire(resolve('apps/web/package.json')).resolve('geotiff'));
+    const dem = writeArrayBuffer(new Float32Array(64 * 64).fill(12), {
+      width: 64,
+      height: 64,
+      ModelPixelScale: [1, 1, 0],
+      ModelTiepoint: [0, 0, 0, 500000, 1200000, 0],
+      ProjectedCSTypeGeoKey: 32648,
+      GTModelTypeGeoKey: 1,
+    });
+    await open('dem.tif', Buffer.from(dem));
+    await button('Nhìn từ trên').click();
+    const canvas = ui.locator('canvas'),
+      box = await canvas.boundingBox();
+    const pick = (x, y) => canvas.click({ position: { x: box.width / 2 + x, y: box.height / 2 + y } });
+    await button('Đo dài / Mặt cắt').click();
+    await pick(-50, -50);
+    await pick(50, -50);
+    await expect(ui.locator('.ov3stats')).toContainText('Mặt cắt CSV');
+    await button('Diện tích / Đào đắp').click();
+    await ui.locator('input[type=number]').fill('10');
+    for (const [x, y] of [
+      [-50, -50],
+      [50, -50],
+      [50, 50],
+      [-50, 50],
+    ])
+      await pick(x, y);
+    await expect(ui.locator('.ov3stats')).toContainText('Đắp 0');
+    console.log(await ui.locator('.ov3stats').innerText());
+    await button('Gửi GIS').click();
+    await expect(page).toHaveURL(/openviet_gis/);
+    await expect(page.getByTestId('gis-local-feature')).toHaveCount(1, { timeout: 15000 });
+    assert.deepEqual(errors, []);
+    console.log('3D benchmark, layers, OPFS, mock Drive delta, DEM, GIS navigation passed');
   }
-  await open('a.obj', Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'));
-  await open('b.obj', Buffer.from('v 0 0 1\nv 1 0 1\nv 0 1 1\nf 1 2 3\n'));
-  await button('Khung lưới').click();
-  await button('Nhìn từ trên').click();
-  assert.equal(uploads.length, 0);
-  await ui.getByLabel('Đồng bộ Cloud riêng tư').check();
-  await expect(ui.locator('aside')).toContainText('Đã đồng bộ');
-  assert.equal(uploads.length, 3);
-  await ui.locator('aside input[type=checkbox]').first().uncheck();
-  await expect.poll(() => uploads.length).toBe(4);
-  assert.equal(uploads.filter((u) => u.name.endsWith('.bin')).length, 2);
-  await ui.getByLabel('Đồng bộ Cloud riêng tư').uncheck();
-  await button('Gỡ').first().click();
-  await button('Gỡ').click();
-  await button('Mở bản Cloud mới nhất').click();
-  await expect(button('Gỡ')).toHaveCount(2);
-  await button('Gỡ').first().click();
-  await button('Gỡ').click();
-  const { writeArrayBuffer } = await import(createRequire(resolve('apps/web/package.json')).resolve('geotiff'));
-  const dem = writeArrayBuffer(new Float32Array(64 * 64).fill(12), {
-    width: 64,
-    height: 64,
-    ModelPixelScale: [1, 1, 0],
-    ModelTiepoint: [0, 0, 0, 500000, 1200000, 0],
-    ProjectedCSTypeGeoKey: 32648,
-    GTModelTypeGeoKey: 1,
-  });
-  await open('dem.tif', Buffer.from(dem));
-  await button('Nhìn từ trên').click();
-  const canvas = ui.locator('canvas'),
-    box = await canvas.boundingBox();
-  const pick = (x, y) => canvas.click({ position: { x: box.width / 2 + x, y: box.height / 2 + y } });
-  await button('Đo dài / Mặt cắt').click();
-  await pick(-50, -50);
-  await pick(50, -50);
-  await expect(ui.locator('.ov3stats')).toContainText('Mặt cắt CSV');
-  await button('Diện tích / Đào đắp').click();
-  await ui.locator('input[type=number]').fill('10');
-  for (const [x, y] of [
-    [-50, -50],
-    [50, -50],
-    [50, 50],
-    [-50, 50],
-  ])
-    await pick(x, y);
-  await expect(ui.locator('.ov3stats')).toContainText('Đắp 0');
-  console.log(await ui.locator('.ov3stats').innerText());
-  await button('Gửi GIS').click();
-  await expect(page).toHaveURL(/openviet_gis/);
-  await expect(page.getByTestId('gis-local-feature')).toHaveCount(1, { timeout: 15000 });
-  assert.deepEqual(errors, []);
-  console.log('3D benchmark, layers, OPFS, mock Drive delta, DEM, GIS navigation passed');
 } catch (e) {
-  console.log((await page.locator('body').innerText()).slice(-550));
+  console.log(
+    (
+      await page
+        .locator('body')
+        .innerText({ timeout: 3000 })
+        .catch(() => '')
+    ).slice(-550),
+  );
   throw e;
 } finally {
   await browser.close();
