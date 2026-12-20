@@ -18,7 +18,7 @@ function dispatch(worker: Worker, t: Tile) {
 }
 export function createComputer(threads: number, memory: number, useGPU: boolean) {
   const pool: Worker[] = [];
-  const max = Math.max(1, Math.min(threads, 8, Math.floor(memory / 256)));
+  const max = Math.max(1, Math.min(threads, Math.floor(memory / 256)));
   let gpu: Awaited<ReturnType<typeof gpuSweep>>,
     tryGPU = useGPU;
   let parallel = true;

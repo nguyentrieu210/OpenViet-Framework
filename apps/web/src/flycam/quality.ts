@@ -2,7 +2,9 @@ import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 
 export type Quality = {
-  dense: 0 | 640 | 1800 | 3200;
+  detailed?: boolean;
+  edits?: { east: number; north: number; radius: number; index: number }[];
+  dense: 0 | 640 | 1800 | 3200 | 8192;
   dem: 1 | 2 | 4;
   // SPEC 118 FR-1181: Ortho cell = the photos' native cell × this. 0 (before SPEC 118) reads as 1.
   ortho: 0 | 1 | 2 | 4;
@@ -13,7 +15,21 @@ export const standard: Quality = { dense: 1800, dem: 1, ortho: 1 };
 export function validQuality(q: Quality) {
   return (
     !!q &&
-    [0, 640, 1800, 3200].includes(q.dense) &&
+    (q.detailed === undefined || typeof q.detailed === 'boolean') &&
+    (!q.edits ||
+      (Array.isArray(q.edits) &&
+        q.edits.length <= 100 &&
+        q.edits.every(
+          (e) =>
+            e &&
+            Number.isFinite(e.east) &&
+            Number.isFinite(e.north) &&
+            e.radius > 0 &&
+            e.radius <= 100 &&
+            Number.isInteger(e.index) &&
+            e.index >= 0,
+        ))) &&
+    [0, 640, 1800, 3200, 8192].includes(q.dense) &&
     [1, 2, 4].includes(q.dem) &&
     [0, 1, 2, 4].includes(q.ortho)
   );
@@ -23,7 +39,12 @@ export function changedParts(before: Quality, after: Quality) {
   if (before.dense !== after.dense) return ['pair:', 'dense', 'ortho:', 'result'];
   if (before.dem !== after.dem) return ['ortho:', 'result'];
   // Keep the unmodified DEM available while recomputing the projection.
-  if (before.ortho !== after.ortho) return ['ortho:'];
+  if (
+    !!before.detailed !== !!after.detailed ||
+    before.ortho !== after.ortho ||
+    JSON.stringify(before.edits) !== JSON.stringify(after.edits)
+  )
+    return ['ortho:'];
   return [];
 }
 
@@ -145,8 +166,7 @@ export function depthMap(
           c = Math.max(0, Math.floor(Math.min(pv[k], pv[k + 1], qv[k], qv[k + 1]))),
           e = Math.min(h - 1, Math.floor(Math.max(pv[k], pv[k + 1], qv[k], qv[k + 1]))),
           near = Math.min(pd[k], pd[k + 1], qd[k], qd[k + 1]);
-        for (let v = c; v <= e; v++)
-          for (let u = a; u <= b; u++) if (near < depth[v * w + u]) depth[v * w + u] = near;
+        for (let v = c; v <= e; v++) for (let u = a; u <= b; u++) if (near < depth[v * w + u]) depth[v * w + u] = near;
       }
     [pu, pv, pd, qu, qv, qd] = [qu, qv, qd, pu, pv, pd];
   }
@@ -194,6 +214,7 @@ export function orthoLabels(
   block: number,
   views: { r: number[]; center: number[]; box: number[]; dem: number[] }[],
   cam: Camera,
+  cut = true,
 ) {
   const columns = Math.ceil(ortho.width / block),
     rows = Math.ceil(ortho.height / block),
@@ -269,6 +290,62 @@ export function orthoLabels(
       }
     now = next;
   }
+  if (!cut) return now;
+  // Binary graph cuts on horizontal and vertical chains. Each node can keep its
+  // label or take alpha. Perpendicular neighbours are fixed unary costs. On a
+  // chain the two-state forward/backward pass solves the minimum cut exactly.
+  const penalty = (i: number, j: number) => 0.035 + Math.min(0.09, Math.abs(heights[i] - heights[j]) * 0.08);
+  for (const horizontal of [true, false]) {
+    const n = horizontal ? columns : rows,
+      lines = horizontal ? rows : columns;
+    const step = horizontal ? 1 : columns,
+      cross = horizontal ? columns : 1;
+    const back = new Uint8Array(2 * n);
+    for (let line = 0; line < lines; line++) {
+      const start = line * cross;
+      const choices = new Set<number>();
+      for (let k = 0; k < n; k++) choices.add(now[start + k * step]);
+      for (const alpha of choices) {
+        if (!alpha) continue;
+        let keep = 0,
+          change = 0;
+        for (let k = 0; k < n; k++) {
+          const i = start + k * step,
+            old = now[i],
+            x = i % columns,
+            y = Math.floor(i / columns);
+          const s = score(alpha, x, y);
+          let a = best[i] && old ? 1 - score(old, x, y) / best[i] : 0;
+          let b = best[i] && s >= 0.9 * best[i] ? 1 - s / best[i] : 1e6;
+          for (let t = -1; t <= 1; t += 2)
+            if (line + t >= 0 && line + t < lines) {
+              const j = i + t * cross,
+                cost = penalty(i, j);
+              if (now[j] !== old) a += cost;
+              if (now[j] !== alpha) b += cost;
+            }
+          if (k) {
+            const w = penalty(i, i - step),
+              prev = now[i - step];
+            const aa = keep + (prev === old ? 0 : w),
+              ba = change + (alpha === old ? 0 : w),
+              ab = keep + (prev === alpha ? 0 : w);
+            back[2 * k] = +(ba < aa);
+            back[2 * k + 1] = +(change < ab);
+            a += Math.min(aa, ba);
+            b += Math.min(ab, change);
+          }
+          keep = a;
+          change = b;
+        }
+        let state = +(change < keep - 1e-9);
+        for (let k = n - 1; k >= 0; k--) {
+          if (state) now[start + k * step] = alpha;
+          state = back[2 * k + state];
+        }
+      }
+    }
+  }
   return now;
 }
 
@@ -285,7 +362,7 @@ export function scaledGrid(grid: Grid, factor: number): Grid {
 // SPEC 118 FR-1181: peak bytes per Ortho cell measured on helenenschacht (research.md section 3).
 // Projection and export are separate phases. During export allow 22 B/cell
 // (T034 measured 21.6), without also charging the terminated photo workers.
-const PROJECTION_BYTES = 14;
+const PROJECTION_BYTES = 17;
 const EXPORT_BYTES = 22;
 /**
  * SPEC 118 FR-1181: the Ortho cell (metres) within half of memoryMiB. Per decoder the decoded
@@ -308,15 +385,27 @@ export function orthoBudget(
   base: Grid,
   frames = 1,
   surface = 0,
-) {
-  const decoders = Math.max(1, Math.floor(threads / 3)),
+  maxDecoders = Infinity,
+  detailed = true,
+): { decoders: number; source: number; held: number; cells: number; memory: number; edge: number; gsd: number } {
+  const decoders = Math.max(
+      1,
+      Math.min(Math.floor(threads / 3), maxDecoders, Math.max(2, Math.floor(memoryMiB / 3072))),
+    ),
     half = (memoryMiB * 1048576) / 2,
     pixels = photo.width * photo.height,
     copies = 1 + 2 * Math.max(1, frames),
     surfaces = 4 * decoders * surface;
-  const source = Math.min(1, Math.sqrt(Math.max(1e6, ((half - surfaces) / 2 / (4 * decoders) - pixels) / copies) / pixels));
+  const source = Math.min(
+    1,
+    Math.sqrt(Math.max(1e6, ((half - surfaces) / 2 / (4 * decoders) - pixels) / copies) / pixels),
+  );
   const held = 4 * decoders * pixels * (1 + copies * source * source) + surfaces;
-  const cells = Math.min((half - held) / PROJECTION_BYTES, half / EXPORT_BYTES);
+  const cells = Math.min((half - held) / (detailed ? PROJECTION_BYTES : 14), half / EXPORT_BYTES);
+  // Prefer fewer copies of the projection surface to a coarser Ortho.
+  const wanted = Math.min(half / EXPORT_BYTES, base.width * base.height * (base.gsd / requested) ** 2);
+  if (decoders > 1 && (source < 1 || cells < wanted))
+    return orthoBudget(memoryMiB, threads, photo, native, requested, base, frames, surface, decoders - 1, detailed);
   if (!(cells >= 1))
     throw Error('Không đủ bộ nhớ ' + memoryMiB + ' MiB cho Ortho. Tăng RAM, giảm luồng hoặc chọn DEM thô hơn.');
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
@@ -415,7 +504,9 @@ export async function tiff(g: Grid, epsg: number, pixels: Pixels, name: string, 
       level: Uint8Array<ArrayBuffer>[] = [];
     for (let ty = 0; ty * side < l.height; ty++) {
       // Edge padding is NoData or transparent.
-      const row = scalar ? new Float32Array(across * side * side).fill(-9999) : new Uint8ClampedArray(across * tileBytes);
+      const row = scalar
+        ? new Float32Array(across * side * side).fill(-9999)
+        : new Uint8ClampedArray(across * tileBytes);
       for (let tx = 0; tx < across; tx++)
         for (let r = 0; r < side && ty * side + r < l.height; r++) {
           const from = ((ty * side + r) * l.width + tx * side) * bands;
@@ -506,7 +597,9 @@ export async function readTiff(file: Blob) {
       at = count * size > 4 ? d.getUint32(e + 8, true) : e + 8;
     tags.set(
       d.getUint16(e, true),
-      Array.from({ length: count }, (_, i) => (size === 2 ? d.getUint16(at + 2 * i, true) : d.getUint32(at + 4 * i, true))),
+      Array.from({ length: count }, (_, i) =>
+        size === 2 ? d.getUint16(at + 2 * i, true) : d.getUint32(at + 4 * i, true),
+      ),
     );
   }
   const [width, height] = [tags.get(256)?.[0] ?? 0, tags.get(257)?.[0] ?? 0];
@@ -530,7 +623,9 @@ export async function readTiff(file: Blob) {
     const x = (t % across) * tw,
       y = Math.floor(t / across) * th;
     // SPEC 118 FR-1181: a Deflate tile is inflated on its own; a raw one is read in place.
-    const tile = deflate ? (await zlib(new Uint8Array(d.buffer, at, counts![t]), new DecompressionStream('deflate'))).buffer : d.buffer,
+    const tile = deflate
+        ? (await zlib(new Uint8Array(d.buffer, at, counts![t]), new DecompressionStream('deflate'))).buffer
+        : d.buffer,
       start = deflate ? 0 : at;
     for (let r = 0; r < th && y + r < height; r++)
       z.set(new Float32Array(tile, start + 4 * r * tw, Math.min(tw, width - x)), (y + r) * width + x);
@@ -612,7 +707,12 @@ export function fillHoles(z: Float32Array, width: number, height: number, reach 
  * 2. Holes inside `boxes` ([x0, x1, y0, y1] cells seen by a photo) are filled by push-pull; others stay NoData.
  * 3. A Gaussian of σ 0.3 m in symmetric pairs: a pair with a NoData side counts the centre twice, so planes stay.
  */
-export function projectionSurface(z: Float32Array, width: number, height: number, gsd: number, boxes: number[][],
+export function projectionSurface(
+  z: Float32Array,
+  width: number,
+  height: number,
+  gsd: number,
+  boxes: number[][],
   flight?: { left: number; top: number; views: { center: number[]; dem: number[] }[] },
 ) {
   const out = z.slice();
@@ -688,10 +788,14 @@ export function projectionSurface(z: Float32Array, width: number, height: number
   // Near a flight edge even the most vertical available ray can be oblique.
   // Estimate its horizontal/vertical ratio per metre and tighten the slope
   // there. The sum of the two horizontal offsets bounds the depth change.
-  const span = Math.max(8, Math.round(1 / gsd)), cols = Math.ceil(width / span);
+  const span = Math.max(8, Math.round(1 / gsd)),
+    cols = Math.ceil(width / span);
   const limits = new Float32Array(cols * Math.ceil(height / span)).fill(flight ? 0.22 : 1.2);
   if (flight) {
-    for (const { center: [cx, cy, cz], dem: [x0, x1, y0, y1] } of flight.views) {
+    for (const {
+      center: [cx, cy, cz],
+      dem: [x0, x1, y0, y1],
+    } of flight.views) {
       for (let by = Math.floor(y0 / span); by * span < y1; by++)
         for (let bx = Math.floor(x0 / span); bx * span < x1; bx++) {
           const x = Math.min(width - 1, bx * span + (span >> 1));
@@ -712,7 +816,8 @@ export function projectionSurface(z: Float32Array, width: number, height: number
         if (!horizontal && !row) continue;
         for (let col = horizontal ? 1 : 0; col < width; col++) {
           const x = forward ? col : width - 1 - col;
-          const i = y * width + x, j = forward ? i - stride : i + stride;
+          const i = y * width + x,
+            j = forward ? i - stride : i + stride;
           if (out[i] === -9999 || out[j] === -9999) continue;
           const rise = gsd * limits[Math.floor(y / span) * cols + Math.floor(x / span)];
           out[i] = Math.min(out[i], out[j] + rise);

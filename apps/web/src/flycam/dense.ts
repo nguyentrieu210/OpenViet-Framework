@@ -117,7 +117,7 @@ export function sharedPhotos(pairs: [number, number][], room: number) {
   };
 }
 
-export function measure(
+export async function measure(
   model: Model,
   photos: Photo[],
   signal: AbortSignal,
@@ -125,19 +125,30 @@ export function measure(
   cam: Camera,
 ) {
   signal.throwIfAborted();
+  // The SIFT matcher and the depth kernel have different device requirements.
+  let useGPU = model.summary.config.acceleration.matching === 'WebGPU';
+  if (!useGPU && model.summary.config.gpuRequested) {
+    try {
+      useGPU = !!(await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }));
+    } catch {
+      useGPU = false;
+    }
+    signal.throwIfAborted();
+  }
   const input: Input = {
     views: model.geo.views.map((v) => ({
       index: v.index,
       center: v.center,
       r: v.r.to1DArray(),
       file: photos[v.index].file,
+      lens: model.summary.config.lens,
     })),
     cam,
     points: model.points.filter((_, i) => i % Math.ceil(model.points.length / 25000) === 0),
     mapped: !!model.geo.fit.epsg,
     memory: model.summary.config.memoryMiB,
     threads: model.summary.config.threads,
-    useGPU: model.summary.config.acceleration.matching === 'WebGPU',
+    useGPU,
     strip: model.strip,
     pairs: model.pairs,
   };

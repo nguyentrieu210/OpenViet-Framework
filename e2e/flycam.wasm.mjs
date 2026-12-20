@@ -1,5 +1,5 @@
 import { checkCompute } from './flycam.compute.mjs';
-import { checkResume } from './flycam.resume.mjs';
+import { checkResume, stopAlignment } from './flycam.resume.mjs';
 import { createServer } from 'node:http';
 import { checkS3, testPin } from './flycam.s3.mjs';
 import { chromium, expect } from '@playwright/test';
@@ -167,6 +167,9 @@ try {
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
   await button('Xuất…').click();
   for (const f of ['report.json', 'cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif', 'ortho.png']) await download(f);
+  await download('chm.tif');
+  await download('classes.tif');
+  await download('ortho.sources');
   const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(full.resumed, true);
   assert.ok(full.dense > 1000 && full.densePairs >= 2 && full.denseResumed);
@@ -199,6 +202,11 @@ try {
         ' for x,y,z in [(-13,-6,53),(9,6,55),(-9,8,50),(7,-10,52)]:',
         '  i,j=dsm.index(500000+x,1200000+y); win=b[i-4:i+5,j-4:j+5]',
         '  assert win.count()>15 and abs(np.ma.median(win)-z)<0.6,(x,y,z,win.count(),np.ma.median(win))',
+        'with rasterio.open("dsm.tif") as a,rasterio.open("dtm.tif") as b,rasterio.open("chm.tif") as c,rasterio.open("classes.tif") as d:',
+        ' assert a.transform==b.transform==c.transform==d.transform and a.crs==c.crs==d.crs',
+        ' z,g=a.read(1),b.read(1); ok=(z!=-9999)&(g!=-9999); h=np.maximum(0,z-g)',
+        ' assert np.array_equal(c.read(1),np.where(ok,h,-9999))',
+        ' assert np.array_equal(d.read(1),np.where(ok,np.where(h<=.25,2,np.where(h<2,3,5)),-9999))',
         'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
         ' assert a.crs.to_epsg()==b.crs.to_epsg()==32648 and (a.transform.c,a.transform.f)==(b.transform.c,b.transform.f)',
         ' assert abs(b.transform.a-' + full.orthoGrid.gsd + ')<1e-9 and b.transform.e==-b.transform.a and b.width==' + full.orthoGrid.width,
@@ -304,6 +312,16 @@ try {
     gps.ties,
     gps.config.acceleration,
   );
+  await alignSettings();
+  await expect(page.getByLabel('Ghép ưu tiên chi tiết (thử nghiệm)')).not.toBeChecked();
+  const wantedOrtho=await page.getByLabel('Độ phân giải Ortho').inputValue();
+  assert.equal(wantedOrtho,'1'); // temporary quota fallback does not change the preference
+  await page.getByLabel('Độ phân giải Ortho').selectOption('4');
+  await inDialog('Đóng').click();
+  await expect(button('Bình đồ')).toBeEnabled();
+  await alignSettings();
+  await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue(wantedOrtho);
+  await inDialog('Đóng').click();
   // Change each later step independently, including after restoring from disk.
   const readReport = async () => {
     await download('report.json');
@@ -322,18 +340,25 @@ try {
   await page.getByLabel('Độ phân giải Ortho').selectOption('4');
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 90000 });
+
   const coarse = await readReport();
   assert.ok(native(coarse, 4) && coarse.config.orthoPixels === 800, JSON.stringify([coarse.orthoGrid, coarse.config]));
   assert.equal(coarse.files['dsm.tif'], half.files['dsm.tif']);
   assert.ok(coarse.demResumed);
   await download('dsm.tif');
   await download('ortho.tif');
+  for (const layer of ['dtm.tif','chm.tif','classes.tif']) await download(layer);
   execFileSync(
     'python',
     [
       '-c',
       [
-        'import rasterio',
+        'import rasterio, numpy as np',
+        'with rasterio.open("dsm.tif") as a,rasterio.open("dtm.tif") as b,rasterio.open("chm.tif") as c,rasterio.open("classes.tif") as d:',
+        ' assert a.transform==b.transform==c.transform==d.transform and a.crs==c.crs==d.crs',
+        ' z,g=a.read(1),b.read(1); ok=(z!=-9999)&(g!=-9999); h=np.maximum(0,z-g)',
+        ' assert np.array_equal(c.read(1),np.where(ok,h,-9999))',
+        ' assert np.array_equal(d.read(1),np.where(ok,np.where(h<=.25,2,np.where(h<2,3,5)),-9999))',
         'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
         ' assert a.crs == b.crs and a.transform.c == b.transform.c and a.transform.f == b.transform.f',
         ' assert abs(b.transform.a - ' + coarse.orthoGrid.gsd + ') < 1e-9 and b.width == ' + coarse.orthoGrid.width,
@@ -396,8 +421,7 @@ try {
   answers.push(true);
   await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
-  await expect(page.locator('.fly-status')).toContainText('Tìm điểm', { timeout: 30000 });
-  await button('Dừng').click();
+  await stopAlignment(page);
   await expect(page.locator('.fly-status')).toContainText('Đã dừng');
   assert.equal(await page.evaluate(() => globalThis.orthoLetGo), false, 'Bình đồ closed for a run stopped before its Ortho');
   await button('Xuất…').click();

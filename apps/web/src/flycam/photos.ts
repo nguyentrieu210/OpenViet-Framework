@@ -15,6 +15,7 @@ export type Photo = {
   error?: string;
   // EXIF FocalLengthIn35mmFilm, millimetres.
   focal35?: number;
+  rtkSigma?: number;
   // SPEC 116 FR-1169: 128 px JPEG from the import decode, shown by the Photos pane.
   thumb?: Blob;
   // SPEC 117 FR-1171: where the photo lives, when the browser gave a handle (handles.ts).
@@ -117,12 +118,25 @@ function metadata(view: DataView): Partial<Photo> {
         ? 'Tọa độ không hợp lệ'
         : undefined),
     position:
-      error || latitude === undefined || longitude === undefined
-        ? undefined
-        : { longitude, latitude, altitude },
+      error || latitude === undefined || longitude === undefined ? undefined : { longitude, latitude, altitude },
   };
 }
 
+// Read only a fixed RTK solution from the bounded JPEG metadata prefix.
+export function rtkAccuracy(data: ArrayBuffer) {
+  const raw = new Uint8Array(data);
+  let start = 0;
+  while ((start = raw.indexOf(82, start)) >= 0) {
+    if (raw[start + 1] === 116 && raw[start + 2] === 107 && raw[start + 3] === 70) {
+      const text = new TextDecoder().decode(raw.subarray(Math.max(0, start - 4096), start + 4096));
+      if (!/RtkFlag="50"/.test(text)) return;
+      const std = ['Lon', 'Lat', 'Hgt'].map((name) => Number(text.split('RtkStd' + name + '="')[1]?.split('"')[0]));
+      if (std.every((x) => x > 0 && x < 10)) return Math.max(0.005, ...std);
+      return;
+    }
+    start++;
+  }
+}
 export async function readPhoto(file: File): Promise<Photo> {
   try {
     // Bound metadata reads even when a large file has a corrupt marker chain.
@@ -137,13 +151,9 @@ export async function readPhoto(file: File): Promise<Photo> {
       if (marker === 0xda || marker === 0xd9) break;
       const length = view.getUint16(p);
       if (length < 2 || p + length > view.byteLength) throw Error();
-      if (
-        marker === 0xe1 &&
-        length >= 16 &&
-        view.getUint32(p + 2) === 0x45786966 &&
-        view.getUint16(p + 6) === 0
-      ) {
-        return { file, ...metadata(new DataView(data, p + 8, length - 8)) };
+      if (marker === 0xe1 && length >= 16 && view.getUint32(p + 2) === 0x45786966 && view.getUint16(p + 6) === 0) {
+        const rtkSigma = rtkAccuracy(data);
+        return { file, ...metadata(new DataView(data, p + 8, length - 8)), ...(rtkSigma ? { rtkSigma } : {}) };
       }
       p += length;
     }

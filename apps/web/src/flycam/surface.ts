@@ -36,7 +36,6 @@ export function call<T>(
   });
 }
 const T = 256;
-const ORTHO_ALGORITHM = 7;
 
 export async function surface(
   model: Model,
@@ -56,14 +55,16 @@ export async function surface(
   const { grid: base, z: heights, ground, coarsened } = model.dense!;
   if (!base || !heights) throw Error('Cần đám mây điểm dày đã định vị.');
   const dem = scaledGrid(base, quality.dem);
+  // Keep the reference blend by default. Never mix tiles from either method.
+  const detailed = !!quality.detailed;
+  const ORTHO_ALGORITHM = detailed ? 8 : 9;
   const epsg = report.fit.epsg!;
   const pool: Worker[] = [];
   const worker = (k: number) =>
     (pool[k] ??= new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
   try {
     report.grid = dem;
-    if (coarsened)
-      report.warnings.push('Đã điều chỉnh kích thước ô theo bộ nhớ và kích thước ảnh trình duyệt hỗ trợ.');
+    if (coarsened) report.warnings.push('Đã điều chỉnh kích thước ô theo bộ nhớ và kích thước ảnh trình duyệt hỗ trợ.');
     report.warnings.push('DTM ước tính từ bề mặt nhìn thấy. Không xác định được mặt đất dưới tán cây kín.');
     const layers = ['dsm.tif', 'dsm.png', 'dtm.tif', 'dtm.png'];
     const prior = previous?.report;
@@ -106,7 +107,11 @@ export async function surface(
         ['dsm', z],
         ['dtm', terrainData.ground],
       ] as const) {
-        const layer = await call<Layer>(worker(0), { kind: 'raster', grid: dem, epsg, name, values } satisfies Raster, signal);
+        const layer = await call<Layer>(
+          worker(0),
+          { kind: 'raster', grid: dem, epsg, name, values } satisfies Raster,
+          signal,
+        );
         if (name === 'dsm') {
           report.coverage = layer.valid / z.length;
           // SPEC 116 FR-1168: legacy checkpoints carry no hole fill.
@@ -142,8 +147,19 @@ export async function surface(
     const requested = native * (quality.ortho || 1);
     const threads = model.summary.config.threads;
     const budget = (frames?: number) =>
-      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames, dem.width * dem.height);
-    const first = budget(),
+      orthoBudget(
+        report.config.memoryMiB,
+        threads,
+        full,
+        native,
+        requested,
+        base,
+        frames,
+        dem.width * dem.height,
+        Infinity,
+        detailed,
+      );
+    let first = budget(),
       { decoders } = first;
     // The Ortho grid for a cell, the camera colour is sampled from, the footprints and the band rows.
     const layout = (cell: number) => {
@@ -235,7 +251,24 @@ export async function surface(
     // budget, and the layout is redone for a cell that changed.
     // shortcut: band edges move a little with the cell, so the share is approximate; measure again if Ortho runs over.
     let plan = layout(first.gsd);
-    const { source, edge, gsd: cell } = budget(plan.frames);
+    let final = budget(plan.frames);
+    while (final.decoders < decoders) {
+      decoders = final.decoders;
+      plan = layout(first.gsd);
+      final = orthoBudget(
+        report.config.memoryMiB,
+        threads,
+        full,
+        native,
+        requested,
+        base,
+        plan.frames,
+        dem.width * dem.height,
+        decoders,
+        detailed,
+      );
+    }
+    const { source, edge, gsd: cell } = final;
     if (cell !== first.gsd) plan = layout(cell);
     const { grid, cam, boxes, rows, crop } = plan;
     const scale = cell / base.gsd;
@@ -326,6 +359,7 @@ export async function surface(
       worker(0),
       {
         kind: 'surface',
+        detailed,
         z,
         width: dem.width,
         height: dem.height,
@@ -340,6 +374,17 @@ export async function surface(
       } satisfies Surface,
       signal,
     );
+    for (const e of quality.edits ?? []) {
+      const source = views.findIndex((v) => v.index === e.index);
+      if (source < 0) throw Error('Ảnh nguồn chưa căn.');
+      for (let i = 0; i < labels.length; i++) {
+        const x = left + ((i % columns) + 0.5) * block * gsd,
+          y = top - (Math.floor(i / columns) + 0.5) * block * gsd;
+        if ((x - e.east) ** 2 + (y - e.north) ** 2 <= e.radius ** 2) labels[i] = source + 1;
+      }
+    }
+    report.config.sourceBlock = block;
+    files.set('ortho.sources', new File([labels.slice().buffer], 'ortho.sources'));
     // SPEC 118 SC-1184: the labels for ortho_quality.py --labels, on a page the e2e opens with ?orthoLabels only.
     if (new URLSearchParams(globalThis.location?.search).has('orthoLabels'))
       (globalThis as { flycamOrthoLabels?: object }).flycamOrthoLabels = { labels, columns, block, width, height };
@@ -363,7 +408,17 @@ export async function surface(
       const wanted = bands.flatMap((b, k) => (b.list.some((u) => u.order === order) ? [k] : []));
       const crops = wanted.map((k) => crop(order, bands[k].r0, bands[k].r1));
       return wanted.length
-        ? [{ order, file: photos[v.index].file, bands: wanted, crops, r: orientations[order], center: v.center, dem: demBoxes[order] }]
+        ? [
+            {
+              order,
+              file: photos[v.index].file,
+              bands: wanted,
+              crops,
+              r: orientations[order],
+              center: v.center,
+              dem: demBoxes[order],
+            },
+          ]
         : [];
     });
     const channels = Array.from({ length: decoders }, () => bands.map(() => new MessageChannel()));
@@ -382,6 +437,7 @@ export async function surface(
           const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
+            detailed,
             rows: [r0, r1],
             width,
             left,
@@ -426,7 +482,13 @@ export async function surface(
                   return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, algo: ORTHO_ALGORITHM, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    {
+                      width,
+                      height,
+                      algo: ORTHO_ALGORITHM,
+                      tiles: batch.map(([t]) => t),
+                      data: new Blob(batch.map(([, rgba]) => rgba)),
+                    },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
                     false,
@@ -447,6 +509,7 @@ export async function surface(
           worker(lanes + d),
           {
             kind: 'decode',
+            lens: model.summary.config.lens,
             cam,
             ports,
             views: queue.filter((_, i) => i % decoders === d),
@@ -465,8 +528,7 @@ export async function surface(
     pool.splice(0).forEach((w) => w.terminate());
     await saving;
     const image = parts.length === 1 ? parts[0].band : new Uint8ClampedArray(4 * width * height);
-    if (parts.length > 1)
-      for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
+    if (parts.length > 1) for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
     parts.length = 0;
     for (const [t, rgba] of restored) {
       const [x, y, w, h] = rect(t);

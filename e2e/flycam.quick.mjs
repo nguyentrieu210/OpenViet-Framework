@@ -92,7 +92,7 @@ try {
       await expect(dialog).toBeVisible();
       return dialog;
     };
-    const close = (dialog) => dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+    const close = (dialog) => dialog.getByRole('button', { name: 'Áp dụng', exact: true }).click();
     const fast = (dialog) => dialog.getByRole('button', { name: 'Tiết kiệm', exact: true }).click();
     // Milliseconds from the click (or Enter) to the next frame showing `seen` in the status bar, timed in the page.
     const timed = async (act, seen) => {

@@ -187,7 +187,7 @@ try {
   await fresh();
   await page.getByLabel('Thư mục dự án').setInputFiles(join(disk, top));
   await expect(list).toHaveCount(4);
-  assert.deepEqual(await list.allInnerTexts(), shown);
+  await expect.poll(() => list.allInnerTexts()).toEqual(shown);
   await expect(button('Chọn lại thư mục ảnh')).toHaveCount(0);
   // A photo changed after saving (same size) is named; a folder with other bytes is refused; the right one opens.
   const changed = Buffer.from(img);

@@ -14,7 +14,7 @@ export async function checkCompute() {
     build: {
       write: false,
       lib: {
-        entry: ['compute', 'webgpu', 'sweep', 'matcher.worker', 'stereo', 'project'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
+        entry: ['compute', 'webgpu', 'workstation', 'sweep', 'matcher.worker', 'stereo', 'project'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
         formats: ['es'],
       },
     },
@@ -40,6 +40,13 @@ export async function checkCompute() {
         const { scalar, vector } = await get('sweep');
         const { gpuSweep } = await get('webgpu');
         const { createComputer } = await get('compute');
+        const {canopy}=await get('workstation');
+        for(const classes of [true,false]){
+          const a=new Float32Array(1048583).fill(5),b=new Float32Array(a.length).fill(4);
+          a.set([-9999,3,4.25,4.5,6]);b[1048582]=-9999;
+          const cpu=await canopy(a,b,classes,false),gpu=await canopy(a,b,classes,true);
+          if(gpu.engine!=='WebGPU'||cpu.values.some((v,i)=>v!==gpu.values[i]))throw Error('CHM readback');
+        }
         const device = await gpuSweep();
         if (!device) throw Error('Missing WebGPU software adapter');
         let s = 42;
@@ -127,8 +134,8 @@ export async function checkCompute() {
         budgets.push(machine({ mode: 'custom', threads: 3, ram: 5 }));
         if (JSON.stringify(budgets) !== JSON.stringify([
           { threads: 8, ram: 8 },
-          { threads: 4, ram: 4 },
-          { threads: 8, ram: 8 },
+          { threads: 14, ram: 5 },
+          { threads: 14, ram: 20 },
           { threads: 2, ram: 2 },
           { threads: 2, ram: 5 },
         ]))
@@ -165,6 +172,10 @@ export async function checkCompute() {
         if (!matched) throw Error('Matcher cases never pass the ratio test');
         const t = tile(289, 267),
           ref = scalar(t);
+        const large=tile(129,395),many=createComputer(12,4096,false);
+        equal(scalar(large),await many.run(large),'12 SIMD lanes');
+        if(!many.used.has('WASM SIMD × 12'))throw Error('Worker ceiling');
+        many.stop();
         const cpu = createComputer(3, 2048, false);
         equal(ref, await cpu.run(t), 'worker boundaries');
         cpu.stop();
@@ -197,7 +208,7 @@ export async function checkCompute() {
     assert.deepEqual(result.one, ['WASM SIMD']);
     assert.deepEqual(result.gpu, ['WebGPU', 'WASM SIMD × 2']);
     console.log(
-      'PASS Flycam WebGPU SwiftShader, SIMD, parallel strips, ties, halos, 492 vector cases and interrupted GPU readback',
+      'PASS Flycam WebGPU SwiftShader CHM/classes 1048583 cells, 12 workers, SIMD, parallel strips, ties, halos, 492 vector cases and interrupted GPU readback',
     );
     console.log('PASS Flycam SIMD matcher equals JavaScript in 20 cases,', result.matched, 'mutual matches');
     console.log('PASS Flycam WASM rectification equals JavaScript in', result.rectified, 'cases');

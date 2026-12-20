@@ -1096,7 +1096,7 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
     return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
   };
   const low = ortho(2048, 2);
-  assert.deepEqual([low.decoders, low.source, low.cells], [1, 1, low.half / 22]);
+  assert.deepEqual([low.decoders, low.source, low.cells], [1, 1, (low.half - low.held) / 17]);
   // 8 threads ran as 6 on the i7 (defaultWorkers): 2 decoders either way, the native cell not widened.
   for (const threads of [6, 8]) {
     const high = ortho(8192, threads);
@@ -1111,7 +1111,7 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
     const own = (native * 5472) / photo.width,
       b = ortho(memoryMiB, 2, photo, own);
     assert.ok(16 * photo.width * photo.height > b.half && b.source < 1 && b.cells > 1e7, JSON.stringify(b));
-    assert.ok(b.held <= (b.half / 2) * 1.000001 && b.held + 14 * b.grid.width * b.grid.height <= b.half * 1.001, JSON.stringify(b));
+    assert.ok(b.held <= (b.half / 2) * 1.000001 && b.held + 17 * b.grid.width * b.grid.height <= b.half * 1.001, JSON.stringify(b));
     assert.ok(b.gsd >= own / b.source, JSON.stringify(b));
   }
   assert.equal(Math.round(12288 * ortho(2048, 2, { width: 12288, height: 8192 }).source), 4096);
@@ -1122,31 +1122,18 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
     const { grid, source } = ortho(8192, 6, undefined, native, frames);
     assert.deepEqual([source, grid.width, grid.height], [1, 11995, 14047]);
   }
-  // A footprint seen up to the horizon sends a whole frame to each of the 6 bands of 8 threads: 2 decoders
-  // × (canvas + 2 × 6 frames) of 20 MP pass the quarter of 8192 MiB, so the source shrinks to fit it.
-  const wide = ortho(8192, 8, undefined, native, 6);
-  assert.ok(8 * 5472 * 3648 * (2 + 2 * 6) > wide.half / 2 && wide.source < 1 && wide.decoders === 2, JSON.stringify(wide));
-  assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
-  assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
-  // T037: every decoder holds a projection surface copy, the last one the page's: one at Tiết kiệm, where the
-  // helenenschacht cell stays at 2.05 cm; two at 8 threads, where the grid stays native.
-  const dem = base.width * base.height;
-  const saving = ortho(2048, 2, undefined, native, 1, dem);
-  assert.deepEqual([saving.held - low.held, saving.grid.width, saving.grid.height, saving.grid.gsd], [4 * dem, 6443, 7546, 0.020460577680313986]);
-  assert.ok(saving.cells * 22 <= saving.half && saving.held + 14 * saving.cells <= saving.half);
-  assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 8 * dem]);
-  // T038: photos take at most half of what the copies leave. 5 decoders with a 10k × 10k DEM at 16 threads: 20 × 10⁸ bytes.
-  const heavy = ortho(8192, 16, undefined, native, 1, 1e8);
-  assert.ok(heavy.decoders === 5 && heavy.source < 1 && Math.abs(heavy.held - 20e8 - (heavy.half - 20e8) / 2) < 1, JSON.stringify(heavy));
-  // 2048 MiB, 6 threads (2 decoders), a 70M-cell DEM: photos sized for a quarter of the memory beside 560 MB of copies
-  // held 1.097e9, past the 1 GiB half, and the cells sat on their 1e6 floor. Now the plan fits; with less than 1e6
-  // cells left the cell widens, with none left Ortho stops.
-  const squeezed = ortho(2048, 6, undefined, native, 1, 70e6);
-  assert.ok(squeezed.decoders === 2 && squeezed.source < 1 && squeezed.cells > 1e7, JSON.stringify(squeezed));
-  assert.ok(squeezed.held + 14 * squeezed.cells <= squeezed.half * 1.000001, JSON.stringify(squeezed));
-  const tight = ortho(2048, 6, undefined, native, 1, 110467728);
-  assert.ok(tight.cells < 1e6 && tight.held + 14 * tight.cells <= tight.half * 1.000001 && tight.grid.width < 1000, JSON.stringify(tight));
-  assert.throws(() => ortho(2048, 6, undefined, native, 1, 2e8), /Không đủ bộ nhớ 2048 MiB cho Ortho/);
+  // SPEC 124: trade decoder parallelism for native sampling under pressure.
+  const wide=ortho(8192,8,undefined,native,6);
+  assert.deepEqual([wide.decoders,wide.source,wide.gsd],[1,1,native]);
+  const dem=base.width*base.height;
+  const saving=ortho(2048,2,undefined,native,1,dem);
+  assert.deepEqual([saving.held-low.held,saving.grid.width,saving.grid.height],[4*dem,5847,6848]);
+  assert.deepEqual([ortho(8192,8,undefined,native,1,dem).grid.width,ortho(8192,8,undefined,native,1,dem).held-ortho(8192,8).held],[11995,8*dem]);
+  for(const t of [saving,wide,ortho(8192,16,undefined,native,1,1e8),ortho(2048,6,undefined,native,1,70e6),ortho(2048,6,undefined,native,1,2e8)]){
+    assert.equal(t.decoders,1);
+    assert.ok(t.cells>1e6&&t.held+17*t.cells<=t.half*1.000001&&t.cells*22<=t.half);
+  }
+  assert.throws(()=>ortho(2048,6,undefined,native,1,3e8),/Không đủ bộ nhớ 2048 MiB cho Ortho/);
   // The 8-thread runs (6 on the i7, so at most 4 frames) on their own DEM, 3671 × 4392 at 3.52 cm, stay native.
   const n8 = 0.011354111381600038,
     b8 = { left: 610800.2478043571, top: 5277786.788214405, gsd: 0.03521516959170764, width: 3671, height: 4392 };
@@ -1300,7 +1287,9 @@ test('SPEC 118 T023: growing the voxel index preserves PLY order across page bou
 test('SPEC 123: independent alignment, CPU and memory limits, no inherited custom override', async () => {
   const { webDefaults, machine } = await import('../apps/web/src/flycam/project.ts?web');
   for (const [cpu, memory, side, threads, ram, dense] of [
-    [16, 32, 3200, 8, 8, 3200],
+    [16, 32, 3200, 14, 20, 3200],
+    [32, 64, 3200, 28, 40, 3200],
+    [32, 8, 3200, 20, 5, 3200],
     [8, 16, 1800, 8, 8, 3200],
     [6, 8, 1800, 4, 4, 3200],
     [2, 4, 960, 2, 2, 1800],
@@ -1314,5 +1303,47 @@ test('SPEC 123: independent alignment, CPU and memory limits, no inherited custo
   }
   const manual = { mode: 'custom', threads: 12, ram: 6 };
   assert.deepEqual(machine(manual, { hardwareConcurrency: 3 }), { threads: 3, ram: 6 });
-  assert.deepEqual(machine(manual, { hardwareConcurrency: 16 }), { threads: 6, ram: 6 });
+  assert.deepEqual(machine(manual, { hardwareConcurrency: 16 }), { threads: 12, ram: 6 });
+});
+
+test('FLY-124/132: lens identity, rolling drift and mask invalidation',async()=>{
+  const {warp}=await import('../apps/web/src/flycam/stereo.ts');
+  const {changedParts,validQuality}=await import('../apps/web/src/flycam/quality.ts');
+  const lens={k1:0,k2:0,p1:0,p2:0,skew:0};
+  assert.deepEqual(warp(.2,.1,lens),[.2,.1]);
+  assert.deepEqual(warp(0,.5,{...lens,skew:.02}),[.01,.5]);
+  assert.deepEqual(warp(.5,0,{...lens,k1:.8}),[.6,0]);
+  const q={dense:8192,dem:1,ortho:1},edited={...q,edits:[{east:610847,north:5277713,index:0,radius:2}]};
+  assert.ok(validQuality(edited));
+  assert.deepEqual(changedParts(q,edited),['ortho:']);
+  assert.deepEqual(changedParts(q,{...q,detailed:true}),['ortho:']);
+  assert.ok(!validQuality({...q,edits:[{index:-1}]}));
+});
+
+test('FLY-125: fixed RTK, missing accuracy and float solution',async()=>{
+  const {rtkAccuracy}=await import('../apps/web/src/flycam/photos.ts');
+  const xmp=(flag,z)=>new TextEncoder().encode('drone:RtkFlag="'+flag+'" drone:RtkStdLon="0.01370" drone:RtkStdLat="0.01439" drone:RtkStdHgt="'+z+'"').buffer;
+  assert.equal(rtkAccuracy(xmp(50,.02969)),.02969);
+  assert.equal(rtkAccuracy(xmp(50,'')),undefined);
+  assert.equal(rtkAccuracy(xmp(34,.012)),undefined);
+});
+
+test('FLY-125: constrained adjustment excludes independent checkpoints',async()=>{
+  const {locate}=await import('../apps/web/src/flycam/georef.ts');
+  const poses=[[0,0],[1,0],[0,1],[1,1]];
+  const images=poses.map(([x,y])=>({registered:true,R:[1,0,0,0,1,0,0,0,1],t:[-x,-y,0]}));
+  const camera={width:800,height:800,cx:400,cy:400,focal:500};
+  const xyz=Array.from({length:12},(_,i)=>[i%4,Math.floor(i/4),10]);
+  const uv=([x,y,z],[a,b])=>[400+500*(x-a)/z,400+500*(y-b)/z];
+  const features=poses.map(p=>({keypoints:xyz.flatMap(q=>[...uv(q,p),0,0,0,0])}));
+  const marks=[0,3,8,11].map((j,k)=>({id:'M'+j,role:k===3?'check':'control',xyz:[500000+xyz[j][0],1200000+xyz[j][1],10],
+    sigma:.01,observations:poses.map((p,i)=>[i,...uv(xyz[j],p)])}));
+  const points=xyz.map((q,k)=>({xyz:q,error:0,track:poses.map((_,i)=>[i,k])}));
+  const solve=()=>locate(structuredClone({images,points,camera}),[0,1,2,3],poses.map(()=>({})),
+    {ref:{mode:'gcp',epsg:32648,height:'ellipsoid'},marks,profile:{gcpSigma:.03}},1,1,features);
+  const ok=solve();
+  assert.ok(ok.passed&&ok.fit.xy<1e-6);
+  marks[3].xyz[0]+=2;
+  const rejected=solve();
+  assert.ok(!rejected.passed&&Math.abs(rejected.fit.xy-2)<1e-6);
 });
