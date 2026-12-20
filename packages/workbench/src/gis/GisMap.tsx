@@ -756,6 +756,37 @@ export function GisMap({
     return current.insert?changePath(current.before,current.index,1,point):
       replacePoint(current.before,current.index,point);
   }
+  function hitAt(pixel:XY,target:GisSelection|null){
+    if(surface.hit){
+      try{target=surface.hit(pixel)}catch{target=null}
+    }
+    const matches=(f:typeof pickable[number])=>identify(f.shape,pixel,screen,f.style?.radius,f.style?.width);
+    if(target&&pickable.some(f=>equal(f.ref,target)&&matches(f)))return target;
+    return pickable.slice().reverse().find(matches)?.ref??null;
+  }
+  const [popup,showPopup]=useState<{target:GisSelection;pixel:XY}>();
+  const menu=useRef<HTMLDivElement>(null);
+  const subject=popup&&pickable.find(f=>equal(f.ref,popup.target));
+  function closePopup(){
+    showPopup(undefined);
+    canvas.current?.focus({preventScroll:true});
+  }
+  useEffect(()=>{
+    if(!popup)return;
+    if(!subject||disabled||drawing||paused){showPopup(undefined);return}
+    menu.current?.querySelector('button')?.focus({preventScroll:true});
+    const outside=(e:Event)=>{if(!menu.current?.contains(e.target as Node))showPopup(undefined)};
+    const hide=()=>showPopup(undefined);
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('wheel',hide,true);
+    window.addEventListener('blur',hide);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('wheel',hide,true);
+      window.removeEventListener('blur',hide);
+    };
+  },[popup,!!subject,disabled,drawing,paused]);
+  useEffect(()=>showPopup(undefined),[tool,renderScope]);
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
     spaceStart.current=null;lastPixel.current=positionOf(event.currentTarget,event);
@@ -828,9 +859,19 @@ export function GisMap({
         setManualView(fitShapes([{points,lines:[],polygons:[]}],size,bearing));
       }
     }
-    if(current.gesture==='turn'&&event.button===2&&!current.moved&&drawing&&!space&&event.type==='pointerup'){
+    if(current.gesture==='turn'&&event.button===2&&!current.moved&&!disabled&&!space&&event.type==='pointerup'){
       const [x,y]=positionOf(event.currentTarget,event);
-      if(Math.hypot(x-current.start[0],y-current.start[1])<3)finishSketch();
+      if(Math.hypot(x-current.start[0],y-current.start[1])<3){
+        if(drawing)finishSketch();
+        else if(!review&&!paused&&tool!=='poly'){
+          // The highlighted symbol is drawn above the GL surface. It can
+          // also be newer than the last completed worker frame.
+          const highlighted=pickable.find(f=>equal(f.ref,selected)&&f.shape.points.length&&
+            identify(f.shape,current.start,screen,f.style?.radius,f.style?.width));
+          const target=highlighted?.ref??hitAt(current.start,current.target);
+          if(target)showPopup({target,pixel:current.start});
+        }
+      }
     }
     if(current.gesture!=='normal') return;
     if (event.type !== 'pointerup' || disabled) {
@@ -870,19 +911,15 @@ export function GisMap({
         else report('Ngoài phạm vi bản đồ');
       }else if(picking)pick([current.start],event);
       else if (!panOnly) {
-        let target=current.target;
-        if(surface.hit){
-          try{target=surface.hit(current.start)}catch{target=null}
-        }
-        // Skip excluded layers on both WebGL and SVG, including overlapping shapes.
-        if(!target||!pickable.some(f=>equal(f.ref,target)&&identify(f.shape,current.start,screen,f.style?.radius,f.style?.width)))target=pickable.slice().reverse()
-            .find(f=>identify(f.shape,current.start,screen,f.style?.radius,f.style?.width))?.ref??null;
-        onSelect(target);
+        onSelect(hitAt(current.start,current.target));
       }
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
     if(event.nativeEvent.isComposing||event.defaultPrevented)return;
+    if((event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')&&chosen&&!review&&!disabled&&!drawing&&!paused){
+      event.preventDefault();showPopup({target:chosen.ref,pixel:center});return;
+    }
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
     if(event.key==='Escape'&&drag.current){
@@ -1046,6 +1083,28 @@ export function GisMap({
         {showGrid && <MapGrid view={view} size={cover} />}
       </g>
     </svg></div>
+    {popup&&subject&&<div ref={menu} role="menu" aria-label="Thao tác đối tượng" className="ovg-object-menu"
+      style={{left:Math.max(0,Math.min(size.width-228,popup.pixel[0])),top:Math.max(0,Math.min(size.height-158,popup.pixel[1]))}}
+      onContextMenu={e=>e.preventDefault()} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))showPopup(undefined)}}
+      onKeyDown={e=>{
+        if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePopup()}
+        if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+          e.preventDefault();e.stopPropagation();
+          const items=Array.from(e.currentTarget.querySelectorAll('button'));
+          items[(items.indexOf(document.activeElement as HTMLButtonElement)+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();
+        }
+      }}>
+      <strong title={subject.label+' · '+subject.ref.featureId}>{subject.label} · {subject.caption||subject.ref.featureId}</strong>
+      <button type="button" role="menuitem" onClick={()=>{closePopup();onSelect(subject.ref)}}>Xem thuộc tính</button>
+      {onPick&&<button type="button" role="menuitem" onClick={()=>{closePopup();onPick([subject.ref],'replace')}}>Chọn đối tượng</button>}
+      <button type="button" role="menuitem" onClick={()=>{
+        closePopup();
+        const next=fitShapes([subject.shape],size,bearing);
+        if(subject.shape.points.length===1)next.resolution=Math.min(view.resolution,1);
+        setManualView(next);
+      }}>Phóng tới đối tượng</button>
+      <button type="button" role="menuitem" onClick={()=>{closePopup();onSelect(null)}}>Bỏ chọn</button>
+    </div>}
     <div className="ovg-surface" ref={surface.host} data-engine={surface.status} aria-hidden="true"/>
     <svg data-resolution={view.resolution} data-center={view.center.join(',')} data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid={review?'gis-'+review+'-canvas':'gis-map-canvas'} tabIndex={0}
       aria-label={review?'Bản đồ chỉ đọc':"Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."}

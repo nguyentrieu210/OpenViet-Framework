@@ -154,6 +154,8 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, catalogLayers, setActive, show, loading, failure, refresh, revision, doc,
+    // Apply against the latest rows, including pages that arrived during the write.
+    reconcile:(applyBatch:(rows:LayerState[])=>LayerState[])=>setLayers(applyBatch),
     rememberOriginals:(features:Map<string,GisFeature[]>)=>{
       setLayers(all=>all.map(item=>{
         const exact=features.get(item.meta.id),original=layers.find(row=>row.meta.id===item.meta.id);
