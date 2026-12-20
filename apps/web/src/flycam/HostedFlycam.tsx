@@ -35,10 +35,10 @@ import { native, type Progress } from './desktop';
 import { defaults, filesByName, openProject, saveProject, type Params, type Profile, type Snapshot } from './project';
 import { QualitySelect, Settings, type Stage } from './Settings';
 import { quickOff } from './quick';
-import { original, type Quality } from './quality';
+import { changedParts, original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
-import { parseResult, type Run } from './results';
+import { dropOrtho, parseResult, type Run } from './results';
 import type { Marker } from './survey';
 import { PhotoPane, Tree, photoWorker, type Tone, type TreeNode } from './Workspace';
 import { Reference } from './Reference';
@@ -237,6 +237,8 @@ type Log = { time: string; text: string };
 function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string }) {
   const workbench = useContext(WorkbenchContext);
   const checkpoint = useRef<Job | undefined>(undefined);
+  // SPEC 118 T039: the report id of the run whose result the checkpoint's autosave holds.
+  const stored = useRef<string | undefined>(undefined);
   const [autoSave, setAutoSave] = useState(!native);
   // SPEC 117 FR-1172, FR-1174: photo bytes are copied only when asked.
   const [copy, setCopy] = useState(false),
@@ -542,6 +544,27 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   }
   async function web(launch: Phase, restore?: Job, choice?: Quality, chosen?: Found[]) {
     if (busy) return;
+    // SPEC 118 T039: a run that builds a new Ortho lets the shown one go (T032, T038), so a stop or failure loses it.
+    // Not asked where the autosave holds the shown run at the same quality: neither begin() nor surface() replaces
+    // that result, and Chạy tiếp builds the same Ortho again from the saved DEM and tiles.
+    const shown = run?.files.has('ortho.png') ? run : undefined;
+    const ortho =
+      launch === 'ortho' || (launch === 'auto' && params.profile.stage === 'full' && params.profile.outputs.includes('ortho'));
+    const kept = (r: Run) =>
+      !restore &&
+      autoSave &&
+      !!checkpoint.current &&
+      stored.current === r.report.id &&
+      !changedParts(r.report.config.quality ?? original, choice ?? params.profile.quality ?? original).length;
+    if (
+      shown &&
+      ortho &&
+      !restore?.complete &&
+      !kept(shown) &&
+      !confirm('Tạo Ortho mới sẽ bỏ bình đồ đang hiện để đủ bộ nhớ. Nếu dừng hoặc lỗi giữa chừng thì bình đồ cũ mất. Xuất bình đồ trước nếu cần giữ. Tiếp tục?')
+    )
+      return progress(undefined);
+    stored.current = undefined;
     start();
     const target = launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2;
     setWorking(target);
@@ -610,6 +633,16 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       abort.signal.throwIfAborted();
       const { processBrowser } = await import('./browser');
       const previous = !restore && (!cache || old) ? browserModel.current : undefined;
+      const last = previous && !restore ? run : undefined;
+      // SPEC 118 T032, T037, T038: surface() lets the shown Ortho go as it starts a new one, whether this run reuses
+      // that result or not (Tự lưu turned on again, a restore). Where Chrome cannot page Blobs to disk (a private
+      // window, a nearly full disk) it holds 2 GiB of them, which old and new Ortho passed (research.md).
+      const dropShown = () => {
+        if (!run?.files.has('ortho.png')) return;
+        const kept = dropOrtho(run);
+        // Unless a changed quality has just cleared it.
+        result((shown) => (shown === run ? kept : shown));
+      };
       const built = await processBrowser(
         input.photos,
         input.params,
@@ -626,7 +659,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         previous,
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
-        previous && !restore ? run : undefined,
+        last,
+        dropShown,
       ).catch(async (e) => {
         // SPEC 117 FR-1173: a photo changed during the run stops it with its name; the progress stays.
         throw (!abort.signal.aborted && (await changedDuring(input.photos))) || e;
@@ -634,6 +668,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       abort.signal.throwIfAborted();
       browserModel.current = built.model;
       result(built.run);
+      // processBrowser saved this result last (a finished autosave: read it).
+      stored.current = job && built.run.report.id;
       setPending(undefined);
       reveal(built.run);
       done(

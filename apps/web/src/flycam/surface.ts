@@ -5,7 +5,7 @@ import type { Photo } from './photos';
 import type { Result, Run } from './results';
 import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
 import type { Progress } from './desktop';
-import type { Band, Decode, Raster } from './ortho.worker';
+import type { Band, Decode, Raster, Surface } from './ortho.worker';
 
 export type Shrunk = { width: number; height: number; data: Blob };
 type Layer = { png: File; tif: File; low: number; high: number; valid: number };
@@ -49,6 +49,7 @@ export async function surface(
   quality: Quality,
   lap: (stage: string) => void,
   previous?: Run,
+  dropShown?: () => void,
 ) {
   signal.throwIfAborted();
   const { grid: base, z: heights, ground, coarsened } = model.dense!;
@@ -140,7 +141,7 @@ export async function surface(
     const requested = native * (quality.ortho || 1);
     const threads = model.summary.config.threads;
     const budget = (frames?: number) =>
-      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames);
+      orthoBudget(report.config.memoryMiB, threads, full, native, requested, base, frames, dem.width * dem.height);
     const first = budget(),
       { decoders } = first;
     // The Ortho grid for a cell, the camera colour is sampled from, the footprints and the band rows.
@@ -260,6 +261,9 @@ export async function surface(
       );
     if (scale < quality.dem) report.warnings.push('Ortho có ô nhỏ hơn DEM. Độ chi tiết cao độ vẫn theo DEM.');
     report.orthoGrid = grid;
+    // SPEC 118 T032, T038: the shown Ortho goes here, as the new one starts and not before, so old and new do not
+    // pass Chrome's 2 GiB of in-memory Blobs together (research.md) and a run that stops earlier keeps it.
+    dropShown?.();
     const { width, height, left, top, gsd } = grid;
     // SPEC 116 FR-1166: 256-cell tiles. A tile is final after the last camera reaching it;
     // autosave keeps final tiles only and an interrupted run recomputes the others.
@@ -281,8 +285,10 @@ export async function surface(
       job,
       'ortho:tiles:',
     );
-    // SPEC 118 FR-1182: tiles of another algorithm are dropped and Ortho starts over on the same DEM.
-    const fresh = saved.every((part) => part.algo === 2);
+    // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface; 4: FR-1184 occlusion
+    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035) are dropped and Ortho starts
+    // over on the same DEM.
+    const fresh = saved.every((part) => part.algo === 5);
     if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });
     for (const part of fresh ? saved : []) {
       const ok =
@@ -301,6 +307,41 @@ export async function surface(
     }
     if (restored.length)
       notify({ label: 'Khôi phục Ortho · ' + restored.length + '/' + done.length + ' ô', percent: 86 });
+    // SPEC 118 FR-1183: Ortho projects onto its own surface from the DSM heights, filled where the
+    // footprints reach; the DSM and DTM written above stay as they are.
+    const ratio = scale / quality.dem;
+    const demBoxes = boxes.map(([x0, x1, y0, y1]) => [
+      Math.floor(x0 * ratio),
+      Math.ceil(x1 * ratio),
+      Math.floor(y0 * ratio),
+      Math.ceil(y1 * ratio),
+    ]);
+    const orientations = views.map((v) => v.r.to1DArray());
+    // SPEC 118 FR-1185: blocks of about 30 cm, labelled on the whole grid before any tile, from the surface and
+    // the cameras only, so restored tiles cannot change the colour of the others.
+    const block = Math.max(1, Math.round(0.3 / gsd)),
+      columns = Math.ceil(width / block);
+    const { z: projection, labels } = await call<{ z: Float32Array; labels: Uint16Array }>(
+      worker(0),
+      {
+        kind: 'surface',
+        z,
+        width: dem.width,
+        height: dem.height,
+        gsd: dem.gsd,
+        boxes: demBoxes,
+        left,
+        top,
+        ortho: { width, height, gsd },
+        block,
+        views: views.map((v, i) => ({ r: orientations[i], center: v.center, box: boxes[i], dem: demBoxes[i] })),
+        cam,
+      } satisfies Surface,
+      signal,
+    );
+    // SPEC 118 SC-1184: the labels for ortho_quality.py --labels, on a page the e2e opens with ?orthoLabels only.
+    if (new URLSearchParams(globalThis.location?.search).has('orthoLabels'))
+      (globalThis as { flycamOrthoLabels?: object }).flycamOrthoLabels = { labels, columns, block, width, height };
     // SPEC 116 FR-1166: projection runs in row bands of whole tiles; each band takes the photos
     // reaching an unfinished tile of its rows, in camera order. Decoders resize each photo once.
     const lanes = rows.length;
@@ -312,7 +353,7 @@ export async function surface(
           for (let ty = Math.floor(Math.max(y0, r0) / T); ty * T < Math.min(y1, r1); ty++)
             for (let tx = Math.floor(x0 / T); tx * T < x1; tx++) needed ||= !done[ty * across + tx];
         return needed
-          ? [{ order, r: v.r.to1DArray(), center: v.center, file: photos[v.index].file, box: boxes[order] }]
+          ? [{ order, r: orientations[order], center: v.center, file: photos[v.index].file, box: boxes[order] }]
           : [];
       });
       return { r0, r1, list };
@@ -320,7 +361,9 @@ export async function surface(
     const queue = views.flatMap((v, order) => {
       const wanted = bands.flatMap((b, k) => (b.list.some((u) => u.order === order) ? [k] : []));
       const crops = wanted.map((k) => crop(order, bands[k].r0, bands[k].r1));
-      return wanted.length ? [{ order, file: photos[v.index].file, bands: wanted, crops }] : [];
+      return wanted.length
+        ? [{ order, file: photos[v.index].file, bands: wanted, crops, r: orientations[order], center: v.center, dem: demBoxes[order] }]
+        : [];
     });
     const channels = Array.from({ length: decoders }, () => bands.map(() => new MessageChannel()));
     const total = bands.reduce((s, b) => s + b.list.length, 0);
@@ -333,9 +376,9 @@ export async function surface(
     const [parts] = await Promise.all([
       Promise.all(
         bands.map(({ r0, r1, list }, k) => {
-          const zRow = Math.floor(((r0 + 0.5) * scale) / quality.dem),
-            zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem) + 1);
-          const slice = z.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
+          const zRow = Math.max(0, Math.floor(((r0 + 0.5) * scale) / quality.dem - 0.5)),
+            zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem - 0.5) + 2);
+          const slice = projection.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
           const message: Band = {
             kind: 'band',
             rows: [r0, r1],
@@ -351,6 +394,9 @@ export async function surface(
             zRow,
             cam,
             views: list,
+            labels,
+            block,
+            columns,
             across,
             done,
             last,
@@ -379,7 +425,7 @@ export async function surface(
                   return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, algo: 2, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    { width, height, algo: 5, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
                     false,
@@ -393,6 +439,9 @@ export async function surface(
       ),
       ...channels.map((c, d) => {
         const ports = c.map(({ port2 }) => port2);
+        // SPEC 118 FR-1184: each decoder draws its photos' depth maps on its own surface copy, the last on this
+        // thread's. Every copy is transferred, so the page keeps none; call() posts at once, so copies are cut first.
+        const relief = d === decoders - 1 ? projection : projection.slice();
         return call(
           worker(lanes + d),
           {
@@ -400,9 +449,14 @@ export async function surface(
             cam,
             ports,
             views: queue.filter((_, i) => i % decoders === d),
+            z: relief,
+            demWidth: dem.width,
+            demGsd: dem.gsd,
+            left,
+            top,
           } satisfies Decode,
           signal,
-          ports,
+          [...ports, relief.buffer],
         );
       }),
     ]);

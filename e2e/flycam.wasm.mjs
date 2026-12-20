@@ -6,6 +6,7 @@ import { chromium, expect } from '@playwright/test';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 await checkCompute();
@@ -56,9 +57,12 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') console.log(m.text().slice(0, 160));
   });
-  let photoWorkers = 0;
+  let photoWorkers = 0,
+    viewWorkers = 0;
   page.on('worker', (w) => {
     if (/photos\.worker/.test(w.url())) photoWorkers++;
+    // SPEC 118 T044: the model pane reads cloud.ply in cloud.worker, DEM and Ortho panes open tiles in tiles.worker.
+    if (/(cloud|tiles)\.worker/.test(w.url())) viewWorkers++;
   });
   page.context().on('request', (r) => {
     const u = new URL(r.url());
@@ -331,11 +335,94 @@ try {
     .getByRole('button', { name: 'Mở kết quả đã lưu' })
     .click();
   await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+  // SPEC 118 T039: a run that builds a new Ortho over the shown one asks first, unless its autosave holds the shown
+  // run at the same quality. Answers are queued; any other dialog is dismissed, as Playwright does by default.
+  const asked = [],
+    answers = [];
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    return answers.shift() ? d.accept() : d.dismiss();
+  });
+  // SPEC 118 T032: Tạo Ortho again at the same quality lets the shown Ortho go first, so Bình đồ closes while it
+  // runs. Kept, old and new can pass the 2 GiB of Blobs Chrome holds in memory where it cannot page them to disk.
+  await page.evaluate(() => {
+    const view = () => document.querySelector('[data-command="flycam:view.ortho"]');
+    globalThis.orthoLetGo = false;
+    new MutationObserver(() => {
+      if (globalThis.orthoLetGo || view()?.getAttribute('aria-disabled') !== 'true') return;
+      globalThis.orthoLetGo = true;
+      // T038: the Ortho stage of this flight takes under a second, so Dừng goes from here as Bình đồ closes.
+      if (globalThis.stopOnLetGo) [...document.querySelectorAll('.fly-status button')].find((b) => b.textContent === 'Dừng')?.click();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-disabled'] });
+  });
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
+  await expect(button('Bình đồ')).toBeEnabled();
+  assert.ok(await page.evaluate(() => globalThis.orthoLetGo), 'Bình đồ stayed open while Tạo Ortho ran again');
+  assert.deepEqual(asked, [], 'asked although the autosave holds the shown Ortho at the same quality');
+  // SPEC 118 T037, T038: Tự lưu turned off and on drops the checkpoint, so Tạo Ortho reuses nothing shown and runs the
+  // whole chain. Stopped while it aligns, the shown Ortho stays: it goes only as the new one starts.
+  const autosaveAgain = async () => {
+    await page.getByLabel('Tự lưu trên máy').uncheck();
+    await page.getByLabel('Tự lưu trên máy').check();
+  };
+  await autosaveAgain();
+  await page.evaluate(() => (globalThis.orthoLetGo = false));
+  // T039: the new autosave holds nothing shown, so Tạo Ortho asks; Hủy starts nothing and keeps Bình đồ.
+  const jobs = (await savedIds()).length;
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect.poll(() => asked.length, { message: 'Tạo Ortho over the shown Ortho did not ask' }).toBe(1);
+  assert.match(asked[0], /bỏ bình đồ đang hiện/);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.fly-status progress')).toHaveCount(0);
+  await expect(button('Bình đồ')).toBeEnabled();
+  assert.deepEqual([await page.evaluate(() => globalThis.orthoLetGo), (await savedIds()).length], [false, jobs], 'a run started after Hủy');
+  answers.push(true);
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect(page.locator('.fly-status')).toContainText('Tìm điểm', { timeout: 30000 });
+  await button('Dừng').click();
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  assert.equal(await page.evaluate(() => globalThis.orthoLetGo), false, 'Bình đồ closed for a run stopped before its Ortho');
+  await button('Xuất…').click();
+  await expect(button('↓ ortho.png')).toBeVisible();
+  // Stopped as its Ortho starts, what is left exports a report.json listing only the files it holds, with their
+  // SHA-256 (Mở kết quả).
+  await autosaveAgain();
+  await page.evaluate(() => (globalThis.stopOnLetGo = true));
+  // T044: the model and DEM panes stay mounted while Bình đồ closes, and keep what they loaded.
+  await expect(page.locator('[data-pane="model"] .fly-view')).toHaveCount(1);
+  await expect(page.locator('[data-pane="dem"] .fly-raster')).toHaveCount(1);
+  const loaded = viewWorkers;
+  answers.push(true);
+  await button('Tạo Ortho…').click();
+  await button('Tạo Ortho').click();
+  await expect
+    .poll(() => page.evaluate(() => globalThis.orthoLetGo), { message: 'Bình đồ stayed open with Tự lưu on again', timeout: 210000 })
+    .toBe(true);
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await page.evaluate(() => (globalThis.stopOnLetGo = false));
+  await button('Xuất…').click();
+  await expect(button('↓ report.json')).toBeVisible();
+  await expect(button('↓ ortho.png')).toHaveCount(0);
+  await expect(button('↓ ortho.tif')).toHaveCount(0);
+  const left = await readReport();
+  assert.ok(!left.orthoGrid && left.files['dsm.tif'] && !Object.keys(left.files).some((f) => f.startsWith('ortho.')), JSON.stringify(left.files));
+  for (const [f, sum] of Object.entries(left.files)) {
+    await download(f);
+    assert.equal(createHash('sha256').update(await readFile(join(root, f))).digest('hex'), sum, f);
+  }
+  assert.equal(viewWorkers, loaded, 'the model or DEM pane loaded again when Bình đồ closed');
   await button('Tạo Ortho…').click();
   await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('1');
   await button('Tạo Ortho').click();
   await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
+  // A new result loads its panes again, Bình đồ included.
+  await expect(button('Bình đồ')).toBeEnabled();
+  await expect.poll(() => viewWorkers, { message: 'a new result did not load its panes' }).toBeGreaterThan(loaded);
   const fine = await readReport();
   assert.ok(fine.demResumed && fine.denseResumed && fine.resumed);
   assert.equal(fine.files['dsm.tif'], half.files['dsm.tif']);
@@ -373,6 +460,8 @@ try {
     half.grid,
     coarse.orthoGrid,
   );
+  // Asked three times, Hủy then the two runs after Tự lưu off and on: the later runs start with no Ortho shown.
+  assert.equal(asked.length, 3, JSON.stringify(asked));
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);
   console.log('PASS Flycam WASM, CPU, cancel/retry, 5m rejection, no uploads');

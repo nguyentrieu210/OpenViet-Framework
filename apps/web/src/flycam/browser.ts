@@ -393,6 +393,7 @@ export async function processBrowser(
   job?: Key,
   completed = false,
   last?: Run,
+  dropShown?: () => void,
 ) {
   const start = performance.now();
   // SPEC 116 FR-1168: consecutive stage times that add up to report.seconds.
@@ -552,6 +553,7 @@ export async function processBrowser(
         quality,
         lap,
         reuse,
+        dropShown,
       );
     }
   }

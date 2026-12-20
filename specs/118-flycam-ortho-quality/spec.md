@@ -93,6 +93,7 @@ FR-1182: Mọi lượt Ortho mới lấy màu bằng nội suy.
 
 FR-1183: Bề mặt chiếu ảnh riêng cho Ortho, dựng từ DSM.
 - **Bỏ ô nhiễu:** bỏ ô lệch khỏi trung vị lân cận (cửa sổ khoảng 1 m) quá max(0,3 m, 3 × 1,4826 × MAD).
+  - Cửa sổ có MAD > 0,5 m bị bỏ cả rồi lấp như lỗ: trên mặt đường ít vân DSM chỉ có nhiễu, trung vị cũng nằm trong nhiễu. Chủ dự án nhận lệch này ngày 19/12/2026 (research.md mục 4).
 - **Lấp lỗ:**
   - Lấp mọi lỗ nằm trong vùng có ảnh phủ, bằng nội suy nhiều mức. Không chỉ các lỗ trong vòng 8 ô.
   - Ngoài vùng ảnh phủ thì để trống.
@@ -103,7 +104,9 @@ FR-1183: Bề mặt chiếu ảnh riêng cho Ortho, dựng từ DSM.
 FR-1184: Kiểm tra che khuất.
 - **Bản đồ chiều sâu:** mỗi ảnh có một bản đồ chiều sâu thô của bề mặt chiếu, cỡ khoảng 1/8 ảnh.
 - **Ô bị che:** ô có chiều sâu lớn hơn bản đồ quá ngưỡng, có ghi trong research.md, thì không lấy màu từ ảnh đó.
-- **Ô không ảnh nào thấy** để trống, như ô ngoài vùng phủ.
+- **Ô không ảnh nào thấy:** ô mà mọi ảnh phủ nó đều thấy bị che, hoặc đáy hố của bề mặt chiếu không ảnh nào thấy, lấy màu từ ảnh có điểm cao nhất (FR-1185) trong các ảnh phủ nó, bỏ qua che khuất, như Agisoft. Nhờ vậy rừng không còn lỗ trống.
+- **Ô ngoài mọi khung ảnh** vẫn để trống.
+- Chủ dự án duyệt cách này ngày 19/12/2026. Trước đó ô không ảnh nào thấy để trống.
 
 FR-1185: Ghép theo vùng, hoà trộn ở đường nối.
 - **Điểm của mỗi ảnh tại một ô:** ưu tiên nhìn thẳng (góc tia so với phương đứng nhỏ), gần tâm ảnh, và không bị che.
@@ -142,13 +145,17 @@ SC-1181: Độ phân giải.
   - Không lỗi bộ nhớ. RSS đỉnh của tiến trình trang ≤ 2,5 GiB.
 - **Số của main** ở cả hai cấu hình được đo lại và ghi kèm. Lượt phản hồi là 6,6 cm/px ở cấu hình Tiết kiệm.
 
-SC-1182: Độ nét. Đo bằng ortho_quality trên ≥ 12 cửa sổ: trung vị độ nét tương đối ≥ 0,8 ở cấu hình 8 luồng, và ≥ 2 lần main ở cấu hình Tiết kiệm.
+SC-1182: Độ nét. Đo bằng ortho_quality METHOD 4 trên ≥ 12 cửa sổ: trung vị độ nét tương đối trên các cửa sổ chung với main 6c5a747 không thấp hơn của main quá 10%, ở cả hai cấu hình (Tiết kiệm và 8 luồng).
+- Chủ dự án duyệt ngày 19/12/2026, thay cho hai vế cũ "≥ 0,8 ở 8 luồng" và "≥ 2 lần main ở Tiết kiệm".
 
 SC-1183: Mảng sai màu.
 - **Cửa sổ phẳng:** tổng diện tích mảng sai màu giảm ≥ 80% so với main ở cùng cấu hình.
 - **Đoạn đường có xe trong ảnh phản hồi:** không còn mảng cỏ trên mặt đường. Ảnh cắt trước và sau ghi trong research.md.
 
-SC-1184: Đường nối. Bậc sáng trung vị qua đường nối, sau khi trộn, ≤ 3 mức trên thang 0–255.
+SC-1184: Đường nối. Bậc sáng trung vị qua đường nối, sau khi trộn:
+- **Tiết kiệm:** ≤ 3 mức trên thang 0–255.
+- **8 luồng:** chủ dự án nhận mức đo sau T032, 3,29 mức, cho đợt phát hành này (duyệt ngày 19/12/2026).
+- Làm mượt đường nối thêm (bù sáng theo từng ảnh, dải trộn rộng hơn) để một spec sau.
 
 SC-1185: Thời gian bước Ortho với 176 ảnh trên i7.
 - Cấu hình 8 luồng: ≤ 6 phút.

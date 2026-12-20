@@ -15,7 +15,10 @@ type Live = { pts: XY[]; style: Style; version: number; request: () => void; zoo
 /** Ortho or DEM pane drawn from 256 px tiles made in a worker; DEM floats add heights and measurements. */
 export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 'dsm' | 'dtm'; children?: ReactNode }) {
   const r = run.report,
-    grid = (name === 'ortho' && r.orthoGrid) || r.grid!;
+    grid = (name === 'ortho' && r.orthoGrid) || r.grid!,
+    // SPEC 118 T044: tiles reopen only for other files, not for a new Run that lets the Ortho go.
+    png = run.files.get(name + '.png'),
+    tif = run.files.get(name + '.tif');
   const root = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     readout = useRef<HTMLSpanElement>(null);
@@ -189,8 +192,6 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
         pending.delete(data.id);
       } else fail(data.message);
     };
-    const png = run.files.get(name + '.png'),
-      tif = run.files.get(name + '.tif');
     // Compressed GeoTIFF blocks decode in helper workers, one MessagePort each, as a geotiff Pool.
     const helpers = Array.from({ length: tif ? Math.min(3, (navigator.hardwareConcurrency || 2) - 2) : 0 }, () => {
       const h = new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module' }),
@@ -296,7 +297,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
       for (const [type, f] of on) el.removeEventListener(type, f as EventListener);
       for (const t of tiles.values()) t.bitmap.close();
     };
-  }, [run, name, grid.gsd, grid.width]);
+  }, [png, tif, name, grid.gsd, grid.width]);
   // Redraw for new points or style; measurements follow the points.
   useEffect(() => s.current.request(), [pts, ramp, shade, range?.[0], range?.[1]]);
   useEffect(() => {

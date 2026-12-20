@@ -68,6 +68,210 @@ export function sampleColor(
   }
 }
 
+// SPEC 118 FR-1183: bilinear height at (x, y) in cells, edges as in sampleColor; NoData beside NoData.
+export function heightAt(z: Float32Array, width: number, height: number, x: number, y: number) {
+  const fx = Math.min(width - 1, Math.max(0, x - 0.5)),
+    fy = Math.min(height - 1, Math.max(0, y - 0.5));
+  const left = Math.floor(fx),
+    top = Math.floor(fy),
+    dx = fx - left,
+    dy = fy - top;
+  const a = top * width + left,
+    b = left + 1 < width ? a + 1 : a,
+    row = top + 1 < height ? width : 0;
+  const z00 = z[a],
+    z01 = z[b],
+    z10 = z[a + row],
+    z11 = z[b + row];
+  if (z00 === -9999 || z01 === -9999 || z10 === -9999 || z11 === -9999) return -9999;
+  return (z00 * (1 - dx) + z01 * dx) * (1 - dy) + (z10 * (1 - dx) + z11 * dx) * dy;
+}
+
+// SPEC 118 FR-1184: depth maps have one value per DEPTH_STEP × DEPTH_STEP photo pixels; a point is hidden
+// when its depth passes the map's by more than 2% + 0.1 m (research.md).
+export const DEPTH_STEP = 8;
+export const hidden = (depth: number, map: number) => depth > map * 1.02 + 0.1;
+
+/**
+ * SPEC 118 FR-1184: the nearest depth of the projection surface `z` (cells of `gsd` m from `left`, `top`)
+ * a camera sees, per DEPTH_STEP photo pixels; Infinity where it sees none. Each quad of four valid cell
+ * centres from `box` [x0, x1, y0, y1] fills the pixels its corners span with its nearest corner, then each
+ * pixel takes the farthest of its 3 × 3.
+ */
+export function depthMap(
+  z: Float32Array,
+  width: number,
+  gsd: number,
+  left: number,
+  top: number,
+  box: number[],
+  r: number[],
+  center: number[],
+  cam: Camera,
+) {
+  const height = z.length / width,
+    w = Math.ceil(cam.width / DEPTH_STEP),
+    h = Math.ceil(cam.height / DEPTH_STEP),
+    depth = new Float32Array(w * h).fill(Infinity);
+  const x0 = Math.max(0, box[0]),
+    x1 = Math.min(width, box[1] + 1),
+    y0 = Math.max(0, box[2]),
+    y1 = Math.min(height, box[3] + 1),
+    n = Math.max(0, x1 - x0);
+  const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = r,
+    [cx, cy, cz] = center,
+    f = cam.focal / DEPTH_STEP,
+    u0 = cam.cx / DEPTH_STEP,
+    v0 = cam.cy / DEPTH_STEP;
+  // Map pixel and depth of each cell centre of the row above and of this row; depth -1 for none.
+  let [pu, pv, pd, qu, qv, qd] = Array.from({ length: 6 }, () => new Float64Array(n));
+  for (let y = y0; y < y1; y++) {
+    const dy = top - (y + 0.5) * gsd - cy;
+    for (let k = 0; k < n; k++) {
+      const e = z[y * width + x0 + k];
+      const dx = left + (x0 + k + 0.5) * gsd - cx,
+        dz = e - cz;
+      const d = e === -9999 ? -1 : dx * r20 + dy * r21 + dz * r22;
+      qd[k] = d;
+      if (d <= 0) continue;
+      qu[k] = u0 + ((dx * r00 + dy * r01 + dz * r02) * f) / d;
+      qv[k] = v0 + ((dx * r10 + dy * r11 + dz * r12) * f) / d;
+    }
+    if (y > y0)
+      for (let k = 0; k + 1 < n; k++) {
+        if (!(pd[k] > 0 && pd[k + 1] > 0 && qd[k] > 0 && qd[k + 1] > 0)) continue;
+        const a = Math.max(0, Math.floor(Math.min(pu[k], pu[k + 1], qu[k], qu[k + 1]))),
+          b = Math.min(w - 1, Math.floor(Math.max(pu[k], pu[k + 1], qu[k], qu[k + 1]))),
+          c = Math.max(0, Math.floor(Math.min(pv[k], pv[k + 1], qv[k], qv[k + 1]))),
+          e = Math.min(h - 1, Math.floor(Math.max(pv[k], pv[k + 1], qv[k], qv[k + 1]))),
+          near = Math.min(pd[k], pd[k + 1], qd[k], qd[k + 1]);
+        for (let v = c; v <= e; v++)
+          for (let u = a; u <= b; u++) if (near < depth[v * w + u]) depth[v * w + u] = near;
+      }
+    [pu, pv, pd, qu, qv, qd] = [qu, qv, qd, pu, pv, pd];
+  }
+  // Each pixel keeps the farthest of its 3 × 3: a slope steeper than a pixel does not hide itself (research.md).
+  // The price: an occluder loses one map pixel at its outline, and one at most 2 pixels wide hides nothing.
+  const far = new Float32Array(depth.length);
+  for (let v = 0; v < h; v++)
+    for (let u = 0; u < w; u++) {
+      let m = 0;
+      for (let b = Math.max(0, v - 1); b <= Math.min(h - 1, v + 1); b++)
+        for (let a = Math.max(0, u - 1); a <= Math.min(w - 1, u + 1); a++) m = Math.max(m, depth[b * w + a]);
+      far[v * w + u] = m;
+    }
+  return far;
+}
+
+// SPEC 118 FR-1185: how well a photo sees a point: cos of its ray from the vertical × (1 − distance from
+// the image centre / half diagonal). dx, dy, dz: point − camera centre; (u, v) its pixel in the frame.
+export function viewScore(dx: number, dy: number, dz: number, u: number, v: number, width: number, height: number) {
+  const a = u - width / 2,
+    b = v - height / 2;
+  return (
+    Math.max(0, -dz / Math.sqrt(dx * dx + dy * dy + dz * dz)) *
+    Math.max(0, 1 - Math.sqrt((4 * (a * a + b * b)) / (width * width + height * height)))
+  );
+}
+
+/**
+ * SPEC 118 FR-1185: the photo each block of `block` × `block` Ortho cells takes its colour from, as camera
+ * order + 1 (0: none), by rows of ceil(ortho width / block). A photo scores viewScore at the block centre on
+ * the surface, 0 when hidden there (FR-1184) or outside its frame; the best wins, the first in camera order on
+ * a tie. A block no photo sees takes the best-scoring photo that frames it, hidden or not, and keeps it (FR-1184,
+ * owner 19/12/2026). Four passes then give each seen block the most common label of its 3 × 3 (the first in
+ * camera order on a tie) when that photo scores at least 0.9 × the block's best, so regions stay whole. A pure
+ * function of the surface and the cameras: resumed tiles cannot change it. `views[i].box` in Ortho cells, `.dem`
+ * in surface cells.
+ */
+export function orthoLabels(
+  z: Float32Array,
+  width: number,
+  gsd: number,
+  left: number,
+  top: number,
+  ortho: { width: number; height: number; gsd: number },
+  block: number,
+  views: { r: number[]; center: number[]; box: number[]; dem: number[] }[],
+  cam: Camera,
+) {
+  const columns = Math.ceil(ortho.width / block),
+    rows = Math.ceil(ortho.height / block),
+    k = ortho.gsd / gsd;
+  // Surface height at each block centre.
+  const heights = new Float32Array(columns * rows);
+  for (let by = 0; by < rows; by++)
+    for (let bx = 0; bx < columns; bx++)
+      heights[by * columns + bx] = heightAt(z, width, z.length / width, (bx + 0.5) * block * k, (by + 0.5) * block * k);
+  const best = new Float32Array(columns * rows),
+    covered = new Float32Array(columns * rows),
+    labels = new Uint16Array(columns * rows),
+    scores: { x: number; y: number; w: number; s: Float32Array }[] = [];
+  const dw = Math.ceil(cam.width / DEPTH_STEP);
+  for (const [order, v] of views.entries()) {
+    const [x0, x1, y0, y1] = v.box,
+      x = Math.floor(x0 / block),
+      y = Math.floor(y0 / block),
+      w = Math.max(0, Math.ceil(x1 / block) - x),
+      s = new Float32Array(w * Math.max(0, Math.ceil(y1 / block) - y));
+    scores.push({ x, y, w, s });
+    if (!s.length) continue;
+    const map = depthMap(z, width, gsd, left, top, v.dem, v.r, v.center, cam);
+    const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
+      [cx, cy, cz] = v.center;
+    for (let i = 0; i < s.length; i++) {
+      const b = (y + Math.floor(i / w)) * columns + x + (i % w),
+        e = heights[b];
+      if (e === -9999) continue;
+      const dx = left + (x + (i % w) + 0.5) * block * ortho.gsd - cx,
+        dy = top - (y + Math.floor(i / w) + 0.5) * block * ortho.gsd - cy,
+        dz = e - cz;
+      const d = dx * r20 + dy * r21 + dz * r22;
+      if (d <= 0) continue;
+      const u = cam.cx + ((dx * r00 + dy * r01 + dz * r02) * cam.focal) / d,
+        t = cam.cy + ((dx * r10 + dy * r11 + dz * r12) * cam.focal) / d;
+      if (!(u >= 0 && u < cam.width && t >= 0 && t < cam.height)) continue;
+      const score = viewScore(dx, dy, dz, u, t, cam.width, cam.height);
+      if (hidden(d, map[Math.floor(t / DEPTH_STEP) * dw + Math.floor(u / DEPTH_STEP)])) {
+        if (!best[b] && score > covered[b]) {
+          covered[b] = score;
+          labels[b] = order + 1;
+        }
+        continue;
+      }
+      s[i] = score;
+      if (s[i] > best[b]) {
+        best[b] = s[i];
+        labels[b] = order + 1;
+      }
+    }
+  }
+  const score = (label: number, bx: number, by: number) => {
+    const { x, y, w, s } = scores[label - 1],
+      i = (by - y) * w + bx - x;
+    return bx >= x && bx < x + w && by >= y && i < s.length ? s[i] : 0;
+  };
+  let now = labels;
+  for (let pass = 0; pass < 4; pass++) {
+    const next = now.slice();
+    for (let by = 0; by < rows; by++)
+      for (let bx = 0; bx < columns; bx++) {
+        const b = by * columns + bx;
+        if (!best[b]) continue;
+        const count = new Map<number, number>();
+        for (let j = Math.max(0, by - 1); j <= Math.min(rows - 1, by + 1); j++)
+          for (let i = Math.max(0, bx - 1); i <= Math.min(columns - 1, bx + 1); i++)
+            if (now[j * columns + i]) count.set(now[j * columns + i], (count.get(now[j * columns + i]) ?? 0) + 1);
+        let common = now[b];
+        for (const [label, n] of count)
+          if (n > count.get(common)! || (n === count.get(common) && label < common)) common = label;
+        if (common !== now[b] && score(common, bx, by) >= 0.9 * best[b]) next[b] = common;
+      }
+    now = next;
+  }
+  return now;
+}
+
 type Grid = NonNullable<Result['grid']>;
 export function scaledGrid(grid: Grid, factor: number): Grid {
   return {
@@ -85,8 +289,12 @@ const ORTHO_CELL_BYTES = 14;
  * original stays full size; its canvas and two sets of band parts follow the source, the part of
  * the original side that colour is sampled from. `frames`: the most a photo's band parts add up
  * to, in source frames (a footprint seen up to the horizon sends a whole frame to every band).
- * Photos take at most half of that half: beyond it the source shrinks instead of the cells, and
- * the cell is no finer than the source's own pixel.
+ * `surface`: cells of the projection surface, of which every decoder holds its own copy (FR-1184), the last
+ * one the page's; the DSM and the band slices were there before FR-1183. Worker 0's temporaries for the
+ * surface and labels (about 10 bytes per surface cell) die when it returns them, before any decoder or band
+ * starts, so they are not counted. Photos take at most half of what the surface copies leave (T038): beyond
+ * it the source shrinks instead of the cells, and the cell is no finer than the source's own pixel. With
+ * less than 1e6 cells left the cell widens further; with none left Ortho cannot run within the half.
  */
 export function orthoBudget(
   memoryMiB: number,
@@ -96,14 +304,18 @@ export function orthoBudget(
   requested: number,
   base: Grid,
   frames = 1,
+  surface = 0,
 ) {
   const decoders = Math.max(1, Math.floor(threads / 3)),
     half = (memoryMiB * 1048576) / 2,
     pixels = photo.width * photo.height,
-    copies = 1 + 2 * Math.max(1, frames);
-  const source = Math.min(1, Math.sqrt(Math.max(1e6, (half / 2 / (4 * decoders) - pixels) / copies) / pixels));
-  const held = 4 * decoders * pixels * (1 + copies * source * source);
-  const cells = Math.max(1e6, (half - held) / ORTHO_CELL_BYTES);
+    copies = 1 + 2 * Math.max(1, frames),
+    surfaces = 4 * decoders * surface;
+  const source = Math.min(1, Math.sqrt(Math.max(1e6, ((half - surfaces) / 2 / (4 * decoders) - pixels) / copies) / pixels));
+  const held = 4 * decoders * pixels * (1 + copies * source * source) + surfaces;
+  const cells = (half - held) / ORTHO_CELL_BYTES;
+  if (!(cells >= 1))
+    throw Error('Không đủ bộ nhớ ' + memoryMiB + ' MiB cho Ortho. Tăng RAM, giảm luồng hoặc chọn DEM thô hơn.');
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
     edge = (Math.max(base.width, base.height) * base.gsd) / 16000;
   return { decoders, source, held, cells, memory, edge, gsd: Math.max(requested, native / source, memory, edge) };
@@ -385,4 +597,80 @@ export function fillHoles(z: Float32Array, width: number, height: number, reach 
     filled += n;
   }
   return filled;
+}
+
+/**
+ * SPEC 118 FR-1183: the surface Ortho projects onto, from DSM heights on a grid of `gsd` metres.
+ * 1. A cell off the median of its ~1 m window by more than max(0.3 m, 3 × 1.4826 × MAD) is dropped, and
+ *    every cell of a window with a MAD over 0.5 m.
+ * 2. Holes inside `boxes` ([x0, x1, y0, y1] cells seen by a photo) are filled by push-pull; others stay NoData.
+ * 3. A Gaussian of σ 0.3 m in symmetric pairs: a pair with a NoData side counts the centre twice, so planes stay.
+ */
+export function projectionSurface(z: Float32Array, width: number, height: number, gsd: number, boxes: number[][]) {
+  const out = z.slice();
+  // shortcut: one median and MAD per ~0.25 m block, from at most 11 × 11 samples of its 1 m window; per cell if block edges show.
+  const step = Math.max(1, Math.round(0.25 / gsd)),
+    reach = Math.max(1, Math.round(0.5 / gsd)),
+    stride = Math.max(1, Math.round(reach / 5));
+  const values = new Float64Array((Math.floor((2 * reach) / stride) + 1) ** 2);
+  for (let by = 0; by < height; by += step)
+    for (let bx = 0; bx < width; bx += step) {
+      const cx = Math.min(width - 1, bx + (step >> 1)),
+        cy = Math.min(height - 1, by + (step >> 1));
+      let n = 0;
+      for (let y = cy - reach; y <= cy + reach; y += stride)
+        for (let x = cx - reach; x <= cx + reach; x += stride)
+          if (y >= 0 && y < height && x >= 0 && x < width && z[y * width + x] !== -9999) values[n++] = z[y * width + x];
+      if (n < 5) continue;
+      const sorted = values.subarray(0, n).sort(),
+        median = sorted[n >> 1];
+      for (let k = 0; k < n; k++) sorted[k] = Math.abs(sorted[k] - median);
+      // A window that is mostly noise (helenenschacht road: no cell near the ground, MAD 3-4 m) is dropped whole.
+      const mad = sorted.sort()[n >> 1],
+        limit = mad > 0.5 ? -1 : Math.max(0.3, 3 * 1.4826 * mad);
+      for (let y = by; y < Math.min(height, by + step); y++)
+        for (let x = bx; x < Math.min(width, bx + step); x++)
+          if (Math.abs(z[y * width + x] - median) > limit) out[y * width + x] = -9999;
+    }
+  // Push-pull: 2×2 means up to one cell, then each NoData cell takes the bilinear height of the level above.
+  const levels = [{ pixels: out, width, height }];
+  for (let l = levels[0]; Math.max(l.width, l.height) > 1; levels.push(l))
+    l = half(l.pixels, l.width, l.height) as typeof l;
+  const cover = new Uint8Array(width * height);
+  for (const [x0, x1, y0, y1] of boxes)
+    for (let y = Math.max(0, y0); y < Math.min(height, y1); y++)
+      cover.fill(1, y * width + Math.max(0, x0), y * width + Math.min(width, x1));
+  for (let k = levels.length - 2; k >= 0; k--) {
+    const { pixels, width: w, height: h } = levels[k],
+      up = levels[k + 1];
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (pixels[y * w + x] === -9999 && (k || cover[y * w + x]))
+          pixels[y * w + x] = heightAt(up.pixels, up.width, up.height, (x + 0.5) / 2, (y + 0.5) / 2);
+  }
+  const sigma = 0.3 / gsd,
+    weights = Array.from({ length: Math.ceil(3 * sigma) + 1 }, (_, k) => Math.exp(-(k * k) / (2 * sigma * sigma)));
+  const total = weights.reduce((s, w, k) => s + (k ? 2 * w : w), 0),
+    tmp = new Float32Array(out.length);
+  for (const rows of [true, false]) {
+    const [src, dst, along, extent] = rows ? [out, tmp, 1, width] : [tmp, out, width, height];
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x,
+          c = src[i],
+          at = rows ? x : y;
+        if (c === -9999) {
+          dst[i] = c;
+          continue;
+        }
+        let sum = weights[0] * c;
+        for (let k = 1; k < weights.length; k++) {
+          const a = at >= k ? src[i - k * along] : -9999,
+            b = at + k < extent ? src[i + k * along] : -9999;
+          sum += weights[k] * (a !== -9999 && b !== -9999 ? a + b : 2 * c);
+        }
+        dst[i] = sum / total;
+      }
+  }
+  return out;
 }
