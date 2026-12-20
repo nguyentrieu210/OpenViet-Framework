@@ -35,6 +35,7 @@ export type Result = {
     alignmentPixels?: number;
     densePixels?: number;
     orthoPixels?: number;
+    orthoAlgorithm?: number;
     /** SPEC 118: metres per original photo pixel at the median depth; absent before SPEC 118. */
     nativeGsd?: number;
     acceleration?: { device: string; extraction: string; matching: string; reason?: string };
@@ -80,7 +81,7 @@ export function dropOrtho(run: Run): Run {
   const report: Result = {
     ...run.report,
     orthoGrid: undefined,
-    config: { ...run.report.config, orthoPixels: undefined },
+    config: { ...run.report.config, orthoPixels: undefined, orthoAlgorithm: undefined },
     files: Object.fromEntries(Object.entries(run.report.files).filter(([name]) => !name.startsWith('ortho.'))),
   };
   for (const name of run.files.keys()) if (name.startsWith('ortho.')) run.files.delete(name);

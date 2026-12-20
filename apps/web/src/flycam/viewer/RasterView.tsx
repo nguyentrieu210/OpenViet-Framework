@@ -382,6 +382,9 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
         {/* Room for the longest readout so the wrapping toolbar does not move the canvas under the pointer. */}
         <span ref={readout} aria-live="off" style={{ minWidth: '52ch', minHeight: '1lh', fontVariantNumeric: 'tabular-nums' }} />
         {info && <small>{info.source}</small>}
+        {name === 'ortho' && run.webOrtho && !r.config.orthoAlgorithm && (
+          <small role="status">Bình đồ đã lưu từ bản cũ. Chọn Quy trình → Tạo Ortho… để ghép lại từ ảnh gốc.</small>
+        )}
       </div>
       {error && <p role="alert">Không hiển thị được {name}: {error}</p>}
       {vol && (

@@ -907,12 +907,11 @@ test('SPEC 118 FR-1184, FR-1185: a band blends label photos with weights summing
     right = [nadir, [6, 4, 20]];
   const same = await band(flat, [[...left, [100, 100, 100]], [...right, [100, 100, 100]]], west);
   assert.ok(same.every(([red, alpha]) => red === 100 && alpha === 255));
-  // Grey 100 west of the seam between block columns 12 and 13 (x 3.9 m), 160 east: the 3 × 3 shares of the
-  // second photo, 0, 1/3, 2/3 and 1 at block columns 11 to 14, ramp from cell 34 to 43, so the largest step
-  // between neighbouring cells is a ninth of the 60 a hard seam shows.
+  // A 60-level jump now spans seven 30 cm blocks (21 cells), with flat interiors.
   const seam = (await band(flat, [[...left, [100, 100, 100]], [...right, [160, 160, 160]]], west)).slice(40 * size, 41 * size);
-  assert.deepEqual(seam.slice(33, 45).map(([red]) => red), [100, 100, 107, 113, 120, 127, 133, 140, 147, 153, 160, 160]);
-  assert.ok(seam.every(([red], i) => !i || (red >= seam[i - 1][0] && red - seam[i - 1][0] <= 7)));
+  assert.equal(seam[27][0], 100);
+  assert.equal(seam[50][0], 160);
+  assert.ok(seam.every(([red, alpha], i) => alpha === 255 && (!i || (red >= seam[i - 1][0] && red - seam[i - 1][0] <= 3))));
   // A box 1 m wide and 4 m high at x, y 3.5-4.5 m. Photo A (red) looks east 20° from the vertical from (0, 4,
   // 10 m) and labels every block; the box hides the ground east of it, x 4.5 to about 7.5 m, from A. Photo B
   // (blue), straight down from 30 m, sees it.
@@ -1073,7 +1072,7 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
     return { ...b, grid: scaledGrid(base, b.gsd / base.gsd), half: (memoryMiB * 1048576) / 2 };
   };
   const low = ortho(2048, 2);
-  assert.deepEqual([low.decoders, low.source, low.grid.width, low.grid.height, low.grid.gsd], [1, 1, 6783, 7944, 0.01943507333752106]);
+  assert.deepEqual([low.decoders, low.source, low.cells], [1, 1, low.half / 22]);
   // 8 threads ran as 6 on the i7 (defaultWorkers): 2 decoders either way, the native cell not widened.
   for (const threads of [6, 8]) {
     const high = ortho(8192, threads);
@@ -1106,11 +1105,11 @@ test('SPEC 118 FR-1181: the Ortho budget keeps the helenenschacht grids and shri
   assert.ok(wide.held <= (wide.half / 2) * 1.000001 && wide.held + 14 * wide.grid.width * wide.grid.height <= wide.half * 1.001, JSON.stringify(wide));
   assert.ok(wide.gsd >= native / wide.source, JSON.stringify(wide));
   // T037: every decoder holds a projection surface copy, the last one the page's: one at Tiết kiệm, where the
-  // helenenschacht cell widens from 1.94 to 2.05 cm; two at 8 threads, where the grid stays native.
+  // helenenschacht cell stays at 2.05 cm; two at 8 threads, where the grid stays native.
   const dem = base.width * base.height;
   const saving = ortho(2048, 2, undefined, native, 1, dem);
   assert.deepEqual([saving.held - low.held, saving.grid.width, saving.grid.height, saving.grid.gsd], [4 * dem, 6443, 7546, 0.020460577680313986]);
-  assert.ok(Math.abs((low.cells - saving.cells) * 14 - 4 * dem) < 1, JSON.stringify([low.cells, saving.cells]));
+  assert.ok(saving.cells * 22 <= saving.half && saving.held + 14 * saving.cells <= saving.half);
   assert.deepEqual([ortho(8192, 8, undefined, native, 1, dem).grid.width, ortho(8192, 8, undefined, native, 1, dem).held - ortho(8192, 8).held], [11995, 8 * dem]);
   // T038: photos take at most half of what the copies leave. 5 decoders with a 10k × 10k DEM at 16 threads: 20 × 10⁸ bytes.
   const heavy = ortho(8192, 16, undefined, native, 1, 1e8);
@@ -1256,4 +1255,20 @@ test('SPEC 118 T038: Chạy tự động that only aligns keeps the shown Ortho'
   } finally {
     delete globalThis.Worker;
   }
+});
+
+test('SPEC 118 T023: growing the voxel index preserves PLY order across page boundaries', async () => {
+  const { Voxels } = await import('../apps/web/src/flycam/stereo.ts');
+  const { createHash } = await import('node:crypto');
+  const v = new Voxels(1, [0, 0, 0]);
+  for (let i = 0; i < 140000; i++) {
+    const x = i - 70000, y = i % 73, z = -(i % 23);
+    v.add(x, y, z, 10, 20, 30);
+    v.add(x + 0.5, y + 0.25, z + 0.125, 40, 50, 60);
+  }
+  assert.equal(v.size, 140000);
+  const hash = createHash('sha256');
+  v.forEach((...point) => hash.update(JSON.stringify(point)));
+  // Reference output from cde83c8, including negative coordinates and two rehashes.
+  assert.equal(hash.digest('hex'), 'af187a86e15ccfa7ecf2d401a4f17127b8fa2e864f168c7544a2c02fb1f193bf');
 });

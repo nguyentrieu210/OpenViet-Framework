@@ -283,7 +283,10 @@ export function scaledGrid(grid: Grid, factor: number): Grid {
 }
 
 // SPEC 118 FR-1181: peak bytes per Ortho cell measured on helenenschacht (research.md section 3).
-const ORTHO_CELL_BYTES = 14;
+// Projection and export are separate phases. During export allow 22 B/cell
+// (T034 measured 21.6), without also charging the terminated photo workers.
+const PROJECTION_BYTES = 14;
+const EXPORT_BYTES = 22;
 /**
  * SPEC 118 FR-1181: the Ortho cell (metres) within half of memoryMiB. Per decoder the decoded
  * original stays full size; its canvas and two sets of band parts follow the source, the part of
@@ -313,7 +316,7 @@ export function orthoBudget(
     surfaces = 4 * decoders * surface;
   const source = Math.min(1, Math.sqrt(Math.max(1e6, ((half - surfaces) / 2 / (4 * decoders) - pixels) / copies) / pixels));
   const held = 4 * decoders * pixels * (1 + copies * source * source) + surfaces;
-  const cells = (half - held) / ORTHO_CELL_BYTES;
+  const cells = Math.min((half - held) / PROJECTION_BYTES, half / EXPORT_BYTES);
   if (!(cells >= 1))
     throw Error('Không đủ bộ nhớ ' + memoryMiB + ' MiB cho Ortho. Tăng RAM, giảm luồng hoặc chọn DEM thô hơn.');
   const memory = Math.sqrt((base.width * base.height) / cells) * base.gsd,
@@ -375,17 +378,20 @@ export function half(src: Pixels, width: number, height: number) {
       for (let i = 2 * y; i < Math.min(2 * y + 2, height); i++)
         for (let k = 4 * (i * width + 2 * x), end = 4 * (i * width + Math.min(2 * x + 2, width)); k < end; k += 4)
           if (src[k + 3]) {
-            r += src[k];
-            g += src[k + 1];
-            b += src[k + 2];
-            count++;
+            // TIFF ExtraSamples=2 stores unassociated alpha. Weight RGB by covered
+            // area; one valid pixel must not expand to an opaque block at every zoom.
+            const alpha = src[k + 3];
+            r += src[k] * alpha;
+            g += src[k + 1] * alpha;
+            b += src[k + 2] * alpha;
+            count += alpha;
           }
       if (!count) continue;
       const o = 4 * (y * w + x);
       dst[o] = r / count;
       dst[o + 1] = g / count;
       dst[o + 2] = b / count;
-      dst[o + 3] = 255;
+      dst[o + 3] = count / (Math.min(2, width - 2 * x) * Math.min(2, height - 2 * y));
     }
   return { pixels: dst, width: w, height: h };
 }

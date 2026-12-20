@@ -405,7 +405,7 @@ test('Flycam voxel fusion: one point per voxel, mean of float32 sums, across tab
 test('Flycam rectification matches the per-sample luminance and full-window census it replaced (SPEC 116 T029)', async () => {
   const { rectify } = await import('../src/flycam/stereo.ts');
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  // The code before T029, kept as the reference.
+  // T046: average coverage over real cells only, including transparent cells.
   function before(data, v, cam, axes, w, h) {
     const t = [0, 3, 6].flatMap((i) => axes.map((a) => dot(v.r.slice(i, i + 3), a)));
     const gray = new Uint8Array(w * h),
@@ -509,7 +509,7 @@ test('Flycam pair lanes share each decoded photo and never wait while holding on
 
 test('Flycam overview halving matches the generic 2x2 mean it replaced (SPEC 116 T029)', async () => {
   const { half } = await import('../src/flycam/quality.ts');
-  // The code before T029, kept as the reference.
+  // T046: average coverage over real cells only, including transparent cells.
   function reference(src, width, height) {
     const bands = src instanceof Float32Array ? 1 : 4;
     const w = Math.ceil(width / 2),
@@ -529,7 +529,7 @@ test('Flycam overview halving matches the generic 2x2 mean it replaced (SPEC 116
           }
         if (!count) continue;
         for (let b = 0; b < bands; b++) dst[(y * w + x) * bands + b] = sum[b] / count;
-        if (bands === 4) dst[(y * w + x) * 4 + 3] = 255;
+        if (bands === 4) dst[(y * w + x) * 4 + 3] = sum[3] / (Math.min(2, height - 2 * y) * Math.min(2, width - 2 * x));
       }
     return { pixels: dst, width: w, height: h };
   }
@@ -601,4 +601,16 @@ test('Flycam GPS pairs, EXIF 35 mm focal and sequence fallback (SPEC 116 T021)',
   );
   assert.equal(tagged.focal35, 24);
   assert.equal((await readPhoto(fixture())).focal35, undefined);
+});
+
+
+test('SPEC 118 T046: sparse colour fades across overviews without a black fringe', async () => {
+  const { half } = await import('../src/flycam/quality.ts');
+  const src = new Uint8ClampedArray(64);
+  src.set([180, 30, 90, 255]);
+  const first = half(src, 4, 4);
+  assert.deepEqual([...first.pixels.slice(0, 4)], [180, 30, 90, 64]);
+  assert.deepEqual([...half(first.pixels, 2, 2).pixels], [180, 30, 90, 16]);
+  first.pixels.set([20, 30, 90, 192], 4);
+  assert.deepEqual([...half(first.pixels, 2, 2).pixels], [60, 30, 90, 64]);
 });

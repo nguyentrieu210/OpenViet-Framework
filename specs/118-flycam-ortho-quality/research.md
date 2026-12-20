@@ -1088,3 +1088,10 @@ Rà PR #93 sau 21dfb57 nêu một lỗi, đúng khi đối chiếu mã. Số T04
   - Tạo Ortho Cao ngay sau: Bình đồ bật lại và số luồng nền tăng, tức kết quả mới vẫn nạp lại các khung.
   - Trên 21dfb57 e2e mới hỏng ở "the model or DEM pane loaded again when Bình đồ closed" với 5 luồng nền mới (69 thay cho 64): khớp một cloud.worker và một tiles.worker cùng 3 luồng phụ giải mã GeoTIFF trên máy 8 luồng. Trên bản sửa đạt cả e2e.
 - **Còn lại sau T044:** T034 và SC-1184 Tiết kiệm (4,29) vẫn chờ chủ dự án, như mục T039.
+
+### 20/12/2026 · T023, T034, T036, T045 và T046
+Đo trên Chromium với 176 ảnh helenenschacht, cấu hình 960 px, 2 luồng, 2048 MiB. Mốc cde83c8 và bản thử đều căn được 176 ảnh. RSS đỉnh chuỗi tự động từ 4011 xuống 1710 MiB. Thời gian tường lần lượt 466,4 và 485,5 giây. SHA-256 của cloud.ply, DSM và DTM khớp. Lưới Ortho 6443 × 7546, 2,046 cm/px. Lượt dựng lại đầu tiên từ 126,94 xuống 126,50 giây, RSS từ 1668 xuống 1257 MiB. Đóng các worker chiếu trước khi xuất, áp trần 22 byte/ô cho pha xuất riêng. Mức 14 chỉ dùng cho pha chiếu cộng chi phí ảnh và bề mặt.
+
+Dải trộn từ 3 × 3 sang 7 × 7 khối. METHOD 4, cùng vị trí của cde83c8, 47/48 cửa sổ đo được (MAX_0115 dịch 2,72 m ở một cửa sổ), 78 đường nối. Bậc sáng trung vị 3,438 → 2,647. Độ nét 0,6871 → 0,6818. Trên tập tham chiếu 6c5a747 trước đây còn 26 cửa sổ, 49 đường nối, bậc sáng 3,616, chưa đạt 3. Không coi hai tập là tương đương. Kiểm tra vùng 8,8 m quanh 610847,77 / 5277713,26 EPSG:32633 không thấy đốm cỏ trên nóc xe hay mặt đường. Không suy rộng cho mọi ảnh. T036 còn mở cho tập tham chiếu cũ.
+
+Các số trên đo trước khi sửa mức thu nhỏ TIFF và thêm dấu phiên bản vào báo cáo. T046 giữ nguyên pixel toàn cỡ, chỉ đổi alpha và trọng số RGB ở các mức thu nhỏ. Bình đồ cũ mở từ bộ nhớ vẫn giữ ảnh gốc của lần xuất đó. Muốn áp dụng ghép mới, dùng Tạo Ortho, các ô trước phiên bản 6 không được dùng chung.

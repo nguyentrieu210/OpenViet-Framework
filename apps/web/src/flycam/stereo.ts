@@ -15,15 +15,17 @@ const unit = (v: number[]) => {
 };
 
 // SPEC 116 FR-1165: fuse the pairs' points to one per voxel with the mean position and
-// colour. Open addressing; slot order is deterministic. Each slot is one 40-byte record (key,
-// count, sums), so a lookup touches one cache line instead of three arrays.
+// colour. Rehash only 32-bit indices, in the original slot order so PLY bytes stay identical.
+// Dense pages avoid reserving 40 bytes for each empty slot and copying all records on growth.
 const RECORD = 10;
+function voxelPage() {
+  const keys = new Int32Array(RECORD * 65536);
+  return { keys, counts: new Uint32Array(keys.buffer), sums: new Float32Array(keys.buffer) };
+}
 export class Voxels {
   size = 0;
-  private cap = 1 << 16;
-  private keys = new Int32Array(RECORD * this.cap);
-  private counts = new Uint32Array(this.keys.buffer);
-  private sums = new Float32Array(this.keys.buffer);
+  private slots = new Uint32Array(65536); // 0 empty, otherwise 1 + record index
+  private pages: ReturnType<typeof voxelPage>[] = [];
   // Plain fields, not parameter properties: node --test strips types but does not transform them.
   private edge: number;
   private origin: number[];
@@ -32,14 +34,13 @@ export class Voxels {
     this.origin = origin;
   }
   private slot(ix: number, iy: number, iz: number) {
-    const { keys, counts } = this,
-      mask = this.cap - 1;
+    const mask = this.slots.length - 1;
     let h = (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & mask;
-    while (
-      counts[RECORD * h + 3] &&
-      (keys[RECORD * h] !== ix || keys[RECORD * h + 1] !== iy || keys[RECORD * h + 2] !== iz)
-    )
+    while (this.slots[h]) {
+      const id = this.slots[h] - 1, keys = this.pages[id >>> 16].keys, k = RECORD * (id & 65535);
+      if (keys[k] === ix && keys[k + 1] === iy && keys[k + 2] === iz) break;
       h = (h + 1) & mask;
+    }
     return h;
   }
   add(x: number, y: number, z: number, r: number, g: number, b: number) {
@@ -50,18 +51,21 @@ export class Voxels {
       iy = Math.floor(fy),
       iz = Math.floor(fz);
     let h = this.slot(ix, iy, iz);
-    if (!this.counts[RECORD * h + 3]) {
-      if (++this.size > 0.7 * this.cap) {
+    if (!this.slots[h]) {
+      if (this.size + 1 > 0.7 * this.slots.length) {
         this.grow();
         h = this.slot(ix, iy, iz);
       }
-      this.keys[RECORD * h] = ix;
-      this.keys[RECORD * h + 1] = iy;
-      this.keys[RECORD * h + 2] = iz;
+      if (!(this.size & 65535)) this.pages.push(voxelPage());
+      this.slots[h] = ++this.size;
     }
-    const s = this.sums,
-      k = RECORD * h;
-    this.counts[k + 3]++;
+    const id = this.slots[h] - 1, k = RECORD * (id & 65535);
+    const { keys, counts, sums: s } = this.pages[id >>> 16];
+    if (!counts[k + 3]++) {
+      keys[k] = ix;
+      keys[k + 1] = iy;
+      keys[k + 2] = iz;
+    }
     s[k + 4] += fx - ix;
     s[k + 5] += fy - iy;
     s[k + 6] += fz - iz;
@@ -70,22 +74,21 @@ export class Voxels {
     s[k + 9] += b;
   }
   private grow() {
-    const { keys, counts } = this;
-    this.cap *= 2;
-    this.keys = new Int32Array(RECORD * this.cap);
-    this.counts = new Uint32Array(this.keys.buffer);
-    this.sums = new Float32Array(this.keys.buffer);
-    for (let k = 0; k < counts.length; k += RECORD) {
-      if (!counts[k + 3]) continue;
-      const to = this.slot(keys[k], keys[k + 1], keys[k + 2]);
-      this.keys.set(keys.subarray(k, k + RECORD), RECORD * to);
+    const old = this.slots;
+    this.slots = new Uint32Array(old.length * 2);
+    for (const ref of old) {
+      if (!ref) continue;
+      const id = ref - 1, keys = this.pages[id >>> 16].keys, k = RECORD * (id & 65535);
+      this.slots[this.slot(keys[k], keys[k + 1], keys[k + 2])] = ref;
     }
   }
   forEach(sink: PointSink) {
-    const { keys, sums, counts, edge, origin } = this;
-    for (let k = 0; k < counts.length; k += RECORD) {
+    const { edge, origin } = this;
+    for (const ref of this.slots) {
+      if (!ref) continue;
+      const id = ref - 1, k = RECORD * (id & 65535);
+      const { keys, counts, sums } = this.pages[id >>> 16];
       const n = counts[k + 3];
-      if (!n) continue;
       sink(
         origin[0] + (keys[k] + sums[k + 4] / n) * edge,
         origin[1] + (keys[k + 1] + sums[k + 5] / n) * edge,

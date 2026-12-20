@@ -36,6 +36,7 @@ export function call<T>(
   });
 }
 const T = 256;
+const ORTHO_ALGORITHM = 6;
 
 export async function surface(
   model: Model,
@@ -286,9 +287,9 @@ export async function surface(
       'ortho:tiles:',
     );
     // SPEC 118 FR-1182: tiles of another algorithm (3: the FR-1183 projection surface; 4: FR-1184 occlusion
-    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035) are dropped and Ortho starts
+    // and FR-1185 block labels and blending; 5: cells no photo sees filled, T035; 6: wider feather) are dropped and Ortho starts
     // over on the same DEM.
-    const fresh = saved.every((part) => part.algo === 5);
+    const fresh = saved.every((part) => part.algo === ORTHO_ALGORITHM);
     if (!fresh) notify({ label: 'Ortho tính lại theo cách mới', percent: 86 });
     for (const part of fresh ? saved : []) {
       const ok =
@@ -425,7 +426,7 @@ export async function surface(
                   return writePart(
                     job,
                     'ortho:tiles:' + sequence++,
-                    { width, height, algo: 5, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    { width, height, algo: ORTHO_ALGORITHM, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
                     'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
                     discard,
                     false,
@@ -460,9 +461,13 @@ export async function surface(
         );
       }),
     ]);
+    // Free decoder canvases, depth maps and blending arrays before PNG/TIFF export.
+    pool.splice(0).forEach((w) => w.terminate());
     await saving;
-    const image = new Uint8ClampedArray(4 * width * height);
-    for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
+    const image = parts.length === 1 ? parts[0].band : new Uint8ClampedArray(4 * width * height);
+    if (parts.length > 1)
+      for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
+    parts.length = 0;
     for (const [t, rgba] of restored) {
       const [x, y, w, h] = rect(t);
       for (let row = 0; row < h; row++)
@@ -474,6 +479,7 @@ export async function surface(
       signal,
       [image.buffer],
     );
+    report.config.orthoAlgorithm = ORTHO_ALGORITHM;
     files.set('ortho.png', layer.png);
     files.set('ortho.tif', layer.tif);
     lap('ortho');
