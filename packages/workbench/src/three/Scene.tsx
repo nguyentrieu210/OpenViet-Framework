@@ -1,7 +1,14 @@
+import { createPortal } from 'react-dom';
+import { useContext } from 'react';
+import { WorkbenchContext } from '../WorkbenchContext';
+import { SceneDock, useSceneDock } from './SceneDock';
+import { Menubar, Toolbar, useCommands, type Action } from '../DesktopChrome';
+import { ToolIcon } from '../gis/ToolIcon';
+import '../gis/desktop.css';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import * as T from 'three';
 import { useIdentity } from '../identity/IdentityContext';
-import { catalog, crsLabel } from '../gis/displayCrs';
+import { sceneCatalog as catalog, crsLabel } from '../gis/displayCrs';
 import { local, type XYZ } from '../gis/pointCloud';
 import { engine, load, release, type Layer, type Source } from './engine';
 import { storage } from './store';
@@ -313,111 +320,224 @@ export function Studio({
       setBusy(false);
     }
   }
+
+  const dock = useSceneDock(owner);
+  const context = useContext(WorkbenchContext);
+  useEffect(() => {
+    const node = host.current,
+      api = app.current;
+    if (!node || !api || !ready) return;
+    const paint = () => {
+      api.scene.background = new T.Color(getComputedStyle(node).backgroundColor);
+      api.draw();
+    };
+    const observer = new MutationObserver(paint);
+    for (let el: HTMLElement | null = node; el; el = el.parentElement)
+      observer.observe(el, {
+        attributes: true,
+        attributeFilter: ['class', 'data-theme', 'data-palette', 'style'],
+      });
+    paint();
+    return () => observer.disconnect();
+  }, [ready, active]);
+  const choose = (key: string) => {
+    tool(key);
+    mark([]);
+    dock.focus();
+  };
+  const files: Action[] = [
+    {
+      id: 'open',
+      title: 'Mở tệp',
+      glyph: 'open',
+      key: 'Ctrl+O',
+      run: () => file.current?.click(),
+      off: !ready || busy ? 'Đang xử lý' : '',
+    },
+    {
+      id: 'cloud',
+      title: 'Mở bản Cloud mới nhất',
+      glyph: 'database',
+      run: () => void pull(),
+      off: layers.length ? 'Cần cảnh trống' : busy || !store.current ? 'Chưa sẵn sàng' : '',
+    },
+  ];
+  const view: Action[] = [
+    { id: 'layers', title: 'Lớp dữ liệu', glyph: 'panel', run: dock.toggle, pressed: dock.shown },
+    {
+      id: 'fit',
+      title: 'Toàn cảnh',
+      glyph: 'fit',
+      run: () => {
+        dock.focus();
+        app.current?.fit(visible);
+      },
+    },
+    {
+      id: 'top',
+      title: 'Nhìn từ trên',
+      glyph: 'layerFit',
+      run: () => {
+        dock.focus();
+        app.current?.fit(visible, true);
+      },
+    },
+    { id: 'wire', title: 'Khung lưới', glyph: 'grid', run: () => lines(!wire), pressed: wire },
+    { id: 'reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: dock.reset },
+  ];
+  const measure: Action[] = [
+    { id: 'view', title: 'Xoay', glyph: 'pan', run: () => choose('view'), pressed: mode === 'view' },
+    {
+      id: 'line',
+      title: 'Đo dài / Mặt cắt',
+      glyph: 'distance',
+      run: () => choose('line'),
+      pressed: mode === 'line',
+    },
+    {
+      id: 'area',
+      title: 'Diện tích / Đào đắp',
+      glyph: 'area',
+      run: () => choose('area'),
+      pressed: mode === 'area',
+    },
+    {
+      id: 'undo',
+      title: 'Lùi',
+      glyph: 'previous',
+      run: () => mark(marks.slice(0, -1)),
+      off: marks.length ? '' : 'Chưa chọn điểm',
+    },
+    {
+      id: 'clear',
+      title: 'Xóa đo',
+      glyph: 'clear',
+      run: () => mark([]),
+      off: marks.length ? '' : 'Chưa chọn điểm',
+    },
+  ];
+  const actions = [...files, ...view, ...measure];
+  actions.forEach((a) => (a.scope = 'three'));
+  useCommands(context?.commands, actions, active, 'three', 'OpenViet 3D');
   return (
     <div className="ov3">
-      <header>
-        <b>OpenViệt 3D</b>
-        <button disabled={!ready || busy} onClick={() => file.current?.click()}>
-          ＋ Mở tệp
-        </button>
-        <input
-          hidden
-          multiple
-          type="file"
-          ref={file}
-          onChange={(e) => {
-            void open(Array.from(e.target.files || []));
-            e.target.value = '';
-          }}
-        />
-        <select
-          aria-label="Hệ tọa độ"
-          value={epsg}
-          disabled={!!layers.length || busy}
-          onChange={(e) => crs(+e.target.value)}
-        >
-          <option value={0}>Tọa độ cục bộ</option>
-          {catalog.map((c) => (
-            <option key={c.code} value={c.code}>
-              {crsLabel(c)}
-            </option>
-          ))}
-        </select>
-        <button onClick={() => app.current?.fit(visible)}>Toàn cảnh</button>
-        <button onClick={() => app.current?.fit(visible, true)}>Nhìn từ trên</button>
-        <button aria-pressed={wire} onClick={() => lines(!wire)}>
-          Khung lưới
-        </button>
+      <header className="ovg-desktop fly-chrome">
+        <div className="ovg-command-line">
+          <Menubar label="Trình đơn 3D" items={{ Tệp: files, Xem: view, 'Đo đạc': measure }} />
+          <input
+            hidden
+            multiple
+            type="file"
+            ref={file}
+            onChange={(e) => {
+              void open(Array.from(e.target.files || []));
+              e.target.value = '';
+            }}
+          />
+          <select
+            aria-label="Hệ tọa độ"
+            value={epsg}
+            disabled={!!layers.length || busy}
+            onChange={(e) => crs(+e.target.value)}
+          >
+            <option value={0}>Tọa độ cục bộ</option>
+            {catalog.map((c) => (
+              <option key={c.code} value={c.code}>
+                {crsLabel(c)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="ovg-tools-row">
+          <Toolbar
+            label="Thanh công cụ 3D"
+            groups={[
+              ['Tệp', files.slice(0, 1)],
+              ['Xem', view.slice(0, 4)],
+              ['Đo đạc', measure],
+            ]}
+          />
+          <span className="ov3sync">{sync}</span>
+        </div>
       </header>
-      <div className="ov3body">
-        <aside>
-          <strong>Lớp dữ liệu · {layers.length}</strong>
-          {!layers.length && <p>Chọn mô hình cùng các tệp vật liệu. Với DEM, chọn hệ chiếu theo mét.</p>}
-          {layers.map((l) => (
-            <section key={l.id}>
+      <SceneDock
+        dock={dock}
+        layers={
+          <aside>
+            <strong>{layers.length} lớp dữ liệu</strong>
+            {!layers.length && <p>Chọn mô hình cùng các tệp vật liệu. Với DEM, chọn hệ chiếu theo mét.</p>}
+            {layers.map((l) => (
+              <section key={l.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={l.visible}
+                    disabled={busy}
+                    onChange={() => {
+                      mark([]);
+                      change(layers.map((i) => (i === l ? { ...l, visible: !l.visible } : i)));
+                    }}
+                  />
+                  {l.files[0].name}
+                </label>
+                <small>
+                  {l.root.userData.bounds
+                    ? '3D Tiles · ' + (l.files.length - 1) + ' tệp'
+                    : (l.root.userData.stats ? 'Xem trước · ' : '') +
+                      fmt(l.count) +
+                      ' / ' +
+                      fmt(l.total) +
+                      ' đỉnh'}
+                </small>
+                <input
+                  aria-label="Độ mờ"
+                  type="range"
+                  min=".05"
+                  max="1"
+                  step=".05"
+                  value={l.opacity}
+                  onChange={(e) => change(layers.map((i) => (i === l ? { ...l, opacity: +e.target.value } : i)))}
+                />
+                <button onClick={() => app.current?.fit([l.root])}>Định vị</button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    app.current!.scene.remove(l.root);
+                    l.cleanup();
+                    mark([]);
+                    if (layers.length === 1) {
+                      origin.current = undefined;
+                      crs(0);
+                    }
+                    change(layers.filter((i) => i !== l));
+                  }}
+                >
+                  Gỡ
+                </button>
+              </section>
+            ))}
+            <section>
               <label>
                 <input
                   type="checkbox"
-                  checked={l.visible}
-                  disabled={busy}
-                  onChange={() => {
-                    mark([]);
-                    change(layers.map((i) => (i === l ? { ...l, visible: !l.visible } : i)));
+                  disabled={!store.current}
+                  checked={cloud}
+                  onChange={(e) => {
+                    localStorage.setItem(store.current!.scope, e.target.checked ? 'on' : 'off');
+                    enable(e.target.checked);
                   }}
                 />
-                {l.files[0].name}
+                Đồng bộ Cloud riêng tư
               </label>
-              <small>
-                {l.root.userData.bounds
-                  ? '3D Tiles · ' + (l.files.length - 1) + ' tệp'
-                  : (l.root.userData.stats ? 'Xem trước · ' : '') + fmt(l.count) + ' / ' + fmt(l.total) + ' đỉnh'}
-              </small>
-              <input
-                aria-label="Độ mờ"
-                type="range"
-                min=".05"
-                max="1"
-                step=".05"
-                value={l.opacity}
-                onChange={(e) => change(layers.map((i) => (i === l ? { ...l, opacity: +e.target.value } : i)))}
-              />
-              <button onClick={() => app.current?.fit([l.root])}>Định vị</button>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  app.current!.scene.remove(l.root);
-                  l.cleanup();
-                  mark([]);
-                  if (layers.length === 1) {
-                    origin.current = undefined;
-                    crs(0);
-                  }
-                  change(layers.filter((i) => i !== l));
-                }}
-              >
-                Gỡ
+              <small>{sync}</small>
+              <button disabled={busy || !!layers.length || !store.current} onClick={() => void pull()}>
+                Mở bản Cloud mới nhất
               </button>
             </section>
-          ))}
-          <section>
-            <label>
-              <input
-                type="checkbox"
-                disabled={!store.current}
-                checked={cloud}
-                onChange={(e) => {
-                  localStorage.setItem(store.current!.scope, e.target.checked ? 'on' : 'off');
-                  enable(e.target.checked);
-                }}
-              />
-              Đồng bộ Cloud riêng tư
-            </label>
-            <small>{sync}</small>
-            <button disabled={busy || !!layers.length || !store.current} onClick={() => void pull()}>
-              Mở bản Cloud mới nhất
-            </button>
-          </section>
-        </aside>
+          </aside>
+        }
+      />
+      {createPortal(
         <div
           className="ov3stage"
           onDragOver={(e) => e.preventDefault()}
@@ -475,7 +595,11 @@ export function Studio({
           />
           {!layers.length && (
             <div className="ov3empty">
+              <ToolIcon name="model" />
               <b>Kéo mô hình vào đây</b>
+              <button disabled={!ready || busy} onClick={() => file.current?.click()}>
+                Chọn tệp từ máy
+              </button>
               <p>
                 OBJ + MTL · GLB · glTF · FBX · STL · PLY
                 <br />
@@ -483,30 +607,6 @@ export function Studio({
               </p>
             </div>
           )}
-          <div className="ov3tools">
-            {[
-              ['view', 'Xoay'],
-              ['line', 'Đo dài / Mặt cắt'],
-              ['area', 'Diện tích / Đào đắp'],
-            ].map(([k, t]) => (
-              <button
-                key={k}
-                aria-pressed={mode === k}
-                onClick={() => {
-                  tool(k);
-                  mark([]);
-                }}
-              >
-                {t}
-              </button>
-            ))}
-            {mode !== 'view' && (
-              <>
-                <button onClick={() => mark(marks.slice(0, -1))}>Lùi</button>
-                <button onClick={() => mark([])}>Xóa đo</button>
-              </>
-            )}
-          </div>
           {mode !== 'view' && (
             <div className="ov3stats">
               {grid && <small>Đo trên DEM đầu tiên đang hiện</small>}
@@ -576,10 +676,16 @@ export function Studio({
                     )}
             </div>
           )}
-        </div>
-      </div>
+        </div>,
+        dock.target,
+      )}
       <footer role="status">
-        {app.current?.backend} · {msg}
+        <span>
+          {app.current?.backend} · {msg}
+        </span>
+        <span>
+          {layers.filter((l) => l.visible).length} / {layers.length} lớp hiện
+        </span>
       </footer>
     </div>
   );

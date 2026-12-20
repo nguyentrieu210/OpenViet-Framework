@@ -143,11 +143,44 @@ try {
         await bench(n, true);
       }
     const app = base + '/app?app=openviet_3d';
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(app);
+    await expect(status).toContainText('Sẵn sàng', { timeout: 20000 });
+    await expect(ui.getByRole('toolbar', { name: 'Thanh công cụ 3D' })).toBeVisible();
+    await expect(ui.locator('aside')).toBeVisible();
+    await expect(ui.locator('canvas')).toBeVisible();
+    await expect(ui.locator('option[value="32634"]')).toHaveCount(1);
+    const sideBySide = async () =>
+      (await ui.locator('aside').boundingBox())?.x < (await ui.locator('canvas').boundingBox())?.x;
+    await expect.poll(sideBySide).toBe(false);
+    if (process.env.OV_UI_SHOTS) await page.screenshot({ path: process.env.OV_UI_SHOTS + '/phone.png' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(sideBySide).toBe(true);
+    const layerWidth = async () => (await ui.locator('aside').boundingBox())?.width;
+    await expect.poll(layerWidth).toBeLessThan(340);
+    await page.reload();
     await expect(status).toContainText('Sẵn sàng', { timeout: 20000 });
     for (const n of [100000, 6000000]) {
       await bench(n);
       await expect(ui.locator('aside')).toContainText('Đã lưu máy', { timeout: 20000 });
+      if (n === 100000) {
+        await expect.poll(sideBySide).toBe(true);
+        await expect.poll(layerWidth).toBeLessThan(340);
+        const canvas = await ui.locator('canvas').elementHandle();
+        const menu = ui.getByRole('menuitem', { name: 'Xem', exact: true });
+        if (process.env.OV_UI_SHOTS) await page.screenshot({ path: process.env.OV_UI_SHOTS + '/wide.png' });
+        await button('Đóng lớp dữ liệu').click();
+        await expect(ui.locator('aside')).toHaveCount(0);
+        await menu.focus();
+        await menu.press('ArrowDown');
+        await expect(ui.getByRole('menuitem', { name: 'Lớp dữ liệu' })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(ui.locator('aside')).toContainText('bench.ply');
+        await menu.click();
+        await ui.getByRole('menuitem', { name: 'Khôi phục bố cục mặc định' }).click();
+        await expect(ui.locator('aside')).toContainText('bench.ply');
+        assert(await canvas.evaluate((el) => el === document.querySelector('.ov3 canvas')));
+      }
       if (n > 5000000) {
         await page.reload();
         await expect(ui.locator('aside')).toContainText('bench.ply', { timeout: 20000 });

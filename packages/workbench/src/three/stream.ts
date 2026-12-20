@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { XYZ } from '../gis/pointCloud';
 import type { Layer, Source } from './engine';
-import { catalog } from '../gis/displayCrs';
+import { sceneCatalog as catalog } from '../gis/displayCrs';
 export async function streamable(f: File) {
   if (f.size > 4 * 1024 ** 3) throw Error('Tệp vượt 4 GiB.');
   if (/\.la[sz]$/i.test(f.name)) return f.size > 32 * 1024 ** 2 || /\.laz$/i.test(f.name);

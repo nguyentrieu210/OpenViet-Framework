@@ -8,7 +8,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { local, type XYZ } from '../gis/pointCloud';
-import { catalog } from '../gis/displayCrs';
+import { sceneCatalog as catalog } from '../gis/displayCrs';
 import type { Dem } from './analysis';
 export type Source = { files: File[]; epsg: number; id: string; visible: boolean; opacity: number };
 export type Layer = Source & { root: T.Group; grid?: Dem; count: number; total: number; cleanup: () => void };

@@ -1,148 +1,207 @@
 .ov3 {
   display: flex;
   flex-direction: column;
-  height: 100%;
   width: 100%;
-  background: #102131;
-  color: #e8f2fa;
-  font: 13px/1.55 system-ui;
-  text-align: left;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  font: 12px/1.45 var(--ov-font, system-ui);
+  text-align: left;
 }
-.ov3 header,
-.ov3 footer,
-.ov3tools {
+.ov3 * {
+  box-sizing: border-box;
+}
+.ov3 .ovg-command-line select {
+  width: min(260px, 44vw);
+  min-width: 0;
+  font: inherit;
+  background: var(--surface-card);
+  color: inherit;
+  border: 1px solid var(--border-control);
+}
+.ov3 .ovg-tools-row button[aria-pressed='true'] {
+  background: var(--surface-selected);
+  border-color: var(--wb-active);
+}
+.ov3 :focus-visible {
+  outline: 2px solid var(--wb-active);
+  outline-offset: -2px;
+}
+.ov3sync {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  padding-inline: 8px;
+}
+.ov3 aside {
+  height: 100%;
+  overflow: auto;
+  background: var(--surface-card);
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.ov3 aside strong {
+  font-weight: 600;
+}
+.ov3 aside section {
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 8px;
+}
+.ov3 aside label {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  background: #162f40;
-}
-.ov3 header b {
-  color: #6ee4d4;
-  margin-right: 8px;
-}
-.ov3 button,
-.ov3 select,
-.ov3 input[type='number'] {
-  background: #203d50;
-  color: #edfbff;
-  border: 1px solid #426073;
-  border-radius: 6px;
-  padding: 5px 9px;
-  font: inherit;
-  max-width: 180px;
-}
-.ov3 button {
-  cursor: pointer;
-}
-.ov3 button[aria-pressed='true'],
-.ov3 header button:first-of-type,
-.ov3 button:hover:enabled {
-  background: #75e4cd;
-  color: #0b2c35;
-}
-.ov3 button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.ov3body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-.ov3 aside {
-  width: 235px;
-  background: #132938;
-  padding: 14px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.ov3 section {
-  padding: 12px 0;
-  border-top: 1px solid #365268;
-  margin-top: 10px;
-}
-.ov3 small,
-.ov3 p {
-  display: block;
-  color: #b1ccda;
-  margin: 6px 0;
-  font-size: 12px;
 }
 .ov3 input {
-  accent-color: #59cfbe;
+  accent-color: var(--wb-active);
+  margin: 0;
   max-width: 100%;
 }
 .ov3 input[type='range'] {
+  display: block;
   width: 100%;
+  height: 18px;
+  margin-block: 5px;
 }
+.ov3 :is(aside, .ov3stats) :is(button, input[type='number']),
+.ov3empty button {
+  border: 1px solid var(--border-control);
+  border-radius: 3px;
+  background: var(--surface-raised);
+  padding: 3px 8px;
+  margin: 3px 5px 0 0;
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+}
+.ov3 :is(aside, .ov3stats) button:enabled:hover {
+  color: var(--wb-active);
+  background: var(--surface-selected);
+}
+.ov3 button:enabled {
+  cursor: pointer;
+}
+.ov3 button:disabled {
+  opacity: 0.55;
+}
+.ov3 :is(aside, .ov3stats) :is(small, p) {
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin: 5px 0;
+}
+.ov3holder,
+.ov3holder > div,
 .ov3stage {
-  flex: 1;
-  min-width: 0;
-  position: relative;
+  height: 100%;
+  width: 100%;
   overflow: hidden;
+  position: relative;
 }
 .ov3canvas {
+  background: var(--surface-page);
   position: absolute;
   inset: 0;
   touch-action: none;
 }
-.ov3tools,
-.ov3stats,
 .ov3empty {
   position: absolute;
-  left: 12px;
-  top: 12px;
-  background: #142d3de8;
-  border-radius: 8px;
-  max-width: calc(100% - 24px);
-}
-.ov3stats {
-  padding: 12px;
-  top: auto;
-  bottom: 12px;
-}
-.ov3empty {
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
   text-align: center;
-  background: transparent;
-  width: 95%;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  pointer-events: none;
+}
+.ov3empty svg {
+  width: 42px;
+  height: 42px;
 }
 .ov3empty b {
-  font-size: 20px;
+  font-size: 17px;
+  font-weight: 600;
 }
-.ov3 footer {
-  font-size: 12px;
+.ov3empty button {
+  pointer-events: auto;
+  background: var(--wb-active);
+  color: var(--surface-card);
+  padding: 6px 14px;
+  border: 0;
+}
+.ov3empty p {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.8;
+}
+.ov3stats {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  max-height: 45%;
+  overflow: auto;
+  padding: 9px 12px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-card);
+  border-radius: 3px;
   overflow-wrap: anywhere;
 }
-@media (max-width: 780px) {
-  .ov3body {
-    flex-direction: column-reverse;
-  }
-  .ov3 aside {
-    width: auto;
-    max-height: 22%;
-    padding: 6px 12px;
-  }
-  .ov3 header,
-  .ov3tools {
-    gap: 3px;
-    padding: 4px;
-  }
-  .ov3 button,
-  .ov3 select {
-    padding: 4px;
-    font-size: 11px;
-  }
-  .ov3 header b {
+.ov3 footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  padding: 3px 9px;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--border-control);
+  color: var(--text-secondary);
+  max-height: 70px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ov3 footer span:last-child {
+  white-space: nowrap;
+}
+@media (max-width: 650px) {
+  .ov3sync,
+  .ov3 footer span:last-child {
     display: none;
   }
-  .ov3stats {
+  .ov3 .fly-menubar > div {
+    position: static;
+  }
+  .ov3 .ovg-menu {
+    top: 24px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .ov3 .ovg-menu [role='menuitem'] {
+    white-space: normal;
+    height: auto;
+    text-align: left;
+  }
+  .ov3 .ovg-tools-row .ovg-strip button {
+    width: 32px;
+    height: 34px;
+  }
+  .ov3empty svg {
+    display: none;
+  }
+  .ov3empty {
+    gap: 4px;
     font-size: 11px;
+  }
+  .ov3 aside {
+    padding: 5px 9px;
   }
 }
