@@ -1,0 +1,1 @@
+- [x] T001 FR-2001 FR-2002 FR-2003 SC-2001 `specs/200-flycam-large/spec.md` `specs/200-flycam-large/plan.md` `specs/200-flycam-large/tasks.md` `scripts/websfm/engine.js` `scripts/websfm/build.mjs` `scripts/websfm/resources.mjs` `apps/web/src/flycam/websfm.ts` `e2e/flycam.detect.mjs` `scripts/websfm/detection.test.mjs` | check: large batches

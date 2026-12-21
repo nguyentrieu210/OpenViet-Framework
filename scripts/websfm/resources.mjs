@@ -7,7 +7,20 @@ export function resourcePlugin() {
         if (!code.includes(from)) throw Error('WebSfM source changed: ' + id + ' / ' + from)
         code = code.replaceAll(from, to)
       }
-      if (id.endsWith('/stores/images/detection.js')) {
+      if (id.endsWith('/stores/images/ingest.js')) {
+        // The private, disposable project lives only as long as the iframe.
+        // Keep OPFS for feature sidecars and dense products, never duplicate JPEGs.
+        edit('if (persistImport) {\n        originalUrls.set',
+          'if (persistImport && !(globalThis.flyDetect && file.type === "image/jpeg")) {\n        originalUrls.set')
+        edit('thumbnails.requestThumbnail(item, { source: extra?.thumb ?? file })',
+          'if (!globalThis.flyDetect) thumbnails.requestThumbnail(item, { source: extra?.thumb ?? file })')
+      } else if (id.endsWith('/stores/images/detection.js')) {
+        // Pass a File handle to the worker. Fetching each object URL into a
+        // second Blob can exhaust the browser blob store on long flights.
+        edit('computeSourceOf(img),',
+          'globalThis.flyDetect && !img.computePyramid && !img.computeUrl && img.file?.type === "image/jpeg" && !globalThis.flyDetect.errors.has(img.name) ? img.file : computeSourceOf(img),')
+        edit('const concurrency = detectionConcurrency(pending, settings, POOL_SIZE, navigator.deviceMemory)',
+          'const concurrency = detectionConcurrency(pending, settings, globalThis.flyDetect ? Math.min(POOL_SIZE, globalThis.flyDetect.slots(pending)) : POOL_SIZE, navigator.deviceMemory)')
         edit("if (found) found.kpStatus = 'error'", "globalThis.flyDetect?.errors.set(img.name, String(err?.message ?? err)); if (found) found.kpStatus = 'error'")
         const drained = 'await Promise.all(Array.from({ length: concurrency }, drain))'
         edit(drained, drained + '\n    if (!stop()) await globalThis.flyDetect?.retry(pending, settings, detectOne, stop)')
@@ -45,6 +58,8 @@ export function readPool(reset=false) {
 }
 `
       } else if (id.endsWith('/workers/compute.worker.js')) {
+        edit('  let resp\n  try {\n    resp = await fetch(url)', '  let blob\n  if (url instanceof Blob) blob=url\n  else {\n  let resp\n  try {\n    resp = await fetch(url)')
+        edit('const blob = await resp.blob()', 'blob = await resp.blob()\n  }')
         edit('const { id, op, args } = e.data', `
           const { id, op, args } = e.data
           globalThis.flyLimit=e.data.limit || 1`)

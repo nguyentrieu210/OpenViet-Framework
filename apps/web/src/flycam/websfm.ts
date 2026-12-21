@@ -29,18 +29,19 @@ export async function websfm(
 
   try{
     signal.throwIfAborted();
-    notify({label:'Đang nạp WebSfM',percent:2});
+    notify({label:'Đang nạp WebSfM 200',percent:2});
     await new Promise<void>((resolve,reject)=>{
       const abort=()=>reject(signal.reason);
       signal.addEventListener('abort',abort,{once:true});
       frame.onload=()=>{signal.removeEventListener('abort',abort);resolve()};
       frame.onerror=()=>{signal.removeEventListener('abort',abort);reject(Error('Không tải được WebSfM. Vui lòng kiểm tra đường truyền.'))};
-      frame.src='/assets/websfm-192/run.html';
+      frame.src='/assets/websfm-192/run-200.html';
       document.body.append(frame);
     });
     signal.throwIfAborted();
-    const child=frame.contentWindow as Window & {runFlight?:Runtime};
-    if(!child.runFlight)throw Error('WebSfM chưa sẵn sàng.');
+    const child=frame.contentWindow as Window & {runFlight?:Runtime;flycamRevision?:number};
+    if(!child.runFlight || child.flycamRevision!==200)throw Error('Chưa nạp đúng lõi WebSfM 200. Mở lại Flycam trong tab mới.');
+    notify({label:'WebSfM 200 · Đã nạp lõi',percent:2});
     const data=await child.runFlight({
       names:photos.map(p=>p.name || p.file.name),
       files:photos.map((p,i)=>new File([p.file],String(i).padStart(8,'0')+'.jpg',{type:'image/jpeg',lastModified:p.file.lastModified})),
@@ -59,6 +60,9 @@ export async function websfm(
     return {rec,features,product,usedGpu:data.usedGpu,resources:data.resources};
   }catch(e){
     signal.throwIfAborted();
-    throw Error('WebSfM · '+String((e as Error)?.message || e).slice(0,300));
+    const detail=String((e as Error)?.message || e);
+    if(/storage is full|quotaexceeded|disk full|no space left/i.test(detail))
+      throw Error('WebSfM 200 · Không đủ dung lượng lưu tạm trên máy. Kiểm tra dung lượng ổ đĩa và bộ nhớ trang web trước khi chạy lại.');
+    throw Error('WebSfM 200 · '+detail.slice(0,300));
   }finally{frame.remove()}
 }
