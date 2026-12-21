@@ -1,0 +1,1 @@
+- [x] T001 FR-2061 FR-2062 SC-2061 `specs/206-overlay/spec.md` `specs/206-overlay/plan.md` `specs/206-overlay/tasks.md` `packages/workbench/src/gis/OverlayPanel.tsx` `packages/workbench/src/gis/overlay.worker.ts` `packages/workbench/src/gis/overlayPool.ts` `e2e/perf.mjs` | check: Chromium overlay parity

@@ -17,7 +17,7 @@ const server=createServer((req,res)=>{
   res.setHeader('Content-Type',url==='/'?'text/html':url.endsWith('.wasm')?'application/wasm':'text/javascript');
   try{
     if(url==='/')return res.end('<title>Perf</title>');
-    if(['/gpu','/gis/studioGpu','/visibility','/rayon'].includes(url))
+    if(['/gpu','/gis/studioGpu','/visibility','/rayon','/gis/overlayPool'].includes(url))
       return res.end(stripTypeScriptTypes(readFileSync('packages/workbench/src'+url+'.ts','utf8')));
     if(!/^\/(assets|perf203)\/[\w./-]+$/.test(url)||url.includes('..'))throw Error();
     res.end(readFileSync(dist+url));
@@ -79,6 +79,34 @@ try{
     check(clipped.count===3000,'polygon clip');
     report.digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await clipped.blob.arrayBuffer()))).join('.');
     polygons.terminate();
+    if(isolated){
+      const {lanes,combineParts}=await import('/gis/overlayPool');
+      check(lanes(3,true,'Polygon',30000,20,4,8)===1&&lanes(0,false,'Polygon',30000,1,4,8)===1,'whole-layer routing');
+      async function bench(laneCount,fields,op){
+        const start=now(),ws=Array.from({length:laneCount},()=>new Worker(overlay,{type:'module'}));
+        for(let k=0;k<26;k++){
+          const rows=Array.from({length:500},(_,j)=>{
+            const x=j%100;
+            return {type:'Polygon',coordinates:[[[x,0],[x+.9,0],[x+.9,2],[x,2],[x,0]]]};
+          });
+          const attributes=fields?rows.map((_,i)=>({id:'FID'+(k*500+i),properties:{}})):undefined;
+          await call(ws[Math.floor(k*500/Math.ceil(13000/laneCount))],{side:0,rows,attributes,measure:laneCount>1});
+        }
+        const masks=Array.from({length:40},(_,i)=>({type:'Polygon',coordinates:[[[0,i/20],[50,i/20],[50,i/20+.03],[0,i/20+.03],[0,i/20]]]}));
+        const attributes=fields?masks.map((_,i)=>({id:'mask'+i,properties:{}})):undefined;
+        await Promise.all(ws.map(w=>call(w,{side:1,rows:masks,attributes})));
+        const out=combineParts(await Promise.all(ws.map(async w=>(await call(w,{op,fields})).result)));
+        const ms=now()-start;
+        ws.forEach(w=>w.terminate());
+        check(out.count===6500,'mask result count');
+        return {ms,digest:String(new Uint8Array(await crypto.subtle.digest('SHA-256',await out.blob.arrayBuffer())))};
+      }
+      for(const fields of [undefined,[{id:'a_fid',side:0}]]){
+        const single=await bench(1,fields,0),pool=await bench(lanes(0,!!fields,'Polygon',13000,40,4,8),fields,0);
+        check(single.digest===pool.digest,'pool order / attributes');
+        report[fields?'attributeClip':'maskClip']=[single.ms,pool.ms];
+      }
+    }
     const {visibility}=await import('/visibility');
     const boxes=Array.from({length:32768},(_,i)=>({x:i,y:0,z:0,X:i+1,Y:1,Z:1}));
     const planes=[[1,0,0,-1000],[-1,0,0,26000],[0,1,0,1],[0,-1,0,1],[0,0,1,1],[0,0,-1,1]];

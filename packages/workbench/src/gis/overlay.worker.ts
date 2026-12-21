@@ -62,7 +62,7 @@ function finish(k:Kernel,op:number,fields?:Column[]){
 }
 self.onmessage=async({data})=>{
   try{
-    if(!kernel&&data.rows?.length>=256){
+    if(!kernel&&data.threads>1&&data.rows?.length>=256){
       const mod=await parallel(data.threads).catch(()=>undefined);
       if(mod)kernel=mod.raw as Kernel;
     }
@@ -73,12 +73,19 @@ self.onmessage=async({data})=>{
       kernel=instance.exports as unknown as Kernel;
     }
     if(data.rows){
+      const before=sourceBytes;
       if(data.attributes){
         sourceBytes+=encoder.encode(JSON.stringify(data.attributes)).length;
         if(sourceBytes>64*1024*1024)throw Error('Thuộc tính nguồn vượt 64 MiB.');
         sources.push(...data.attributes);
       }
-      append(kernel,data.rows,data.side);self.postMessage({ack:true});
+      append(kernel,data.rows,data.side);
+      function vertices(c:unknown):number{
+        if(!Array.isArray(c))return 0;
+        return typeof c[0]==='number'?1:c.reduce<number>((n,p)=>n+vertices(p),0);
+      }
+      const n=data.measure?data.rows.reduce((sum:number,g:GisGeometry)=>sum+vertices(g.coordinates),0):0;
+      self.postMessage({ack:true,vertices:n,bytes:data.measure?sourceBytes-before:0});
     }
     else self.postMessage({result:finish(kernel,data.op,data.fields)});
   }catch(error){

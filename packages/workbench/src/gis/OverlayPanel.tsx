@@ -1,3 +1,4 @@
+import {lanes,combineParts} from './overlayPool';
 import {reserve} from '../perf';
 import {useRef,useState,useEffect} from 'react';
 import {useGis} from './projectModel';
@@ -54,9 +55,9 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
     if(task.current||pending)return;
     const c=new AbortController(),signal=c.signal;
     task.current=c;report('Đang kiểm tra quyền và phiên bản…');warn('');
-    let worker:Worker|undefined;
-    const heavy=(a.featureCount??0)>=12000&&!a.geometryType.endsWith('Point');
-    const lease=reserve('overlay',heavy?4:1);
+    const workers:Worker[]=[];
+    const requested=lanes(op,keep,a.geometryType,a.featureCount??0,b.featureCount??0,4,(navigator as Navigator & {deviceMemory?:number}).deviceMemory??4);
+    const lease=reserve('overlay',requested);
     try{
       if(download&&result){
         await verifyLayers(m.gis,m.scope,[a,b],signal);
@@ -68,9 +69,9 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
         return;
       }
       reset();
-      const w=new Worker(new URL('./overlay.worker.ts',import.meta.url),{type:'module'});
-      worker=w;
-      const request=(message:unknown)=>new Promise<Output>((resolve,reject)=>{
+      for(let i=0;i<lease.threads;i++)workers.push(new Worker(new URL('./overlay.worker.ts',import.meta.url),{type:'module'}));
+      let vertices=0,bytes=0,offset=0;
+      const request=(w:Worker,message:unknown)=>new Promise<Output>((resolve,reject)=>{
         signal.throwIfAborted();
         const timer=setTimeout(()=>fail('Quá thời gian xử lý. Dùng PostGIS cho lớp này.'),180000);
         const aborted=()=>fail('Đã hủy.');
@@ -81,18 +82,32 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
         w.onmessage=({data})=>{
           if(data.progress){report(data.progress);return}
           if(data.error){fail(data.error);return}
+          if(data.ack){
+            vertices+=data.vertices;bytes+=data.bytes;
+            if(vertices>1200000||bytes>64*1024*1024){fail('Vượt ngân sách dữ liệu. Dùng PostGIS.');return}
+          }
           clear();resolve(data.result);
         };
-        w.postMessage({...message as object,threads:lease.threads});
+        w.postMessage(message);
       });
-      const empty=await pages(m.gis,m.scope,[a,b],signal,async(side,rows,attributes)=>{await request({side,rows,attributes:keep?attributes:undefined})},report);
+      const span=Math.ceil((a.featureCount||1)/workers.length);
+      const empty=await pages(m.gis,m.scope,[a,b],signal,async(side,rows,attributes)=>{
+        const payload={side,rows,attributes:keep?attributes:undefined,measure:workers.length>1};
+        if(side===1){
+          await Promise.all(workers.map((w,i)=>request(w,{...payload,measure:payload.measure&&i===0})));
+        }else{
+          const index=Math.min(workers.length-1,Math.floor(offset/span));
+          offset+=rows.length;
+          await request(workers[index],payload);
+        }
+      },report);
       report('Đang lập chỉ mục và chồng lớp…');
-      const output=await request({op,fields:keep?columns([a,b],op):undefined});
+      const output=combineParts(await Promise.all(workers.map(w=>request(w,{op,fields:keep?columns([a,b],op):undefined}))));
       await verifyLayers(m.gis,m.scope,[a,b],signal);
       signal.throwIfAborted();
       save({...output,empty});
     }catch(e){if(!signal.aborted){save(undefined);warn(e instanceof Error?e.message:'Không xử lý được dữ liệu.')}}
-    finally{lease.release();worker?.terminate();if(task.current===c){task.current=null;report('')}}
+    finally{lease.release();workers.forEach(w=>w.terminate());if(task.current===c){task.current=null;report('')}}
   }
   const option=(l:GisLayer)=><option key={l.id} value={l.id}>{l.name} · {l.featureCount??'?'} bản ghi</option>;
   return <section aria-label="Chồng lớp lớn" style={{display:'grid',gap:12}}>
