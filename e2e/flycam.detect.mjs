@@ -20,10 +20,10 @@ try {
     if(largeBatch)page.on('console',m=>console.log(m.text().slice(0,140)))
     const out=await page.evaluate(async ({size,blank,largeBatch})=>{
       const frame=document.createElement('iframe')
-      frame.src='/assets/websfm-192/run-203.html'
+      frame.src='/assets/websfm-192/run-204.html'
       await new Promise(r=>{frame.onload=r;document.body.append(frame)})
       const w=frame.contentWindow, post=w.Worker.prototype.postMessage
-      if(w.flycamRevision!==203)throw Error('Stale engine')
+      if(w.flycamRevision!==204)throw Error('Stale engine')
       let calls=0, direct=0, injected=false
       w.Worker.prototype.postMessage=function(data,...rest){
         if(data?.op==='detect'){

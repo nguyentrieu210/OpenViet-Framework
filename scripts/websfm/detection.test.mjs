@@ -56,3 +56,25 @@ test('app and isolated runtime use the same revision and hashed engine entry',()
   assert.ok(read('./build.mjs').includes('run-'+rev+'.html'))
   assert.ok(read('./build.mjs').includes('engine-[hash].js'))
 })
+
+import { installUnitCache } from './resources.mjs'
+test('without autosave, no storage or cache-key work is requested',async()=>{
+  const worker={}
+  Function('globalThis','('+installUnitCache.toString()+')()')(worker)
+  let calls=0
+  const read=()=>worker.flyMemo('bundle',()=>assert.fail('no hashing'),()=>++calls)
+  assert.equal(await read(),1)
+  assert.equal(await read(),2)
+})
+
+test('failed storage never substitutes a stale solve or skips computation',async()=>{
+  const worker={flyScope:{step:'sparse',job:'test',token:'scope',revision:'new'}}
+  const events=[]
+  Function('globalThis','self','indexedDB','('+installUnitCache.toString()+')()')(
+    worker,{postMessage:event=>events.push(event.flyPart.status)},{open(){throw Error('unavailable')}},
+  )
+  let calls=0
+  const result=await worker.flyMemo('bundle',[1,2],()=>++calls)
+  assert.equal(result,1)
+  assert.deepEqual(events,['failed'])
+})

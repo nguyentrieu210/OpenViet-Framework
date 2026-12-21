@@ -855,6 +855,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
         input.snapshot,
         abort.signal,
         (update) => {
+          if (/^(Đã lưu · |Dùng lại · |Đã đóng gói |Dùng lại cloud[.])/.test(update.label)) {
+            lastStage = update.label;
+          }
           if (update.label.startsWith('Đã lưu bước · ') || update.label.startsWith('Đã khôi phục đến ')) {
             lastStage = update.label;
             note(lastStage);
