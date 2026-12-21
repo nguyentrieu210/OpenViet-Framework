@@ -51,6 +51,8 @@ export function overlapOffsets(
   qa: Uint8Array,
   sums: Float32Array,
 ) {
+  // Borrow the residual byte until the corrected atlas is ready.
+  for (let i = 1; i < qa.length; i += 3) qa[i] = 0;
   const offsets = layers.map(() => [0, 0, 0]);
   const bins = new Uint32Array(3 * 129);
   for (let pass = 0; pass < 5; pass++) {
@@ -60,6 +62,9 @@ export function overlapOffsets(
         if (!l.s[j] || !l.uv[j]) continue;
         const i = 3 * ((l.y + Math.floor(j / l.w)) * columns + l.x + (j % l.w));
         if (qa[i] < 2 || qa[i] === 255) continue;
+        const p = l.uv[j], r = p & 255, g = (p >>> 8) & 255, b = (p >>> 16) & 255;
+        if (Math.min(r, g, b) < 8 || Math.max(r, g, b) > 247) continue;
+        if (!pass) qa[i + 1]++;
         for (let k = 0; k < 3; k++) sums[i + k] += ((l.uv[j] >>> (8 * k)) & 255) + offsets[a][k];
       }
     }
@@ -74,9 +79,9 @@ export function overlapOffsets(
         const pixel = l.uv[j];
         const low = Math.min(pixel & 255, (pixel >>> 8) & 255, (pixel >>> 16) & 255);
         const high = Math.max(pixel & 255, (pixel >>> 8) & 255, (pixel >>> 16) & 255);
-        if (low < 8 || high > 247) continue;
+        if (qa[i + 1] < 2 || low < 8 || high > 247) continue;
         for (let k = 0; k < 3; k++) {
-          const delta = sums[i + k] / qa[i] - ((pixel >>> (8 * k)) & 255) - offsets[a][k];
+          const delta = sums[i + k] / qa[i + 1] - ((pixel >>> (8 * k)) & 255) - offsets[a][k];
           bins[k * 129 + 64 + Math.max(-64, Math.min(64, Math.round(delta * 2)))]++;
         }
         count++;
@@ -100,5 +105,11 @@ export function overlapOffsets(
     }
     if (change < 0.4) break;
   }
+  for (let i = 1; i < qa.length; i += 3) qa[i] = 0;
   return offsets;
+}
+
+// Centre is already corrected. Correct the surround before splitting frequencies.
+export function lowBand(center: number, surround: number, offset: number) {
+  return (center + (offset ? exposure(surround, offset) : surround)) * 0.5;
 }

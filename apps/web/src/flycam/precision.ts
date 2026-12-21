@@ -1,4 +1,4 @@
-import { overlapOffsets } from './radiometry';
+import { exposure, overlapOffsets } from './radiometry';
 import { atlasEngine } from './atlas';
 export type Layer = { x: number; y: number; w: number; s: Float32Array; uv: Uint32Array };
 export type Field = { layers: Layer[]; heights?: Float32Array };
@@ -167,7 +167,7 @@ export async function refine(
         for (let j = 0; j < l.s.length; j++)
           if (l.s[j]) {
             const i = index(l, j);
-            if (qa[i] === 255) continue;
+            if (qa[i] === 255 || !l.uv[j]) continue;
             qa[i]++;
             for (let k = 0; k < 3; k++) sum[i + k] += (l.uv[j] >>> (8 * k)) & 255;
             qa[i + 2] = Math.max(qa[i + 2], l.uv[j] >>> 24);
@@ -179,16 +179,30 @@ export async function refine(
   } finally {
     engine.close();
   }
-  const offsets = field.layers.map((l) => {
+  // Evaluate seam costs in the same colour space as the final renderer.
+  const balanced = graph ? overlapOffsets(field.layers, w, qa, sum) : undefined;
+  if (balanced) {
+    sum.fill(0);
+    for (const [a, l] of field.layers.entries())
+      for (let j = 0; j < l.s.length; j++) {
+        if (!l.s[j] || !l.uv[j]) continue;
+        const i = index(l, j);
+        if (qa[i] < 2 || qa[i] === 255) continue;
+        for (let k = 0; k < 3; k++)
+          sum[i + k] += exposure((l.uv[j] >>> (8 * k)) & 255, balanced[a][k]);
+      }
+  }
+  const offsets = field.layers.map((l, a) => {
     const delta = [0, 0, 0];
     let count = 0;
     for (let j = 0; j < l.s.length; j++)
       if (l.s[j] && l.uv[j]) {
         const i = index(l, j);
-        if (qa[i] < 2) continue;
+        if (qa[i] < 2 || qa[i] === 255) continue;
         let diff = 0;
         for (let k = 0; k < 3; k++) {
-          const d = sum[i + k] / qa[i] - ((l.uv[j] >>> (8 * k)) & 255);
+          const raw = (l.uv[j] >>> (8 * k)) & 255;
+          const d = sum[i + k] / qa[i] - (balanced ? exposure(raw, balanced[a][k]) : raw);
           diff += Math.abs(d);
           delta[k] += Math.max(-12, Math.min(12, d)) * (graph && Math.abs(d) > 36 ? 0.15 : 1);
         }
@@ -206,7 +220,7 @@ export async function refine(
     return delta.map((d) => (count < 64 ? 0 : Math.max(-5, Math.min(5, d / count))));
   });
   if (graph) expand(labels, w, field, qa);
-  return { qa, offsets: graph ? overlapOffsets(field.layers, w, qa, sum) : offsets, stats: engine.stats() };
+  return { qa, offsets: balanced ?? offsets, stats: engine.stats() };
 }
 
 // Local signed area factor relative to a flat patch. Test the actual selected
@@ -282,11 +296,13 @@ export function limitRays(
     const height = z[y * w + x];
     if (height === -9999) continue;
     // The input is already bounded at 0.42 on both axes.
-    const cap = (0.46 * Math.max(0, c - height - 0.42 * (span + 2 * gsd))) / (dx + dy + span + 2 * gsd);
+    // Allow at most 30% local area change. Cover the 7x7 feather kernel
+    // and one extra block for interpolation of the label weights.
+    const cap = (0.30 * Math.max(0, c - height - 0.42 * (9 * span + 2 * gsd))) / (dx + dy + 9 * span + 2 * gsd);
     if (cap >= 0.42) continue;
     needed = true;
-    for (let row = Math.max(0, v - 1); row <= Math.min(v + 1, labels.length / columns - 1); row++)
-      for (let col = Math.max(0, u - 1); col <= Math.min(u + 1, columns - 1); col++) {
+    for (let row = Math.max(0, v - 4); row <= Math.min(v + 4, labels.length / columns - 1); row++)
+      for (let col = Math.max(0, u - 4); col <= Math.min(u + 4, columns - 1); col++) {
         const j = row * columns + col;
         caps[j] = Math.min(caps[j], cap);
       }
