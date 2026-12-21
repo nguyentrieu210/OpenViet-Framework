@@ -2,20 +2,10 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import {
   DockviewReact,
   type DockviewApi,
-  type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from 'dockview-react';
-import { IconClose } from '@arco-design/web-react/icon';
-import {
-  clearPersistedLayout,
-  loadPersistedLayout,
-  savePersistedLayout,
-  ToolIcon,
-  type Glyph,
-} from '@openviet-framework/workbench/gis/map';
+import type { Glyph } from '@openviet-framework/workbench/gis/map';
 
-// One Dockview, the same one the Framework and GIS use. Documents sit in the centre,
-// panes dock left and below like a photogrammetry desktop.
 export const panes = {
   workspace: ['Không gian làm việc', 'list'],
   reference: ['Tham chiếu', 'table'],
@@ -30,39 +20,15 @@ export const panes = {
 export type Pane = keyof typeof panes;
 export const documents: Pane[] = ['photo', 'model', 'ortho', 'dem'];
 const left: Pane[] = ['workspace', 'reference'];
-const logs: Pane[] = ['console', 'export'];
-const known = new Set(Object.keys(panes));
-const LAYOUT = 'flycam-1';
-
-type Slots = Partial<Record<Pane, ReactNode>> & { titles?: Partial<Record<Pane, string>> };
+const bottom: Pane[] = ['photos', 'console', 'export'];
+type Slots = Partial<Record<Pane, ReactNode>>;
 const views = createContext<Slots>({});
 
 function Panel({ api }: IDockviewPanelProps) {
   const slots = useContext(views);
   return (
-    <div className="fly-slot" data-pane={api.id}>
+    <div className="fly-slot" data-pane={api.id} role="region" aria-label={panes[api.id as Pane][0]}>
       {slots[api.id as Pane]}
-    </div>
-  );
-}
-function Tab({ api }: IDockviewPanelHeaderProps) {
-  const id = api.id as Pane;
-  const name = useContext(views).titles?.[id] ?? panes[id][0];
-  return (
-    <div className="ovf-dock-tab fly-tab" title={name}>
-      <ToolIcon name={panes[id][1]} />
-      <span>{name}</span>
-      <button
-        type="button"
-        aria-label={'Đóng ' + name}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          api.close();
-        }}
-      >
-        <IconClose />
-      </button>
     </div>
   );
 }
@@ -70,75 +36,46 @@ const registry = Object.fromEntries(Object.keys(panes).map((id) => [id, Panel]))
 // Screen-reader layout announcements in Vietnamese; Dockview ships English only.
 const messages = { panelOpened: (t: string) => 'Đã mở ' + t, panelClosed: (t: string) => 'Đã đóng ' + t };
 
-type Direction = 'within' | 'left' | 'right' | 'below' | 'above';
+// The three permanent panels anchor their groups. Secondary views share their space.
 function show(api: DockviewApi, id: Pane, inactive = false) {
   const old = api.getPanel(id);
   if (old) {
     if (!inactive) old.api.setActive();
     return;
   }
-  const first = (ids: Pane[]) => ids.find((p) => api.getPanel(p));
-  const family = [documents, left, ['photos'] as Pane[], logs].find((g) => g.includes(id))!;
-  const docs = first(documents);
-  // Each pane returns to its own dock area: documents centre, tree and reference left,
-  // photos bottom, log and export bottom right.
-  const near = (ref: Pane | undefined, direction: Direction) => (ref ? { referencePanel: ref, direction } : undefined);
-  const position =
-    near(first(family), 'within') ??
-    (documents.includes(id)
-      ? near(first(left), 'right') ?? near(first(['photos', ...logs]), 'above')
-      : left.includes(id)
-        ? near(docs, 'left')
-        : id === 'photos'
-          ? near(first(logs), 'left') ?? near(docs, 'below')
-          : near(first(['photos']), 'right') ?? near(docs, 'below'));
-  const bottom = !first(family) && !documents.includes(id) && !left.includes(id);
-  api.addPanel({
+  const anchor = left.includes(id) ? 'workspace' : bottom.includes(id) ? 'photos' : 'photo';
+  const panel = api.addPanel({
     id,
     component: id,
     title: panes[id][0],
     renderer: 'always',
     inactive,
-    position,
-    initialWidth: first(family) ? undefined : left.includes(id) ? 360 : logs.includes(id) ? Math.round(api.width * 0.4) : undefined,
-    initialHeight: bottom && position?.direction === 'below' ? 236 : undefined,
+    position: id === 'photo' ? undefined
+      : id === 'workspace' ? { referencePanel: 'photo', direction: 'left' }
+      : id === 'photos' ? { referencePanel: 'photo', direction: 'below' }
+      : { referencePanel: anchor, direction: 'within' },
+    initialWidth: id === 'workspace' ? 310 : undefined,
+    initialHeight: id === 'photos' ? 180 : undefined,
     minimumWidth: documents.includes(id) ? 320 : 220,
-    minimumHeight: 120,
+    minimumHeight: 100,
   });
+  panel.group.header.hidden = true;
 }
 function build(dock: DockviewApi) {
   dock.clear();
   show(dock, 'photo');
   show(dock, 'workspace');
-  show(dock, 'reference', true);
   show(dock, 'photos');
-  show(dock, 'console', true);
   dock.getPanel('photo')?.api.setActive();
 }
 
-export function useFlySpace(owner: string, products: Pane[]) {
+export function useFlySpace(products: Pane[]) {
   const [api, setApi] = useState<DockviewApi>();
   const [opened, setOpened] = useState<string[]>([]);
   const [active, setActive] = useState<string>();
-  const fresh = useRef(false);
+  const fresh = useRef(true);
   function ready({ api: dock }: { api: DockviewApi }) {
-    const saved = loadPersistedLayout(LAYOUT, owner, known);
-    if (
-      saved &&
-      !saved.popoutGroups?.length &&
-      !saved.floatingGroups?.length &&
-      Object.entries(saved.panels).every(([key, p]) => key === p.id && p.contentComponent === key)
-    ) {
-      try {
-        dock.fromJSON(saved);
-      } catch {
-        dock.clear();
-      }
-    }
-    if (!dock.panels.length) {
-      build(dock);
-      fresh.current = true;
-    }
+    build(dock);
     setApi(dock);
   }
   // Product documents exist only while their product does.
@@ -154,24 +91,17 @@ export function useFlySpace(owner: string, products: Pane[]) {
   }, [api, key]);
   useEffect(() => {
     if (!api) return;
-    let timer: number | undefined;
-    const persist = () => {
-      if (api.width > 0 && api.height > 0 && api.panels.length) savePersistedLayout(LAYOUT, owner, api.toJSON());
-    };
     const refresh = () => {
-      const ids = api.panels.map((p) => p.id);
+      const ids = api.panels.filter((p) => p.api.isVisible).map((p) => p.id);
       setOpened((old) => (old.join() === ids.join() ? old : ids));
-      setActive(documents.find((d) => api.getPanel(d)?.api.isVisible && api.getPanel(d)?.group === api.activeGroup) ?? documents.find((d) => api.getPanel(d)?.api.isVisible));
-      window.clearTimeout(timer);
-      timer = window.setTimeout(persist, 200);
+      setActive(documents.find((d) => ids.includes(d)));
     };
     // A hidden or animating host can report no size while the default layout is built.
     const fit = () => {
       if (!fresh.current || api.width < 600 || api.height < 300) return;
       fresh.current = false;
-      api.getPanel('workspace')?.api.setSize({ width: Math.round(Math.min(420, Math.max(330, api.width * 0.24))) });
-      api.getPanel('photos')?.api.setSize({ height: Math.round(Math.min(300, Math.max(210, api.height * 0.3))) });
-      api.getPanel('console')?.api.setSize({ width: Math.round(api.width * 0.34) });
+      api.getPanel('workspace')?.api.setSize({ width: Math.round(Math.min(360, Math.max(260, api.width * 0.22))) });
+      api.getPanel('photos')?.api.setSize({ height: Math.round(Math.min(220, Math.max(140, api.height * 0.24))) });
     };
     fit();
     refresh();
@@ -182,25 +112,21 @@ export function useFlySpace(owner: string, products: Pane[]) {
       api.onDidRemovePanel(refresh),
       api.onDidActivePanelChange(refresh),
     ];
-    window.addEventListener('pagehide', persist);
-    return () => {
-      subs.forEach((s) => s.dispose());
-      window.clearTimeout(timer);
-      window.removeEventListener('pagehide', persist);
-    };
-  }, [api, owner]);
+    return () => subs.forEach((s) => s.dispose());
+  }, [api]);
   return {
     ready,
     active,
     has: (id: Pane) => opened.includes(id),
     open: (id: Pane) => api && show(api, id),
-    toggle: (id: Pane) => (api?.getPanel(id) ? api.getPanel(id)!.api.close() : api && show(api, id)),
+    toggle: (id: Pane) => {
+      if (!api) return;
+      const fallback = left.includes(id) ? 'workspace' : 'photos';
+      show(api, api.getPanel(id)?.api.isVisible ? fallback : id);
+    },
     reset: () => {
       if (!api) return;
-      clearPersistedLayout(LAYOUT, owner);
-      build(api);
-      fresh.current = true;
-      for (const id of products) show(api, id, true);
+      for (const id of ['workspace', 'photos', 'photo'] as Pane[]) show(api, id);
     },
   };
 }
@@ -215,7 +141,8 @@ export function FlySpace({ slots, space }: { slots: Slots; space: Space }) {
           onReady={space.ready}
           disableFloatingGroups
           components={registry}
-          defaultTabComponent={Tab}
+          disableDnd
+          locked
           messages={messages}
         />
       </div>

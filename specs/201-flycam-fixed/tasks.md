@@ -1,0 +1,1 @@
+- [x] T001 FR-2011 FR-2012 SC-2011 `specs/201-flycam-fixed/spec.md` `specs/201-flycam-fixed/plan.md` `specs/201-flycam-fixed/tasks.md` `apps/web/src/flycam/FlySpace.tsx` `apps/web/src/flycam/HostedFlycam.tsx` `e2e/flycam.fixed.mjs` | check: fixed layout
