@@ -1,0 +1,2 @@
+- [x] T001 FR-1981 SC-1981 `specs/198-flycam-workers/spec.md` `specs/198-flycam-workers/plan.md` `specs/198-flycam-workers/tasks.md` `deploy/prod/Caddyfile` `deploy/prod/flycam-isolation.conf` `scripts/verify-flycam-workers.mjs` | check: worker paths
+- [x] T002 FR-1982 SC-1981 `apps/web/vite.config.ts` | check: version worker names

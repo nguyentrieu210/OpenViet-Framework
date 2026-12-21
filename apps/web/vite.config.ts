@@ -4,7 +4,17 @@ import { defineConfig } from 'vite';
 const apiProxy = process.env.OVF_API_PROXY || 'http://127.0.0.1:8080';
 
 export default defineConfig(({ mode }) => ({
-  worker: { format: 'es' },
+  worker: {
+    format: 'es',
+    rollupOptions: {
+      output: {
+        // Old immutable responses lack the embedder policy required by Rayon.
+        entryFileNames: chunk => chunk.facadeModuleId?.includes('/src/flycam/')
+          ? 'assets/[name]-coep1-[hash].js'
+          : 'assets/[name]-[hash].js',
+      },
+    },
+  },
   plugins: [{
     name: 'openviet-product',
     generateBundle(){
