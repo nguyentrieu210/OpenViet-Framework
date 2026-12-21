@@ -35,3 +35,24 @@ test('report count, original names and reason without object URLs',()=>{
   assert.doesNotMatch(detectionReason(rows[1],'bad blob:https://example.test/id'),/blob|example/)
   assert.match(detectionReason(rows[2]),/không tìm thấy điểm/)
 })
+
+import { readFileSync } from 'node:fs'
+import { resourcePlugin } from './resources.mjs'
+test('transient JPEG import skips the second original and thumbnail only in the Flycam session',()=>{
+  const src = 'if (persistImport) {\n        originalUrls.set(1,2)\n}\nthumbnails.requestThumbnail(item, { source: extra?.thumb ?? file })'
+  const {code}=resourcePlugin().transform(src,'/src/stores/images/ingest.js')
+  const run=new Function('globalThis','file','persistImport','originalUrls','thumbnails','item','extra',code)
+  for(const [active,type,expected] of [[true,'image/jpeg',[]],[false,'image/jpeg',['save','thumb']],[true,'image/tiff',['save']]]){
+    const seen=[]
+    run({flyDetect:active},{type},true,{set:()=>seen.push('save')},{requestThumbnail:()=>seen.push('thumb')},{},null)
+    assert.deepEqual(seen,expected)
+  }
+})
+test('app and isolated runtime use the same revision and hashed engine entry',()=>{
+  const read=f=>readFileSync(new URL(f,import.meta.url),'utf8')
+  const app=read('../../apps/web/src/flycam/websfm.ts')
+  const rev=read('./engine.js').match(/window.flycamRevision=(\d+)/)[1]
+  assert.ok(app.includes('run-'+rev+'.html')&&app.includes('child.flycamRevision!=='+rev))
+  assert.ok(read('./build.mjs').includes('run-'+rev+'.html'))
+  assert.ok(read('./build.mjs').includes('engine-[hash].js'))
+})

@@ -120,6 +120,7 @@ async function products(recon,images,epsg,signal,ram){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
+window.flycamRevision=200
 window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
@@ -144,6 +145,13 @@ window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,ful
     name:i=>names[i]||files[i]?.name||'Ảnh không rõ tên',
     reopen:i=>{const url=URL.createObjectURL(files[i]);urls.push(url);return url},
     reset:()=>releaseIdleWorkers(),
+    slots:pending=>{
+      // Reserve room for a full-resolution browser decode, RGBA copies,
+      // worker heap and transient buffers in addition to the SIFT pyramid.
+      const pixels=pending.reduce((n,im)=>Math.max(n,(im.meta?.width||0)*(im.meta?.height||0)),0)
+      if(pixels<12000000)return Infinity
+      return Math.max(1,Math.floor(settings.memBudgetGb.value*0.65*2**30/(pixels*16+512*2**20)))
+    },
     progress:label=>{current.label=label;sample()},
     retry:(...args)=>retryDetection(...args,detection),
   }
@@ -177,7 +185,15 @@ window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,ful
     await projects.loadIndex()
     await projects.createProject('OpenViet Flycam','aerial','EPSG:'+epsg)
     id=projects.currentProjectId
-    await images.addImages(structuredClone(files))
+    // No unbounded metadata probes on large camera files.
+    for(let i=0; i<files.length; i+=8){
+      signal.throwIfAborted()
+      await images.addImages(structuredClone(files.slice(i,i+8)))
+      const count=images.images.length
+      notify({label:'WebSfM 200 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+      const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
+      if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
+    }
     const until=performance.now()+300000
     while(!images.images.every(i=>i.meta||i.previewFailed)){
       signal.throwIfAborted()
