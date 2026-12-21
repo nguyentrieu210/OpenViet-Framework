@@ -1,3 +1,4 @@
+import { readPool, depthBackend, releaseIdleWorkers } from './src/workers/computeClient.js'
 // Adapter to Felix Dahle's WebSfM 1.1.1 (MIT). Runs in a fresh same-origin frame per job.
 import {createPinia,setActivePinia} from 'pinia'
 import {useProjectsStore} from './src/stores/useProjectsStore.js'
@@ -131,14 +132,32 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
   const settings=useComputeSettings()
   const {onLog,takePending}=useLog()
   let usedGpu=false
-  onLog(()=>{for(const e of takePending())if(/backend = webgpu/i.test(e.message))usedGpu=true})
+  onLog(()=>{takePending()})
   const stop=()=>host.pipeline.cancelRun()
   signal.addEventListener('abort',stop)
-  let id
+  let id, timer, current
+  const resources = []
+  const sample = () => {
+    if (!current || signal.aborted) return
+    const m = readPool()
+    current.workers = Math.max(current.workers, m.peak)
+    current.rayon = Math.max(current.rayon, m.peakRayon)
+    current.wasm = Math.max(current.wasm, m.peakBytes)
+    current.submits = m.submits - current.before
+    current.adapter = m.adapter
+    notify({label: current.label, percent: current.percent, meter: {
+      ...m, budget:settings.memBudgetGb.value, isolated: globalThis.crossOriginIsolated === true,
+      submits: current.submits, gpu,
+    }})
+  }
   try{
     settings.setMemBudgetGb(ram)
     settings.setUseGpu(gpu)
-    settings.setWorkerCount(threads)
+    // Reserve at least 256 MiB per concurrent heavy worker. Dense and feature
+    // stages also apply their own image-size and buffer limits.
+    settings.setWorkerCount(Math.max(1, Math.min(threads||navigator.hardwareConcurrency||4, Math.floor(settings.memBudgetGb.value*4))))
+    // Overlap adapter/device startup with metadata decoding. No GPU work in CPU mode.
+    const ready = gpu && navigator.gpu ? depthBackend(0).catch(()=>null) : null
     await projects.loadIndex()
     await projects.createProject('OpenViet Flycam','aerial','EPSG:'+epsg)
     id=projects.currentProjectId
@@ -150,13 +169,28 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
       await new Promise(r=>setTimeout(r,50))
     }
     if(images.images.length!==files.length||images.images.some(i=>i.previewFailed))throw Error('Không đọc đủ ảnh')
+    const backend=await ready
+    // Software WebGPU competes with Rayon for the same CPU. Avoid running
+    // matching and PatchMatch through a CPU rasterizer in automatic mode.
+    if(!backend?.gpu || readPool().adapter==='software') settings.setUseGpu(false)
+    timer=setInterval(sample,400)
     let sparse
     for(const [step,percent,label] of [['detect',6,'Tìm điểm'],['match',22,'Ghép điểm'],['sparse',40,'Bình sai'],['depth',70,'Tính độ sâu'],['dense',80,'Hợp nhất điểm'],['dem',85,'Dựng DSM'],['ortho',86,'Ghép Ortho'],['mesh',94,'Dựng lưới 3D']]){
       signal.throwIfAborted()
-      notify({label:'WebSfM · '+label,percent})
+      // Descriptor caches are disposable after matching. Retain worker 0
+      // for the GPU device, free other heaps before large depth allocations.
+      if(step==='sparse') releaseIdleWorkers({keep:settings.useGpu.value ? [0] : []})
+      const before=readPool(true).submits
+      current={step,label:'WebSfM · '+label,percent,before,workers:0,rayon:0,wasm:0,submits:0}
+      sample()
       const r=await api.run('run_'+step,{})
       signal.throwIfAborted()
       if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
+      sample()
+      const {workers,rayon,wasm,submits,adapter}=current
+      resources.push({step,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
+      if(step==='match') usedGpu=submits>0
+      current=null
       stage(step)
       if(step==='sparse'){
         sparse=sparseModel(recon.mainSparseCloud,images.images)
@@ -165,8 +199,9 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
     }
     signal.throwIfAborted()
     const product=full?await products(recon,images.images,epsg,signal,ram):undefined
-    return {...sparse,product,usedGpu}
+    return {...sparse,product,usedGpu,resources}
   }finally{
+    clearInterval(timer)
     signal.removeEventListener('abort',stop)
     if(id){await flushPersistence();await projects.deleteProjectById(id)}
   }

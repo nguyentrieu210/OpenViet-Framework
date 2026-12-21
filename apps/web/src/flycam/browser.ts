@@ -202,6 +202,7 @@ async function align(
     camera: rec.camera,
     originalSide: Math.max(width, height) as number | undefined,
     summary: {
+      resources: output.resources,
       registered: cameras.length,
       cameras,
       total: photos.length,

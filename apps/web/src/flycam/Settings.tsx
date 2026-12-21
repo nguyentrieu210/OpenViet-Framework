@@ -189,7 +189,7 @@ export function Settings({
             </strong>
             <small>
               Ngân sách tối đa {resources.threads} luồng · {resources.ram} GiB. Mỗi bước tự giảm theo kích thước ảnh.
-              Trình duyệt có thể ẩn RAM thật.
+              Trình duyệt có thể ẩn RAM thật. {globalThis.crossOriginIsolated ? 'Có bộ nhớ dùng chung.' : <a href="/app?app=openviet_flycam" target="_blank" rel="noopener">Mở tab Flycam hỗ trợ Rayon</a>}
             </small>
             <button type="button" onClick={() => update({ ...webDefaults(), accelerator: 'auto' })}>
               Tự nhận lại cấu hình

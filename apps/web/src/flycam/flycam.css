@@ -1102,3 +1102,16 @@
   width: min(320px, calc(100vw - 24px));
 }
 .fly-progress[data-compact='true'] header { font-size: 13px; padding: 6px 10px; }
+
+.fly-progress .fly-meter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(144px,1fr));
+  gap: 6px 12px;
+  margin: 4px 18px;
+  padding-block: 10px;
+  border-block: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.fly-meter b { color: var(--text-primary); }
+.fly-meter > :last-child { grid-column: 1 / -1; }

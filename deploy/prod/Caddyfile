@@ -6,8 +6,15 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
+	@flight {
+		path /app /app/
+		query app=openviet_flycam
+	}
+	header @flight Cross-Origin-Opener-Policy same-origin
+	header @flight Cross-Origin-Embedder-Policy credentialless
 	@engine path /assets/websfm-192/*
 	@other not path /assets/websfm-192/*
+	header @engine Cross-Origin-Embedder-Policy credentialless
 	header @engine X-Frame-Options "SAMEORIGIN"
 	header @other X-Frame-Options "DENY"
 

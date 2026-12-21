@@ -8,7 +8,7 @@ export type Products = {
   files: Record<string,Blob>;
   report: Pick<Result,'cameras'|'points'|'grid'|'orthoGrid'|'dense'|'faces'|'dsmRange'|'coverage'|'observed'>;
 };
-type Output = {rec: Reconstruction; features: Features[];product?:Products;usedGpu:boolean};
+type Output = {rec: Reconstruction; features: Features[];product?:Products;resources?:import("./desktop").StageResources[];usedGpu:boolean};
 type Runtime = (request: {
   files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
   notify:(p:Progress)=>void;stage:(step:string)=>void;
@@ -55,7 +55,7 @@ export async function websfm(
       image.name=photos[i].name ?? photos[i].file.name;
     }
     if(full&&(!product?.files['ortho.tif']?.size||!product.report.orthoGrid))throw Error('WebSfM chưa tạo được Ortho.');
-    return {rec,features,product,usedGpu:data.usedGpu};
+    return {rec,features,product,usedGpu:data.usedGpu,resources:data.resources};
   }catch(e){
     signal.throwIfAborted();
     throw Error('WebSfM · '+String(e).slice(0,250));

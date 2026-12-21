@@ -19,6 +19,10 @@ const server=createServer(async(req,res)=>{
       '/erp/api/erp/apps':['inventory'],'/erp/api/erp/modules':{company:'VN',version:0,pin_version:0,enabled:['inventory'],pins:[]}};
     return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(json[path]??[]));
   }
+  if (!process.env.NO_ISOLATION) {
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy','credentialless');
+  }
   const local=false;
   const file=local?resolve(spatial,path.slice(9)):resolve(dist,/^\/assets\/(?:websfm-192\/(?:assets\/)?)?[\w-]+\.[\w.-]+$/.test(path)?path.slice(1):'index.html');
   if(local){
@@ -36,7 +40,7 @@ if(file.endsWith('index.html')&&!body.includes('openviet-login'))body=body.toStr
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 origin='http://127.0.0.1:'+server.address().port;
-const browser=await chromium.launch({args:process.env.GPU?['--enable-unsafe-swiftshader']:['--disable-gpu']});
+const browser=await chromium.launch({args:process.env.GPU?['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader']:['--disable-gpu']});
 const page=await browser.newPage({viewport:{width:1440,height:870}});
 page.on('pageerror',e=>{errors.push(e.message);console.log(e.message.slice(0,160))});
 page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,180))});
@@ -89,6 +93,9 @@ console.log('Framework shell loaded');
   await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
   await snap('run');
   const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
+  await expect(panel.locator('.fly-meter')).toContainText('Worker có việc');
+  await expect(panel.locator('.fly-meter')).toContainText('WASM');
+  await snap('meter');
   await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false', { timeout: 300000 });
   await snap('result');
   console.log('result',(Date.now()-start)/1000,await page.locator('.fly-status').innerText(),(await page.locator('.fly-log li').allTextContents()).slice(-13));
@@ -102,6 +109,16 @@ console.log('Framework shell loaded');
   const wait = page.waitForEvent("download");
   await btn("↓ report.json").click();
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
+  console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
+  assert.deepEqual(report.resources.map(x=>x.step),['detect','match','sparse','depth','dense','dem','ortho','mesh']);
+  assert.ok(report.resources.some(x=>x.wasm>0 && x.workers>0));
+  assert.ok(report.resources.every(x=>x.isolated===!process.env.NO_ISOLATION));
+  if(process.env.NO_ISOLATION)assert.ok(report.resources.every(x=>!x.rayon));
+  if(process.env.GPU) {
+    assert.ok(report.resources.some(x=>x.adapter==='software'||x.submits>0));
+    assert.ok(report.resources.every(x=>x.adapter!=='software'||x.submits===0));
+  }
+  if(process.env.CHECK_RAYON)assert.ok(report.resources.some(x=>x.rayon>1));
   console.log("METRICS", report.registered,report.ties,report.error,report.seconds,report.config, Object.keys(report.files));
   assert.equal(report.registered,8);assert.ok(report.files["ortho.tif"] && report.files["dsm.tif"]);
   const pngEvent=page.waitForEvent("download");

@@ -1,4 +1,11 @@
-export type Progress = { label: string; percent: number; url?: string; error?: string };
+export type ResourceMeter = {
+  budget: number; busy: number; limit: number; bytes: number; rayon: number; submits: number;
+  adapter: string; isolated: boolean; gpu: boolean;
+};
+export type StageResources = Pick<ResourceMeter,'rayon'|'submits'|'adapter'|'isolated'> & {
+  step: string; workers: number; wasm: number;
+};
+export type Progress = { meter?: ResourceMeter; label: string; percent: number; url?: string; error?: string };
 export type Destination = {
   endpoint: string;
   region: string;

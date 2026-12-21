@@ -11,5 +11,5 @@ git init -q
 git fetch --depth=1 https://github.com/fdahle/websfm.git eaa6790b11825b3acd42c0f2a3e701af6da30b33
 git checkout -q --detach FETCH_HEAD
 npm ci --ignore-scripts --no-audit --no-fund
-cp "$here"/{build.mjs,engine.js} .
+cp "$here"/{build.mjs,engine.js,resources.mjs} .
 node build.mjs "$out"
