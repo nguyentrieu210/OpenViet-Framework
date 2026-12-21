@@ -1,5 +1,5 @@
 import { original, cameraFor } from './quality';
-import { readPart, writePart, type Key } from './recovery';
+import { clearStages, readPart, writePart, type Key } from './recovery';
 import { Matrix } from 'ml-matrix';
 import { measure, type Dense } from './dense';
 import { websfm, type Products } from './websfm';
@@ -385,7 +385,7 @@ export async function processBrowser(
     status: geo.passed ? 'complete' : 'rejected',
     engine: 'WebSfM 1.1.1',
     seconds: 0,
-    resumed: !!existing,
+    resumed: !!existing || !!summary.resources?.some(r => r.step === 'sparse' && r.resumed),
     points: points.filter((_, i) => i % Math.ceil(points.length / 7000) === 0),
     files: {},
   };
@@ -535,8 +535,9 @@ export async function processBrowser(
           : geo.passed
             ? 'Đã căn ảnh'
             : 'Cần kiểm tra mốc',
-    ['ortho:', 'features:'],
+    ['ortho:', 'features:', 'flight-stage'],
     true,
   );
+  if (job) await clearStages(job);
   return { run, model };
 }

@@ -2,6 +2,9 @@ import {retryDetection,detectionError} from './detection.mjs'
 import { readPool, depthBackend, releaseIdleWorkers } from './src/workers/computeClient.js'
 // Adapter to Felix Dahle's WebSfM 1.1.1 (MIT). Runs in a fresh same-origin frame per job.
 import {createPinia,setActivePinia} from 'pinia'
+import {restoreProjectStores} from './src/stores/projectStores.js'
+import {loadRunJournals} from './src/utils/opfs.js'
+import {useMatchesStore} from './src/stores/useMatchesStore.js'
 import {useProjectsStore} from './src/stores/useProjectsStore.js'
 import {useImagesStore} from './src/stores/useImagesStore.js'
 import {useSensorsStore} from './src/stores/useSensorsStore.js'
@@ -120,11 +123,12 @@ async function products(recon,images,epsg,signal,ram){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.flycamRevision=202
-window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+window.flycamRevision=203
+window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+  if(storage)globalThis.flyStageRoot=storage.root
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
-  useSensorsStore()
+  const sensors=useSensorsStore(), matches=useMatchesStore()
   const recon=useReconstructionStore()
   usePosesStore()
   useGcpsStore()
@@ -169,6 +173,13 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
       if(pixels<12000000)return Infinity
       return Math.max(1,Math.floor(settings.memBudgetGb.value*0.65*2**30/(pixels*16+512*2**20)))
     },
+    units:(count,total,restored)=>{
+      if(!current || signal.aborted)return
+      const unit=current.step==='match'?'cặp ảnh':'bản đồ độ sâu'
+      const action=restored?'Đã dùng lại':current.step==='match'?'Ghép điểm':'Tính độ sâu'
+      current.label=action+' · '+count+'/'+total+' '+unit
+      if(restored || count===1 || count===total)sample()
+    },
     progress:label=>{current.label=label;sample()},
     retry:(...args)=>retryDetection(...args,detection),
   }
@@ -199,23 +210,42 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
     settings.setWorkerCount(Math.max(1, Math.min(threads||navigator.hardwareConcurrency||4, Math.floor(settings.memBudgetGb.value*4))))
     // Overlap adapter/device startup with metadata decoding. No GPU work in CPU mode.
     const ready = gpu && navigator.gpu ? depthBackend(0).catch(()=>null) : null
+    const last=Array.isArray(storage?.last?.resources) ? storage.last : undefined
     await projects.loadIndex()
-    await projects.createProject('OpenViet Flycam','aerial','EPSG:'+epsg)
-    id=projects.currentProjectId
-    // No unbounded metadata probes on large camera files.
-    for(let i=0; i<files.length; i+=8){
-      signal.throwIfAborted()
-      await images.addImages(structuredClone(files.slice(i,i+8)))
-      const count=images.images.length
-      notify({label:'WebSfM 202 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
-      const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
-      if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
-    }
-    const until=performance.now()+300000
-    while(!images.images.every(i=>i.meta||i.previewFailed)){
-      signal.throwIfAborted()
-      if(performance.now()>until)throw Error('Hết thời gian đọc ảnh')
-      await new Promise(r=>setTimeout(r,50))
+    if(last && projects.projects.some(p=>p.id===last.id)){
+      notify({label:'Đang khôi phục công đoạn đã lưu',percent:3})
+      const doc=await projects.switchProject(last.id)
+      if(!doc || doc.images?.length!==files.length || doc.images.some((r,i)=>r.name!==files[i].name))
+        throw Error('Mốc dự án thiếu ảnh hoặc sai thứ tự. Kiểm tra lại bộ ảnh gốc.')
+      id=last.id
+      detection.originals=new Map(structuredClone(files).map(f=>[f.name,f]))
+      await sensors.restoreSensors(id)
+      await Promise.all([
+        images.restoreImages(doc.images,id,()=>{},{groups:doc.imageGroups,detectRun:doc.detectRun}),
+        restoreProjectStores({projectId:id,projectData:doc}),
+      ])
+      detection.journals=Object.fromEntries((await loadRunJournals(id)).map(j=>[j.stage,j]))
+    }else{
+      // Clear abandoned partial imports inside this job only.
+      if(storage)for(const old of [...projects.projects])await projects.deleteProjectById(old.id)
+
+      await projects.createProject('OpenViet Flycam','aerial','EPSG:'+epsg)
+      id=projects.currentProjectId
+      // No unbounded metadata probes on large camera files.
+      for(let i=0; i<files.length; i+=8){
+        signal.throwIfAborted()
+        await images.addImages(structuredClone(files.slice(i,i+8)))
+        const count=images.images.length
+        notify({label:'WebSfM 203 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+        const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
+        if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
+      }
+      const until=performance.now()+300000
+      while(!images.images.every(i=>i.meta||i.previewFailed)){
+        signal.throwIfAborted()
+        if(performance.now()>until)throw Error('Hết thời gian đọc ảnh')
+        await new Promise(r=>setTimeout(r,50))
+      }
     }
     const invalid=files.findIndex((f,i)=>images.images[i]?.name!==f.name || images.images[i]?.previewFailed)
     if(invalid>=0)throw Error('Không đọc được ảnh '+detection.name(invalid))
@@ -225,7 +255,38 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
     if(!backend?.gpu || readPool().adapter==='software') settings.setUseGpu(false)
     timer=setInterval(sample,400)
     let sparse
-    for(const [step,percent,label] of [['detect',6,'Tìm điểm'],['match',22,'Ghép điểm'],['sparse',40,'Bình sai'],['depth',70,'Tính độ sâu'],['dense',80,'Hợp nhất điểm'],['dem',85,'Dựng DSM'],['ortho',86,'Ghép Ortho'],['mesh',94,'Dựng lưới 3D']]){
+    const pipeline=[['detect',6,'Tìm điểm'],['match',22,'Ghép điểm'],['sparse',40,'Bình sai'],['depth',70,'Tính độ sâu'],['dense',80,'Hợp nhất điểm'],['dem',85,'Dựng DSM'],['ortho',86,'Ghép Ortho'],['mesh',94,'Dựng lưới 3D']]
+    const valid=[
+      ()=>images.images.every(im=>im.kpStatus==='done' && im.kpCount>0),
+      ()=>matches.matchStore.size>0,
+      ()=>recon.mainSparseCloud?.cameras?.size>=3,
+      ()=>recon.depthMapsMeta?.length>0,
+      ()=>recon.mainDenseCloud?.count>0,
+      ()=>!!recon.dem?.previewBlob,
+      ()=>!!recon.ortho?.cog?.size,
+      ()=>recon.clouds.some(c=>c.kind==='mesh' && c.count>0),
+    ]
+    let through=last && last.id===id ? pipeline.findIndex(([step])=>step===last.step) : -1
+    for(let i=0;i<=through;i++){
+      if(!valid[i]() || last.resources[i]?.step!==pipeline[i][0]){
+        notify({label:'Thiếu mốc, chạy lại từ '+pipeline[i][2],percent:pipeline[i][1]})
+        through=i-1
+        break
+      }
+    }
+    // A journal may only continue the immediate successor of a verified prefix.
+    if(detection.journals){
+      if(through!==0)delete detection.journals.match
+      if(through!==2)delete detection.journals.depth
+    }
+    if(through>=0){
+      resources.push(...last.resources.slice(0,through+1).map(r=>({...r,resumed:true})))
+      usedGpu=through>=1 && last.usedGpu
+      if(through>=2)sparse=sparseModel(recon.mainSparseCloud,images.images)
+      notify({label:'Đã khôi phục đến '+pipeline[through][2],percent:pipeline[through][1]})
+      stage('restore')
+    }
+    for(const [step,percent,label] of pipeline.slice(through+1,full?pipeline.length:3)){
       signal.throwIfAborted()
       // Descriptor caches are disposable after matching. Retain worker 0
       // for the GPU device, free other heaps before large depth allocations.
@@ -233,6 +294,7 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
       const before=readPool(true).submits
       current={step,label:'WebSfM · '+label,percent,before,workers:0,rayon:0,wasm:0,submits:0}
       sample()
+      const began=performance.now()
       const r=await api.run('run_'+step,{})
       signal.throwIfAborted()
       if(!r.ok && step==='detect' && /Feature detection failed/.test(r.reason||'')){
@@ -241,10 +303,15 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
       if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
       sample()
       const {workers,rayon,wasm,submits,adapter}=current
-      resources.push({step,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
+      resources.push({step,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
       if(step==='match') usedGpu=submits>0
       current=null
       if(step==='detect' && reused)notify({label:'Đã dùng lại điểm của '+reused+'/'+files.length+' ảnh',percent:21})
+      if(storage){
+        await images.flushPendingWork()
+        await flushPersistence()
+        await storage.save({id,step,resources,usedGpu},label)
+      }
       stage(step)
       if(step==='sparse'){
         sparse=sparseModel(recon.mainSparseCloud,images.images)
@@ -252,6 +319,7 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
       }
     }
     signal.throwIfAborted()
+    if(full)notify({label:'Đóng gói sản phẩm',percent:97})
     const product=full?await products(recon,images.images,epsg,signal,ram):undefined
     return {...sparse,product,usedGpu,resources}
   }finally{
@@ -260,6 +328,10 @@ window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,
     delete globalThis.flyDetect
     for(const url of urls) URL.revokeObjectURL(url)
     signal.removeEventListener('abort',stop)
-    if(id){await flushPersistence();await projects.deleteProjectById(id)}
+    if(id){
+      await images.flushPendingWork()
+      await flushPersistence()
+      if(!storage)await projects.deleteProjectById(id)
+    }
   }
 }

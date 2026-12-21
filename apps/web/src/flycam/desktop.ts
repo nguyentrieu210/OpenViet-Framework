@@ -3,7 +3,7 @@ export type ResourceMeter = {
   adapter: string; isolated: boolean; gpu: boolean;
 };
 export type StageResources = Pick<ResourceMeter,'rayon'|'submits'|'adapter'|'isolated'> & {
-  step: string; workers: number; wasm: number;
+  step: string; resumed?: boolean; seconds?: number; workers: number; wasm: number;
 };
 export type Progress = { meter?: ResourceMeter; label: string; percent: number; url?: string; error?: string };
 export type Destination = {

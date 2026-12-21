@@ -53,6 +53,52 @@ const root=process.argv[3],src=join(root,'flight.ovfly');
 try{
 execFileSync('python',['tools/flycam/fixture.py',src]);
 await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','framework-only'));
+const steps=['detect','match','sparse','depth','dense','dem','ortho','mesh'];
+if(process.env.PARTIAL_TEST) await page.addInitScript(()=>{
+  if(window===top)return;
+  Object.defineProperty(window,'runFlight',{configurable:true,set(run){
+    Object.defineProperty(window,'runFlight',{value:async request=>{
+      const notify=request.notify;
+      request.notify=p=>{
+        notify(p);
+        const key=p.label.endsWith('cặp ảnh')?'match':p.label.endsWith('bản đồ độ sâu')?'depth':null;
+        if(!key)return;
+        if(p.label.startsWith('Đã dùng lại'))sessionStorage[key+'Restored']=p.label;
+        else if(!sessionStorage[key+'Stopped'] && p.label.includes(' · 1/')){
+          sessionStorage[key+'Stopped']=p.label;
+          const stop=[...parent.document.querySelectorAll('.fly-progress button')].find(b=>b.textContent==='Dừng tác vụ');
+          stop.click();
+        }
+      };
+      return run(request);
+    }});
+  }});
+});
+if (process.env.STAGE_TEST) await page.addInitScript(() => {
+  if (window === top) return;
+  Object.defineProperty(window, 'runFlight', {
+    configurable:true,
+    set(run) {
+      Object.defineProperty(window,'runFlight',{value: async request => {
+        const save=request.storage.save;
+        const begin=performance.now();
+        request.storage.save=async (mark,label)=>{
+          const t=performance.now();
+          await save(mark,label);
+          const calls=JSON.parse(sessionStorage.stages || '[]');
+          const step=mark.resources.at(-1);
+          calls.push({step:mark.step,seconds:step.seconds,saveMs:Math.round(performance.now()-t),
+            elapsedMs:Math.round(performance.now()-begin),reused:mark.resources.filter(r=>r.resumed).length});
+          sessionStorage.stages=JSON.stringify(calls);
+          const stop=[...parent.document.querySelectorAll('.fly-progress button')].find(b=>b.textContent==='Dừng tác vụ');
+          if(!stop) throw Error('No stop control');
+          stop.click();
+        };
+        return run(request);
+      }});
+    },
+  });
+});
 if (process.env.RESUME_TEST) await page.addInitScript(() => {
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(message, ...args) {
@@ -100,13 +146,40 @@ console.log('Framework shell loaded');
   } else {
     await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
     await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
-    if (process.env.RESUME_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
+    if (process.env.RESUME_TEST || process.env.STAGE_TEST || process.env.PARTIAL_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
     await snap('config');
     console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
     await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
   }
+  const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});
+  await expect(panel).toBeVisible();
+  if(process.env.PARTIAL_TEST){
+    for(const key of ['match','depth']){
+      await expect(page.locator('.fly-status')).toHaveAttribute('data-busy','false',{timeout:90000});
+      const stopped=await page.evaluate(k=>sessionStorage[k+'Stopped'],key);
+      console.log('STOP',key,stopped,await page.locator('.fly-status').innerText());
+      assert.ok(stopped);
+      await page.reload();
+      await page.getByRole('toolbar',{name:'Thanh công cụ Flycam'}).getByRole('button',{name:'Chạy tiếp'}).click();
+      await page.locator('dialog[open]').getByRole('button',{name:'Chạy tiếp'}).click();
+      await page.waitForFunction(k=>!!sessionStorage[k+'Restored'],key,{timeout:15000});
+      console.log('RESTORED',key,await page.evaluate(k=>sessionStorage[k+'Restored'],key));
+    }
+  }else if(process.env.STAGE_TEST){
+    for (const [i,step] of steps.entries()){
+      await expect(page.locator('.fly-status')).toHaveAttribute('data-busy','false',{timeout:120000});
+      const calls=await page.evaluate(()=>JSON.parse(sessionStorage.stages || '[]'));
+      console.log('CHECK',step,JSON.stringify(calls.at(-1)),await page.locator('.fly-status').innerText());
+      assert.deepEqual(calls.map(x=>x.step),steps.slice(0,i+1));
+      assert.equal(calls.at(-1).reused,i);
+      await page.reload();
+      await page.getByRole('toolbar',{name:'Thanh công cụ Flycam'}).getByRole('button',{name:'Chạy tiếp'}).click();
+      await page.locator('dialog[open]').getByRole('button',{name:'Chạy tiếp'}).click();
+      await expect(panel).toBeVisible();
+    }
+  }else{
   await snap('run');
-  const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
+  await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
   await panel.getByText('Chi tiết tài nguyên').click();
   await expect(panel.locator('.fly-meter')).toContainText('Worker có việc');
   await expect(panel.locator('.fly-meter')).toContainText('WASM');
@@ -135,6 +208,7 @@ console.log('Framework shell loaded');
     console.log('detect calls after reload',await calls());
     assert.equal(await calls(), 8);
   }
+  }
   await snap('meter');
   await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false', { timeout: 300000 });
   await snap('result');
@@ -150,7 +224,15 @@ console.log('Framework shell loaded');
   await btn("↓ report.json").click();
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
   console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
-  assert.deepEqual(report.resources.map(x=>x.step),['detect','match','sparse','depth','dense','dem','ortho','mesh']);
+  assert.deepEqual(report.resources.map(x=>x.step),steps);
+  if(process.env.STAGE_TEST){
+    assert.ok(report.resources.every(r=>r.resumed));
+    assert.deepEqual(await page.evaluate(async()=>{
+      const dirs=[];
+      for await(const k of (await navigator.storage.getDirectory()).keys()) if(k.startsWith('flycam-stage-'))dirs.push(k);
+      return dirs;
+    }),[]);
+  }
   assert.ok(report.resources.some(x=>x.wasm>0 && x.workers>0));
   assert.ok(report.resources.every(x=>x.isolated===!process.env.NO_ISOLATION));
   if(process.env.NO_ISOLATION)assert.ok(report.resources.every(x=>!x.rayon));
@@ -164,6 +246,7 @@ console.log('Framework shell loaded');
   const pngEvent=page.waitForEvent("download");
   await btn("↓ ortho.png").click();
   const png=await (await pngEvent).path();
+  console.log('ORTHO',report.files['ortho.png'],report.orthoGrid.width,report.orthoGrid.height);
   execFileSync("python",["-c","from PIL import Image;import sys;im=Image.open(sys.argv[1]);im.load();assert im.mode=='RGBA' and im.getbbox() and im.width==int(sys.argv[2])",png,String(report.orthoGrid.width)]);
 console.log('PASS WebP + Server');
 assert.deepEqual(errors,[]);

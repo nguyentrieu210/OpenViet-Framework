@@ -769,6 +769,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     const cache = !!restore || autoSave;
     const id = old?.id ?? crypto.randomUUID();
     let reached = target;
+    let lastStage = '';
     // A finished autosave opened without its originals: the result shows, the photos are asked for.
     let later: Missing | undefined,
       applied = false;
@@ -854,6 +855,11 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
         input.snapshot,
         abort.signal,
         (update) => {
+          if (update.label.startsWith('Đã lưu bước · ') || update.label.startsWith('Đã khôi phục đến ')) {
+            lastStage = update.label;
+            note(lastStage);
+            return;
+          }
           if (launch === 'auto' && update.percent < 99) {
             reached = update.percent >= 86 ? 5 : update.percent >= 85 ? 4 : update.percent >= 70 ? 3 : 2;
             setWorking(reached);
@@ -892,7 +898,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       if (cache && checkpoint.current && (!restore || applied) && !restore?.complete) setPending(launch);
       if (!abort.signal.aborted) setFault(reached);
       done(abort.signal.aborted
-        ? cache && checkpoint.current ? 'Đã dừng. Bấm Chạy tiếp để dùng lại mốc đã lưu.' : 'Đã dừng. Chưa có mốc tự lưu.'
+        ? cache && checkpoint.current
+          ? 'Đã dừng. ' + (lastStage || 'Bấm Chạy tiếp để dùng lại mốc đã lưu.')
+          : 'Đã dừng. Chưa có mốc tự lưu.'
         : friendlyError(e));
       // A saved run that reached its checkpoint goes on from there in this tab, with or without Tự lưu.
       if (e instanceof Missing) setNeed({ e, launch, choice, job: restore && !applied ? restore : undefined });
