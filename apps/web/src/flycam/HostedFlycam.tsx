@@ -60,7 +60,10 @@ import './flycam.css';
 const SurveyReport = lazy(() => import('./SurveyReport'));
 const windowsZip = '/downloads/flycam/OpenViet-Flycam-Windows-x64.zip';
 
-function Budget({ profile, percent }: { profile: Profile; percent: number }) {
+function FlightProgress({ profile, state, cancel }: { profile: Profile; state: Progress; cancel: () => void }) {
+  const percent = Math.max(0, Math.min(100, Math.floor(state.percent)));
+  const [compact, collapse] = useState(false);
+  const [began] = useState(() => performance.now());
   const start = useRef({ at: performance.now(), percent });
   const previous = useRef(percent);
   useEffect(() => {
@@ -71,7 +74,7 @@ function Budget({ profile, percent }: { profile: Profile; percent: number }) {
   }, [percent]);
   const [tick, set] = useState(performance.now());
   useEffect(() => {
-    const id = setInterval(() => set(performance.now()), 2000);
+    const id = setInterval(() => set(performance.now()), 1000);
     return () => clearInterval(id);
   }, []);
   const seconds = Math.max(0, (tick - start.current.at) / 1000),
@@ -87,10 +90,32 @@ function Budget({ profile, percent }: { profile: Profile; percent: number }) {
     ' GiB · ' +
     (profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động') +
     (heap ? ' · JS ' + Math.round(heap / 1048576) + ' MiB' : '');
+  const elapsed = Math.floor((tick - began) / 1000);
+  const clock = [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
+    .map((n) => String(n).padStart(2, '0')).join(':');
   return (
-    <small title={label + ' · Thời gian ước tính theo tiến độ, có thể thay đổi theo bước.'}>
-      {Math.floor(percent)}% · {threads} luồng / {ram} GiB{eta ? ' · ~' + eta + ' phút' : ''}
-    </small>
+    <section role="dialog" aria-label="Tiến độ xử lý" className="fly-progress" data-compact={compact}>
+      <header>
+        <strong title={state.label}>{compact ? percent + '% · ' + state.label : 'Tiến độ xử lý'}</strong>
+        <button type="button" aria-expanded={!compact} onClick={() => collapse(!compact)}>
+          {compact ? 'Mở rộng' : 'Thu gọn'}
+        </button>
+      </header>
+      {!compact && (
+        <>
+          <div className="fly-stage"><span>{state.label}</span><b>{percent}%</b></div>
+          <progress aria-label="Tiến độ tác vụ" max={100} value={percent} />
+          <div className="fly-clock">
+            <span>Đã chạy <b>{clock}</b></span>
+            {eta > 0 && <span>Còn khoảng {eta} phút</span>}
+          </div>
+          <footer>
+            <small title={label}>{threads} luồng · {ram} GiB · {profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động'}</small>
+            <button type="button" onClick={cancel}>Dừng tác vụ</button>
+          </footer>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -1659,7 +1684,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
               <>
                 <progress value={state.percent} max={100} aria-label="Tiến độ" />
                 <span>{state.label}</span>
-                {processing && !native && <Budget profile={params.profile} percent={state.percent} />}
+                {processing && !native && <small>{Math.floor(state.percent)}%</small>}
                 {processing ? (
                   <button type="button" onClick={stopAction.run}>
                     Dừng
@@ -1698,6 +1723,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           )}
         </div>
       </header>
+      {processing && state && !native && (
+        <FlightProgress profile={params.profile} state={state} cancel={() => stop.current?.abort()} />
+      )}
       <FlySpace slots={slots} space={space} />
       {current && showReport && (
         <Suspense fallback={<span role="status">Đang mở báo cáo…</span>}>
