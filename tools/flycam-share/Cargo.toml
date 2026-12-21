@@ -1,0 +1,13 @@
+[workspace]
+[package]
+name="ov-flycam-share"
+version="0.1.0"
+edition="2024"
+[dependencies]
+axum={version="0.8",default-features=false,features=["http1","tokio","json"]}
+tokio={version="1",features=["macros","rt-multi-thread","time","net"]}
+serde={version="1",features=["derive"]}
+serde_json="1"
+getrandom="0.4"
+[profile.release]
+strip=true

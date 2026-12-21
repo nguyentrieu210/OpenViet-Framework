@@ -42,7 +42,15 @@ function label(feature: LocalFeature) {
   return display(name ?? ten ?? title ?? feature.sourceId ?? ('Đối tượng ' + feature.id));
 }
 
-export default function HostedGis({active, onCloud, onFlycam, incoming, consumed}: {onFlycam?:()=>void; active: boolean; onCloud: () => void; incoming?:File; consumed?:()=>void}) {
+import {OrthoTiles,footprint,type MapPack} from '../flycam/mapExchange';
+type LocalProps={onFlycam?:()=>void; active: boolean; onCloud: () => void; incoming?:File; consumed?:()=>void};
+export default function HostedGis(props:LocalProps){
+ const {principal}=useIdentity();
+ return <LocalGis {...props} owner={JSON.stringify([principal?.tenant_id,principal?.user_id])}/>
+}
+export function LocalGis({active,onCloud,onFlycam,incoming,consumed,owner,pack}:LocalProps&{owner:string;pack?:MapPack}){
+  const [showPhoto,setPhoto]=useState(true),[opacity,setOpacity]=useState(100);
+  const extent=useMemo(()=>pack&&showPhoto?footprint(pack):undefined,[pack,showPhoto]);
   const picker = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
   const reading = useRef(false);
@@ -170,11 +178,11 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
   const [terrain,setTerrain]=useState<Source>('local');
   const google=terrain==='google-hybrid'||terrain==='google-satellite';
   const [grid,setGrid]=useState(true);
-  const {principal}=useIdentity();
-  const owner=JSON.stringify([principal?.tenant_id,principal?.user_id]);
+
   const space=useGisSpace(owner);
   const plugins=usePlugins(owner);
   const [operation,process]=useState<Operation>();
+  useEffect(()=>{if(pack){setGlobe(false);setPhoto(true);setOpacity(100);setFit(n=>n+1)}},[pack]);
   const [restoreCamera,setRestore]=useState<Camera>();
   const [synced,sync]=useState<{version:unknown;name:string}>();
   const [viewKey,setViewKey]=useState('');
@@ -385,7 +393,7 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
     {operation && <Processing initial={operation} layers={layers} layer={layer} close={()=>process(undefined)} add={resultLayer}/>}
     <GisSpace ready={space.ready} slots={{
       layers:<div className="ld-host" inert={!!mode}>
-        <LayerDock info={()=>space.open('info')} terrain={terrain} changeTerrain={setTerrain} layers={layers} layer={layer} pending={pending} open={()=>picker.current?.click()}
+        <LayerDock ortho={pack?{visible:showPhoto,show:setPhoto,opacity,setOpacity,fit:()=>{setPhoto(true);setGlobe(false);setFit(n=>n+1);space.open('map')}}:undefined} info={()=>space.open('info')} terrain={terrain} changeTerrain={setTerrain} layers={layers} layer={layer} pending={pending} open={()=>picker.current?.click()}
           onCloud={onCloud} onFlycam={onFlycam} close={()=>space.close('layers')} grid={grid} changeGrid={setGrid}
           apply={(next,id)=>{
             if (mode) return;
@@ -423,7 +431,7 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
         {globe && <Suspense fallback={<div role="status">Đang mở địa cầu…</div>}>
           <GlobeView pick={pick} marked={marked} active={active} center={camera.current.center} layers={layers} grid={grid} selected={selected} choose={choose} focusKey={zoom}/>
         </Suspense>}
-        <GisMap restoreCamera={restoreCamera} onCenter={trackCenter} background={!active || globe || terrain==='off'?undefined:terrain==='local'?overview:
+        <GisMap restoreCamera={restoreCamera} onCenter={trackCenter} fitSource={extent} background={pack && active && !globe && showPhoto ? (view,size)=><OrthoTiles pack={pack} view={view} size={size} opacity={opacity}/> : !active || globe || terrain==='off'?undefined:terrain==='local'?overview:
             (view,size)=><GoogleTiles view={view} size={size} source={terrain} failed={()=>{
               setTerrain('local');setNotice('Chưa tải được ảnh Google. Đã chuyển về nền tổng quan. Chọn lại nền Google để thử lại.');
             }}/>} imagery={google && !globe} layers={layers} topLayerFirst grid={{visible:grid,change:setGrid}} selected={selected}
@@ -454,7 +462,7 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
         locate={()=>setZoom(n=>n+1)} edit={()=>{setGlobe(false);space.open('map');start('edit')}} table={()=>space.open('table')}/>,
       info:<Inspector tab="layer" projectStatus={saved?'Đã lưu · '+synced?.name:'Chưa lưu lên Cloud'} layer={layer} editable={false} disabled={!!mode||pending}
         locate={()=>{setGlobe(false);space.open('map');setFitLayer(n=>n+1)}} edit={()=>{}} table={()=>space.open('table')}/>,
-      cloud:<CloudProjects version={version} snapshot={snapshot} restore={restore}
+      cloud:pack?<p>Lớp bình đồ chỉ ở phiên GIS này. Lưu các lớp vector bằng Xuất dự án.</p>:<CloudProjects version={version} snapshot={snapshot} restore={restore}
         saved={(name,version)=>sync({name,version})} busy={pending||!!mode||!active}/>,
       tools:<Toolbox plugins={plugins} ready={!!layer && !pending && !mode}
         toggle={id=>{plugins.toggle(id);if(id==='quality')space.close('quality')}}

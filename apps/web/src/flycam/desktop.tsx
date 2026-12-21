@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IconMoon, IconSun } from '@arco-design/web-react/icon';
 import '@arco-design/web-react/dist/css/arco.css';
@@ -28,9 +28,21 @@ function savedTheme(): 'light' | 'dark' {
   }
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
+import type { MapPack } from './mapExchange';
+const LocalMap = lazy(() => import('../gis/HostedGis').then((m) => ({ default: m.LocalGis })));
 const none = async () => {};
 
 function Standalone() {
+  const [pack, setPack] = useState<MapPack>();
+  const [gis, showGis] = useState(false);
+  useEffect(() => {
+    const open = (e: Event) => {
+      setPack((e as CustomEvent<MapPack>).detail);
+      showGis(true);
+    };
+    window.addEventListener('ov-add-ortho', open);
+    return () => window.removeEventListener('ov-add-ortho', open);
+  }, []);
   const [theme, setTheme] = useState(savedTheme);
   const [palette, setPalette] = useState(false);
   const commands = useMemo(() => new CommandRegistry(), []);
@@ -77,7 +89,15 @@ function Standalone() {
         normalizeSearchText(q)
           .split(/\s+/)
           .every((w) => 'giao dien sang toi theme'.includes(w))
-          ? [{ id: 'flycam:theme', title: next === 'dark' ? 'Giao diện tối' : 'Giao diện sáng', group: 'Flycam', keywords: ['theme'], run: toggle }]
+          ? [
+              {
+                id: 'flycam:theme',
+                title: next === 'dark' ? 'Giao diện tối' : 'Giao diện sáng',
+                group: 'Flycam',
+                keywords: ['theme'],
+                run: toggle,
+              },
+            ]
           : [],
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,12 +132,36 @@ function Standalone() {
           <strong className="ovf-wordmark">
             Open<b>Việt</b> Flycam
           </strong>
-          <small>{native ? 'Ứng dụng Windows' : 'Chạy trên web · ảnh ở lại trên máy'}</small>
-          <button type="button" aria-label={next === 'dark' ? 'Giao diện tối' : 'Giao diện sáng'} onClick={toggle}>
+          <small>
+            {native ? 'Ứng dụng Windows' : 'Xử lý trên máy · chỉ gửi bản đồ khi xuất bản hoặc chia sẻ'}
+          </small>
+          <button
+            type="button"
+            aria-label={next === 'dark' ? 'Giao diện tối' : 'Giao diện sáng'}
+            onClick={toggle}
+          >
             {next === 'dark' ? <IconMoon /> : <IconSun />}
           </button>
         </header>
-        <HostedFlycam active />
+        {pack && (
+          <div style={{ display: gis ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <button type="button" onClick={() => showGis(false)}>
+              ← Trở lại Flycam
+            </button>
+            <Suspense fallback={<p>Đang mở GIS…</p>}>
+              <LocalMap
+                active={gis}
+                owner="flycam-local"
+                pack={pack}
+                onCloud={() => window.open('/app?app=openviet_gis', '_blank', 'noopener')}
+                onFlycam={() => showGis(false)}
+              />
+            </Suspense>
+          </div>
+        )}
+        <div style={{ display: gis ? 'none' : 'contents' }}>
+          <HostedFlycam active={!gis} />
+        </div>
         <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} />
       </div>
     </WorkbenchContext.Provider>

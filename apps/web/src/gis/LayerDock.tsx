@@ -9,6 +9,7 @@ import {LayerStyle, LayerSymbol} from './LayerStyle';
 import './layerDock.css';
 
 type Props = {
+  ortho?:{visible:boolean;show:(v:boolean)=>void;opacity:number;setOpacity:(v:number)=>void;fit:()=>void};
   layers:LocalLayer[]; layer?:LocalLayer; pending:boolean;
   apply:(layers:LocalLayer[], focus?:string)=>void;
   info:()=>void; open:()=>void; onCloud:()=>void; onFlycam?:()=>void; close:()=>void;
@@ -30,7 +31,7 @@ function Disclosure({title,icon,children,open=true}:{title:string;icon:ReactNode
   </section>;
 }
 
-export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam,close,terrain,changeTerrain,grid,changeGrid,children}:Props) {
+export function LayerDock({ortho,layers,layer,pending,apply,info,open,onCloud,onFlycam,close,terrain,changeTerrain,grid,changeGrid,children}:Props) {
   const [filter,setFilter]=useState('');
   const [state,setStatus]=useState('all');
   const [collapsed,fold]=useState<string[]>([]);
@@ -127,7 +128,7 @@ export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam
       {onFlycam && <button type="button" onClick={onFlycam}><IconCamera/>Ảnh Flycam<IconRight/></button>}
       <button type="button" onClick={onCloud}><IconCloud/>Tệp ứng dụng<IconRight/></button>
     </Disclosure>
-    <div className="ld-heading"><IconStorage/>Lớp dữ liệu <small>{layers.length}</small>
+    <div className="ld-heading"><IconStorage/>Lớp dữ liệu <small>{layers.length+(ortho?1:0)}</small>
       <Tool name="Ẩn quản lý lớp" run={close}><IconClose/></Tool>
     </div>
     <div className="ld-tools" role="toolbar" aria-label="Công cụ lớp">
@@ -135,8 +136,8 @@ export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam
       <Tool name="Tạo nhóm từ lớp đã chọn" disabled={!layer} run={()=>begin('group')}><IconFolderAdd/></Tool>
       <Tool name="Bỏ nhóm" disabled={!layer?.group} run={()=>apply(layers.map(l=>l.group===layer?.group?{...l,group:undefined}:l))}><IconFolderDelete/></Tool>
       <i/>
-      <Tool name="Hiện tất cả lớp" disabled={!layers.length} run={()=>show(layers,true)}><IconEye/></Tool>
-      <Tool name="Ẩn tất cả lớp" disabled={!layers.length} run={()=>show(layers,false)}><IconEyeInvisible/></Tool>
+      <Tool name="Hiện tất cả lớp" disabled={!layers.length&&!ortho} run={()=>{ortho?.show(true);if(layers.length)show(layers,true)}}><IconEye/></Tool>
+      <Tool name="Ẩn tất cả lớp" disabled={!layers.length&&!ortho} run={()=>{ortho?.show(false);if(layers.length)show(layers,false)}}><IconEyeInvisible/></Tool>
       <i/>
       <Tool name="Đưa lớp lên" disabled={index<=0} run={()=>move(-1)}><IconArrowUp/></Tool>
       <Tool name="Đưa lớp xuống" disabled={index<0||index>=layers.length-1} run={()=>move(1)}><IconArrowDown/></Tool>
@@ -155,6 +156,14 @@ export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam
       </select></label>
     </div>
     <div className="ld-tree" role="group" aria-label="Cây lớp">
+      {ortho && normalizeSearchText('Bình đồ Flycam').includes(needle) && (state==='all'||ortho.visible===(state==='shown')) && (
+        <div style={{display:'grid',gap:6,padding:8,background:'var(--surface-page)'}}>
+          <label><input type="checkbox" checked={ortho.visible} onChange={e=>ortho.show(e.target.checked)}/> Bình đồ Flycam</label>
+          <label>Độ đậm <input aria-label="Độ đậm ảnh" style={{width:'45%'}} type="range" min="0" max="100" value={ortho.opacity} onChange={e=>ortho.setOpacity(+e.target.value)}/> {ortho.opacity}%</label>
+          <button type="button" onClick={ortho.fit}>Về vùng ảnh</button>
+          <small>Lớp 2D tạm trên máy · không kèm trong tệp dự án</small>
+        </div>
+      )}
       {!layer?<button type="button" className="ld-drop" onClick={open} disabled={pending}><IconUpload/><b>Thêm lớp dữ liệu</b><span>GeoJSON, KML, GPX, CSV, Shapefile ZIP</span></button>:
         !visible.length?<button type="button" className="ld-clear" onClick={()=>{setFilter('');setStatus('all')}}>Không có lớp phù hợp · Xóa bộ lọc</button>:
         layers.map(l=>{
