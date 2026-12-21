@@ -413,7 +413,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   const dem = run?.files.has('dsm.png') || run?.files.has('dtm.png');
   const ortho = run?.files.has('ortho.png');
   const products = [run && 'model', dem && 'dem', ortho && 'ortho'].filter(Boolean) as Pane[];
-  const space = useFlySpace(owner, products);
+  const space = useFlySpace(products);
   const workflow = native
     ? ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất']
     : ['Chọn ảnh', 'Căn ảnh', 'Điểm dày', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
@@ -1406,7 +1406,6 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     </>
   );
   const slots = {
-    titles: { photo: current ? photoName(current) : 'Bắt đầu' },
     workspace: <Tree name={params.name} nodes={nodes} />,
     reference: (
       <fieldset disabled={busy} className="fly-pane">
