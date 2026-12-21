@@ -13,6 +13,8 @@
 	header @flight Cross-Origin-Opener-Policy same-origin
 	header @flight Cross-Origin-Embedder-Policy credentialless
 	@engine path /assets/websfm-192/*
+	@flyworker path_regexp ^/assets/(hash|cloud|dense|ortho|pair|photos|sweep|tiles|s3)[.]worker-
+	header @flyworker Cross-Origin-Embedder-Policy credentialless
 	@other not path /assets/websfm-192/*
 	header @engine Cross-Origin-Embedder-Policy credentialless
 	header @engine X-Frame-Options "SAMEORIGIN"
