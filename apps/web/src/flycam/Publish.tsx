@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
+import { payload, type MapPack } from './mapExchange';
 import type { Run } from './results';
 import type { Upload } from './s3.worker';
 import { native, type Progress, type Destination } from './desktop';
@@ -8,7 +9,7 @@ function publishBrowser(
   run: Run,
   settings: Destination,
   { signal, progress }: ReturnType<StartWeb>,
-  archive = false,
+  archive: boolean | 'tiles' = false,
 ) {
   const r = run.report,
     image = run.files.get('ortho.png');
@@ -32,32 +33,36 @@ function publishBrowser(
     image,
     digest: r.files['ortho.png'],
   };
-  return new Promise<{ blob?: Blob; url: string; uploaded: number; reused: number }>((resolve, reject) => {
-    function close() {
-      worker.terminate();
-      signal.removeEventListener('abort', abort);
-    }
-    function abort() {
-      close();
-      reject(
-        Error(
-          archive ? 'Đã dừng tạo ZIP.' : 'Đã dừng xuất bản. Bấm xuất lại để dùng tiếp các ô đã xác minh.',
-        ),
-      );
-    }
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onmessage = ({ data }) => {
-      if (data.progress) return progress(data.progress);
-      close();
-      if (data.error) reject(Error(data.error));
-      else resolve(data.result);
-    };
-    worker.onerror = () => {
-      close();
-      reject(Error('Không mở được bộ xuất bản. Kiểm tra kết nối.'));
-    };
-    worker.postMessage(data);
-  });
+  return new Promise<{ pack?: MapPack; blob?: Blob; url: string; uploaded: number; reused: number }>(
+    (resolve, reject) => {
+      function close() {
+        worker.terminate();
+        signal.removeEventListener('abort', abort);
+      }
+      function abort() {
+        close();
+        reject(
+          Error(
+            archive
+              ? 'Đã dừng xuất bản đồ.'
+              : 'Đã dừng xuất bản. Bấm xuất lại để dùng tiếp các ô đã xác minh.',
+          ),
+        );
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      worker.onmessage = ({ data }) => {
+        if (data.progress) return progress(data.progress);
+        close();
+        if (data.error) reject(Error(data.error));
+        else resolve(data.result);
+      };
+      worker.onerror = () => {
+        close();
+        reject(Error('Không mở được bộ xuất bản. Kiểm tra kết nối.'));
+      };
+      worker.postMessage(data);
+    },
+  );
 }
 const empty: Destination = {
   endpoint: '',
@@ -94,6 +99,116 @@ export function MapArchive({
     Number.isInteger(quality) &&
     quality >= 1 &&
     quality <= 100;
+  type Link = { id: string; key: string; expires: number };
+  const storageKey = 'ov-flycam:share:' + run.report.files['ortho.png'];
+  const [link, setLink] = useState<Link>();
+  const [note, say] = useState('');
+  useEffect(() => {
+    setLink(undefined);
+    say('');
+    try {
+      const old = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+      if (old && /^[a-f0-9]{48}$/.test(old.id) && old.expires * 1000 > Date.now()) setLink(old);
+    } catch {
+      /* Session storage can be disabled. */
+    }
+  }, [storageKey]);
+  useEffect(() => {
+    if (!link) return;
+    const timer = setTimeout(
+      () => {
+        setLink(undefined);
+        say('Liên kết đã hết hạn.');
+      },
+      Math.max(0, link.expires * 1000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [link]);
+  const url = (item: Link) => location.origin + '/flycam/maps/' + item.id + '/';
+  async function copy(item: Link) {
+    try {
+      await navigator.clipboard.writeText(url(item));
+      say('Đã sao chép liên kết.');
+    } catch {
+      say('Chọn đường dẫn bên dưới để sao chép.');
+    }
+  }
+  async function transfer(share: boolean) {
+    if (share && link) {
+      await copy(link);
+      return;
+    }
+    const task = publishWeb();
+    say('');
+    try {
+      const { pack } = await publishBrowser(run, empty, task, 'tiles');
+      if (!pack) throw Error('Không tạo được lớp ảnh.');
+      if (!share) {
+        done('Đã thêm Bình đồ Flycam vào GIS cục bộ.');
+        window.dispatchEvent(new CustomEvent('ov-add-ortho', { detail: pack }));
+        return;
+      }
+      task.progress({ label: 'Đang tạo liên kết 24 giờ', percent: 99 });
+      const response = await fetch('/flycam/maps', {
+        method: 'POST',
+        headers: { 'X-Flycam': '1' },
+        body: payload(pack),
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'same-origin',
+        signal: task.signal,
+      });
+      if (!response.ok)
+        throw Error(
+          response.status === 507
+            ? 'Kho tạm đã đầy. Thử lại sau hoặc tải ZIP.'
+            : response.status === 429
+              ? 'Đang có nhiều lượt chia sẻ. Vui lòng thử lại sau.'
+              : 'Không tạo được liên kết. Kiểm tra kết nối rồi thử lại.',
+        );
+      const item: Link = await response.json();
+      if (
+        !/^[a-f0-9]{48}$/.test(item.id) ||
+        !/^[a-f0-9]{48}$/.test(item.key) ||
+        !Number.isSafeInteger(item.expires)
+      )
+        throw Error('Phản hồi máy chủ không hợp lệ.');
+      setLink(item);
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(item));
+      } catch {
+        /* Keep the active control in memory. */
+      }
+      done('Đã tạo liên kết xem trong 24 giờ.');
+      await copy(item);
+    } catch (e) {
+      const msg = task.signal.aborted ? 'Đã dừng xuất bản đồ.' : String(e);
+      say(msg);
+      done(msg);
+    }
+  }
+  async function revoke(item: Link) {
+    const task = publishWeb();
+    try {
+      const response = await fetch('/flycam/maps/' + item.id, {
+        method: 'DELETE',
+        headers: { 'X-Flycam': '1', 'X-Revoke': item.key },
+        signal: task.signal,
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      if (response.status !== 204 && response.status !== 404) throw Error();
+      setLink(undefined);
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {}
+      say('Đã thu hồi liên kết.');
+      done('Đã thu hồi liên kết.');
+    } catch {
+      say('Chưa xác nhận thu hồi. Hãy thử lại.');
+      done('Chưa xác nhận thu hồi.');
+    }
+  }
   async function save() {
     try {
       const result = await publishBrowser(run, { ...empty, maxZoom: zoom, quality }, publishWeb(), true);
@@ -106,6 +221,44 @@ export function MapArchive({
   }
   return (
     <>
+      <div className="fly-grid">
+        <button type="button" className="fly-primary" disabled={busy} onClick={() => transfer(true)}>
+          {link ? 'Sao chép liên kết' : 'Chia sẻ'}
+        </button>
+        {location.pathname.startsWith('/flycam/') && (
+          <button type="button" disabled={busy} onClick={() => transfer(false)}>
+            Thêm vào GIS
+          </button>
+        )}
+      </div>
+      {!link && (
+        <small>
+          Chia sẻ gửi lớp WebP lên OpenVietGIS. Ai có liên kết đều xem được trong 24 giờ. GIS chỉ mở trên máy.
+        </small>
+      )}
+      {note && <small role="status">{note}</small>}
+      {link && (
+        <>
+          <div className="fly-grid">
+            <button type="button" disabled={busy} onClick={() => revoke(link)}>
+              Thu hồi liên kết
+            </button>
+            <a target="_blank" rel="noopener noreferrer" href={url(link)}>
+              Mở bản đồ chia sẻ
+            </a>
+          </div>
+          <input
+            readOnly
+            aria-label="Liên kết chia sẻ"
+            value={url(link)}
+            onFocus={(e) => e.target.select()}
+          />
+          <small>
+            Hết hạn {new Date(link.expires * 1000).toLocaleString('vi-VN')} · Thu hồi tại đây trước khi đóng
+            thẻ.
+          </small>
+        </>
+      )}
       <button type="button" className="fly-primary" disabled={busy || !valid} onClick={save}>
         Tải ZIP WebP
       </button>

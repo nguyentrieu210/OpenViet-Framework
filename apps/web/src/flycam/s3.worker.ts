@@ -7,7 +7,7 @@ import type { Destination } from './desktop';
 import type { Result } from './results';
 
 export type Upload = {
-  archive?: boolean;
+  archive?: boolean | 'tiles';
   settings: Destination;
   grid: NonNullable<Result['grid']>;
   epsg: number;
@@ -154,7 +154,9 @@ async function publish({ archive, settings: s, image, digest, epsg, grid: g }: U
     (await sha(image)) !== digest
   )
     throw Error('Bình đồ sai hệ tọa độ hoặc nội dung đã thay đổi.');
-  const zip = archive ? zipStorage() : undefined;
+  const tiles: Blob[] = [];
+  let bytes = 0;
+  const zip = archive === true ? zipStorage() : undefined;
   const remote = archive ? undefined : storage(s);
   const store = zip ?? remote!;
   const root = archive ? '' : prefix + '/';
@@ -199,6 +201,7 @@ async function publish({ archive, settings: s, image, digest, epsg, grid: g }: U
     total += (east - west) * (south - north);
   }
   if (archive && total + 3 >= 65535) throw Error('Quá nhiều ô cho một ZIP. Giảm mức zoom cuối.');
+  if (archive === 'tiles' && total > 2000) throw Error('Vùng bản đồ vượt 2.000 ô. Hãy xuất ZIP.');
   const bitmap = await createImageBitmap(image);
   if (bitmap.width !== g.width || bitmap.height !== g.height)
     throw Error('Kích thước bình đồ không khớp báo cáo.');
@@ -257,11 +260,21 @@ async function publish({ archive, settings: s, image, digest, epsg, grid: g }: U
         ctx.putImageData(tile, 0, 0);
         const body = await canvas.convertToBlob({ type: 'image/webp', quality: quality / 100 });
         if (body.type !== 'image/webp') throw Error('Trình duyệt không hỗ trợ mã hóa WebP.');
-        if (await store.put(root + folder + z + '/' + x + '/' + y + '.webp', body)) uploaded++;
+        if (archive === 'tiles') {
+          bytes += body.size;
+          if (bytes > 32 * 1024 * 1024 - 32772)
+            throw Error('Bản đồ vượt 32 MiB. Hãy tải ZIP để giữ đầy đủ ảnh.');
+          tiles.push(body);
+          uploaded++;
+        } else if (await store.put(root + folder + z + '/' + x + '/' + y + '.webp', body)) uploaded++;
         else reused++;
         self.postMessage({
           progress: {
-            label: (archive ? 'ZIP WebP · ' : 'WebP lên S3 · ') + (uploaded + reused) + '/' + total,
+            label:
+              (archive === 'tiles' ? 'Tạo lớp bản đồ · ' : archive ? 'ZIP WebP · ' : 'WebP lên S3 · ') +
+              (uploaded + reused) +
+              '/' +
+              total,
             percent: (98 * (uploaded + reused)) / total,
           },
         });
@@ -278,6 +291,8 @@ async function publish({ archive, settings: s, image, digest, epsg, grid: g }: U
     center: [((l + r) / 2 + half) / (2 * half), (half - (b + t) / 2) / (2 * half)],
     tiles: ['{z}/{x}/{y}.webp'],
   };
+  if (archive === 'tiles')
+    return { pack: { center: metadata.center, ranges, bounds, tiles }, uploaded, reused, url: '' };
   await store.put(
     root + folder + 'map.json',
     new Blob([JSON.stringify(metadata)], { type: 'application/json' }),
