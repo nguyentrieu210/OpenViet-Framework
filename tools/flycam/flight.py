@@ -199,7 +199,7 @@ def _run(root, job, cache_dir, sources, phase, start, retry, step):
         raise ValueError("Bước xử lý không hợp lệ.")
     cfg = settings(options)
     cfg["phase"] = phase
-    # OpenMP reads OMP_NUM_THREADS once, when pycolmap loads just below (first run of the process).
+    # OpenMP reads OMP_NUM_THREADS once, when native libraries loads just below (first run of the process).
     os.environ["OMP_NUM_THREADS"] = str(cfg["threads"])
     from alignment import align, locate, convert
     from products import process
@@ -212,7 +212,7 @@ def _run(root, job, cache_dir, sources, phase, start, retry, step):
     key = hashlib.sha256(
         json.dumps(
             [
-                6 if hw["backend"] == "cpu" else [7, hw["backend"]],
+                [192, hw["backend"]],
                 [f["sha256"] for f in p["photos"]],
                 p["ref"]["focal"],
                 cfg["side"],
@@ -277,7 +277,7 @@ def _run(root, job, cache_dir, sources, phase, start, retry, step):
             status="rejected" if failed else "complete",
             config=cfg,
             fit=fit,
-            colmap=model["colmap"],
+            engine=model["engine"],
             registered=len(views),
             total=len(p["photos"]),
             unregistered=[i for i in range(len(p["photos"])) if i not in used],

@@ -1,6 +1,6 @@
 import { createComputer, type Computer } from './compute';
 import { stereo, pixels, type Frame } from './stereo';
-import type { Camera } from 'colmap-wasm';
+import type { Camera } from './geometry';
 // SPEC 116 FR-1165: one stereo pair at a time (decode, rectify, sweep, filter) beside the
 // other lanes. Points go back in the order stereo() emits them.
 export type Setup = {

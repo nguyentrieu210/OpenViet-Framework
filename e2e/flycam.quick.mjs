@@ -9,7 +9,7 @@ import { extname, join, resolve } from 'node:path';
 // SPEC 117 SC-1173 and SC-1174: the run-now toolbar and Sau khi thêm ảnh on the GPS photos of flycam.wasm.
 // Like flycam.wasm it needs `python` with the fixture packages; flycam.workbench keeps the SPEC 115 layout.
 const dist = resolve(process.argv[2]);
-const files = /^\/(flycam\.html|assets\/[a-zA-Z0-9_.-]+)$/;
+const files = /^\/(flycam\.html|assets\/(?:websfm-192[/](?:assets[/])?)?[a-zA-Z0-9_.-]+)$/;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 // A real server: Playwright does not route requests from a worker's own workers (dense → pair).
 const app = createServer(async (req, res) => {

@@ -1,6 +1,6 @@
 # Biên bản chạy thử OpenViệt Flycam
 
-Ngày 15/12/2026, nhánh codex/flycam-photo-review bắt đầu tại Framework 526f07e, dùng thư viện OpenVietGis 277af6fb062c72a25c0ddd7d5a3c72eefc68d053. Trên i7-14700T, Ubuntu, CPU, dữ liệu thử tạo cục bộ. Số dưới đây là số quan sát từ các lượt chạy, có thể dao động khi chạy lại COLMAP.
+Ngày 15/12/2026, nhánh codex/flycam-photo-review bắt đầu tại Framework 526f07e, dùng thư viện OpenVietGis 277af6fb062c72a25c0ddd7d5a3c72eefc68d053. Trên i7-14700T, Ubuntu, CPU, dữ liệu thử tạo cục bộ. Số dưới đây là số quan sát từ các lượt chạy, có thể dao động khi chạy lại lõi trước.
 
 | Phạm vi SPEC 030 | Phép thử và kết quả |
 | --- | --- |

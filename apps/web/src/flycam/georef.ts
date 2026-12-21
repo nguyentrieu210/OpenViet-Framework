@@ -1,7 +1,7 @@
 import { Matrix, SingularValueDecomposition as SVD, determinant, solve } from 'ml-matrix';
 import { warp } from './stereo';
 import proj4 from 'proj4';
-import type { Reconstruction } from 'colmap-wasm';
+import type { Reconstruction } from './geometry';
 import type { Params } from './project';
 import type { Photo } from './photos';
 import type { Result } from './results';
@@ -53,7 +53,7 @@ function similarity(controls: Control[], weights = controls.map(() => 1)) {
 // similarity between sweeps. Independent check observations never enter here.
 function refine(
   rec: Reconstruction,
-  features: import('colmap-wasm').Features[],
+  features: import('./geometry').Features[],
   ids: number[],
   controls: Control[],
   frame: ReturnType<typeof similarity>,
@@ -151,7 +151,7 @@ export function locate(
   params: Params,
   sx: number,
   sy: number,
-  features?: import('colmap-wasm').Features[],
+  features?: import('./geometry').Features[],
 ): { transform: (p: number[]) => number[]; views: View[]; passed: boolean; fit: Fit } {
   const { camera, images } = rec,
     { mode, epsg, height } = params.ref;
@@ -322,7 +322,7 @@ export function locate(
 // With parallel optical axes, the focal length and the scale along the
 // viewing direction are ambiguous. Apply the calibrated depth scale to
 // BOTH camera centres and tie points, then check every image observation.
-export function calibrate(rec: Reconstruction, features: import('colmap-wasm').Features[], focal: number) {
+export function calibrate(rec: Reconstruction, features: import('./geometry').Features[], focal: number) {
   const { camera, images } = rec;
   if (!(focal > 0.1 * camera.width && focal < 20 * camera.width)) throw Error('Kiểm tra tiêu cự theo pixel ảnh gốc.');
   const axes = images.flatMap((im) => (im.registered && im.R ? [Array.from(im.R.slice(6))] : []));

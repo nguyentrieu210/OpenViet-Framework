@@ -4,7 +4,6 @@ import { vector, scalar, type Tile } from '../../apps/web/src/flycam/sweep';
 import { createComputer } from '../../apps/web/src/flycam/compute';
 import { gpuSweep } from '../../apps/web/src/flycam/webgpu';
 import { scalar as matchScalar, vector as matchVector } from '../../apps/web/src/flycam/matcher.worker';
-import { SiftMatcher } from '../../apps/web/node_modules/colmap-wasm/dist/sift-matcher.js';
 import { sha256 } from '../../apps/web/node_modules/@noble/hashes/esm/sha2.js';
 
 type Row = { case: string; ms: number[]; note?: string };
@@ -58,19 +57,6 @@ async function matching(o: { gpu: boolean }) {
       y = descriptors(n);
     await time('match JS 1 pair ' + n + 'x' + n, () => matchScalar(x, y), 1);
     await time('match WASM SIMD 1 pair ' + n + 'x' + n, () => matchVector(x, y));
-  }
-  if (o.gpu && (navigator as Navigator & { gpu?: GPU }).gpu) {
-    try {
-      const m = await SiftMatcher.create();
-      const desc = Array.from({ length: 10 }, () => descriptors(2400));
-      const pairs: [number, number][] = [];
-      for (let a = 0; a < 10; a++) for (let b = a + 1; b < 10 && pairs.length < 24; b++) pairs.push([a, b]);
-      await m.match(desc, pairs.slice(0, 2));
-      await time('match WebGPU (SwiftShader) 24 pairs 2400', () => m.match(desc, pairs), 3, 'per pair = ms/24');
-      m.destroy();
-    } catch (e) {
-      rows.push({ case: 'match WebGPU', ms: [], note: String(e) });
-    }
   }
 }
 

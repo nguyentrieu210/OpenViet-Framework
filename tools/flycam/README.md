@@ -10,7 +10,7 @@ Bấm Mở dự án, chọn cả thư mục Du-an-mau.ovfly bên cạnh ứng d�
 
 ## Chọn bộ xử lý
 
-Vào bước 2 Căn ảnh → Hiệu năng → Bộ xử lý. Tự động ưu tiên CUDA rồi OpenCL rồi CPU. NVIDIA CUDA tìm và ghép điểm. GPU phổ thông dùng OpenCL để ghép điểm trên card có trình điều khiển và trình biên dịch phù hợp, kể cả Intel và AMD. CPU + GPU tìm điểm trên CPU và ghép bằng CUDA hoặc OpenCL. Chỉ CPU bỏ qua dò thiết bị khi chạy. Dựng chiều sâu, DEM, Ortho và xuất dùng CPU.
+WebSfM ưu tiên WebGPU nếu trình duyệt hỗ trợ và cho phép xử lý bằng CPU.
 
 Nếu trình điều khiển hoặc ghép điểm gặp lỗi, ứng dụng thử lại bằng CPU. Xem thiết bị thực tế và thông báo dùng lại mô hình ở Kết quả. Khi chỉ căn lại với bộ đệm hợp lệ, ứng dụng kiểm tra dung lượng dự phòng tối thiểu 128 MiB trên mỗi ổ liên quan. Lần căn mới vẫn cần chỗ cho các ảnh đã thu nhỏ và dữ liệu trung gian.
 
@@ -54,7 +54,7 @@ Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thư�
 
 Dùng checkout Framework có SPEC 030. Đặt mã OpenVietGis tại ../gis theo research.md. Dựng tools/flycam bằng cargo build --release --locked và thêm --target x86_64-pc-windows-gnu cho bản Windows. Bản debug chậm hơn khoảng 5 lần mỗi ô và trình đóng gói từ chối nhân lớn hơn 20 MB. Biến FLYCAM_KERNEL dùng trong kiểm thử trỏ tới bản release cùng hệ điều hành. Cài requirements.txt trong môi trường Python 3.12 riêng. Chạy scripts/verify-flycam.mjs từ gốc sau khi chuẩn bị phụ thuộc theo docs/spec-gate.md. Dùng e2e/flycam.desktop.mjs với FLYCAM_ELECTRON trỏ đến Electron 45.7.0 trong môi trường desktop kiểm thử riêng.
 
-Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, colmap-x64-windows-cuda.zip từ bản phát hành 3.13.0 (mã SHA-256 cố định trong trình đóng gói), python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.
+Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.
 
 ## Chạy trực tiếp trong Framework
 
@@ -62,7 +62,7 @@ Vào Flycam trên Chrome hoặc Edge gần đây qua HTTPS. Chọn các JPEG cù
 
 Với chuyến bay mới, chọn Tiết kiệm khi căn ảnh vẫn giữ mặc định dựng dày 1.800 px và lấy màu Ortho theo ảnh gốc tối đa 3.200 px. Nếu mở kết quả cũ, vào bước 3 và chọn lại chất lượng để chạy từ điểm dày.
 
-Web dùng colmap-wasm 0.1.0 (bản chuyển không chính thức của COLMAP 4.2.1) để tìm đặc trưng, xác minh hình học và dựng mô hình thưa. Dùng WebGPU nếu có hoặc chọn Chỉ CPU. Chế độ Tiết kiệm, Cân bằng và Chất lượng cao xử lý cạnh dài tối đa 960, 1800 và 3200 px với tối đa 1400, 2400 và 4096 đặc trưng mỗi ảnh. Không có hạn ngạch số ảnh, nhưng bộ nhớ và thời gian tính phụ thuộc trình duyệt, máy và cách ghép cặp. Chọn ghép theo tuyến với bộ ảnh lớn.
+Web và công cụ Python dùng chung WebSfM 1.1.1. Chạy bash scripts/websfm/setup.sh apps/web/dist/assets/websfm-192 sau khi build Vite, trỏ FLYCAM_WEBSFM tới thư mục đó khi chạy Python hoặc đóng gói. Máy Windows cần Edge, Linux cần Chromium của Playwright hoặc FLYCAM_CHROMIUM. Chế độ CPU hoạt động khi WebGPU không khả dụng.
 
 Tiêu cự bằng 0 để tự ước tính. Với ảnh bay gần thẳng đứng, trục quang học gần song song, có thể nhập tiêu cự đã hiệu chuẩn bằng pixel ảnh gốc. Web hiệu chỉnh tỉ lệ chiều sâu theo trục chung và kiểm tra phép chiếu lại. Mô hình thưa trong sparse.zip dùng hệ cục bộ và tên ảnh theo chỉ số gốc từ 0, kích thước theo ảnh xử lý. PLY dùng tọa độ đã định vị nếu đạt kiểm tra.
 

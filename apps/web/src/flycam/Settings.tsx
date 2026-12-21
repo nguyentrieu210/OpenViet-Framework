@@ -244,19 +244,20 @@ export function Settings({
       <label>
         Sản phẩm khi chạy tự động
         <select
-          value={p.stage === 'align' ? 'align' : ref.mode}
+          value={p.stage === 'align' ? 'align' : ref.mode==='gps' && !native && (p.websfm ?? location.pathname.startsWith('/app')) ? 'websfm' : ref.mode}
           onChange={(e) => {
             const target = e.target.value;
             if (target === 'align') return update({ stage: 'align' });
-            const mode = target as Params['ref']['mode'];
+            const mode = (target==='websfm'?'gps':target) as Params['ref']['mode'];
             change({
               ...params,
               ref: { ...ref, mode },
-              profile: { ...p, stage: 'full', outputs: ['cloud', 'ortho', 'dsm', 'dtm', 'mesh'] },
+              profile: { ...p, websfm:target==='websfm', stage: 'full', outputs: ['cloud', 'ortho', 'dsm', 'dtm', 'mesh'] },
             });
           }}
         >
           <option value="relative">Đám mây 3D</option>
+          {!native && <option value="websfm" disabled={!gps}>WebSfM · 3D, DSM và Ortho theo GPS</option>}
           <option value="gps" disabled={!gps}>
             3D, DEM và Ortho theo GPS
           </option>

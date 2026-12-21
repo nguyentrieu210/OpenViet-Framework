@@ -159,7 +159,7 @@ export async function checkCompute() {
         // including duplicate rows (index ties), zero rows and odd sizes.
         const matcher = await get('matcher.worker');
         if (!matcher.simd()) throw Error('Missing WASM SIMD matcher');
-        // Unit-length rows scaled to 512 like COLMAP's uint8 SIFT descriptors.
+        // Unit-length rows scaled to 512 like uint8 SIFT descriptors.
         const rows = (n, kind) => {
           const out = new Uint8Array(128 * n);
           for (let r = 0; r < n && kind !== 'zero'; r++) {

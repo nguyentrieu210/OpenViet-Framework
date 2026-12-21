@@ -15,7 +15,7 @@ export type Result = {
   project: string;
   source: string;
   status: 'complete' | 'rejected';
-  colmap: string;
+  engine?: string;
   ties: number;
   dense?: number;
   densePairs?: number;
@@ -47,7 +47,7 @@ export type Result = {
     extraction?: number;
     gpuRequested?: boolean;
     lens?: import('./project').Profile['lens'];
-    camera?: import('colmap-wasm').Camera;
+    camera?: import('./geometry').Camera;
     gpsSigma?: number;
     gcpSigma?: number;
     alignmentPixels?: number;

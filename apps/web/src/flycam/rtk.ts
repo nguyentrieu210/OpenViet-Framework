@@ -1,5 +1,5 @@
 import { blocks } from './photos';
-import type { Camera, Features, Reconstruction } from 'colmap-wasm';
+import type { Camera, Features, Reconstruction } from './geometry';
 import type { Lens } from './stereo';
 export type Station = { center: number[]; rotation: number[]; target: number[]; sigma: number };
 type State = { poses: Station[]; camera: Camera; lens: Lens; xyz: Float64Array };

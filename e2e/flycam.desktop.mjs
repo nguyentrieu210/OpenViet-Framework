@@ -98,7 +98,7 @@ try {
   await page.getByLabel('Chọn ảnh JPEG').setInputFiles(img(2));
   await alignSettings();
   await expect(inDialog('Chạy tự động')).toBeEnabled();
-  await expect(root).not.toContainText(/colmap|invoking remote/i);
+  await expect(root).not.toContainText(/invoking remote/i);
   await button('Đóng').click();
   // exact: the toolbar button 'Thêm thư mục ảnh…' also matches a substring search.
   await page.getByLabel('Thư mục ảnh', { exact: true }).setInputFiles(join(src, 'images'));
@@ -121,7 +121,7 @@ try {
       throw err;
     });
   await expect(root).toContainText('Hệ tương đối');
-  await expect(root).not.toContainText(/colmap|invoking remote/i);
+  await expect(root).not.toContainText(/invoking remote/i);
   console.log('PASS Windows workflow in Electron, invalid and duplicate, add folder and run defaults');
   await page.getByLabel('Thư mục dự án').setInputFiles(src);
   await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
@@ -155,7 +155,7 @@ try {
   // Ortho and DEM panes are canvases too now.
   await expect(page.getByLabel('Mô hình điểm và camera')).toBeVisible();
   if (process.env.FLYCAM_PREVIEW) await page.screenshot({ path: process.env.FLYCAM_PREVIEW });
-  await expect(root).not.toContainText(/colmap|invoking remote/i);
+  await expect(root).not.toContainText(/invoking remote/i);
   await button('Bình đồ').click();
   // Ortho tiles come from a module worker; a blocked worker shows an alert instead of clearing data-busy.
   const ortho = page.locator('[data-pane=ortho] canvas.fly-raster');

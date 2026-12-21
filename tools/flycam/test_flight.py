@@ -196,12 +196,13 @@ class Workflow(unittest.TestCase):
     def test_gpu_fault_has_clean_cpu_fallback(self, probe):
         partial = []
 
-        def fail(cmd, db, *args):
-            partial.append(Path(db))
-            Path(db).write_bytes(b"partial")
-            raise subprocess.CalledProcessError(1, cmd)
+        from accelerator import AccelerationError
+        def fail(images, gpu, progress):
+            partial.append(images / "partial")
+            partial[-1].write_bytes(b"partial")
+            raise AccelerationError()
 
-        with patch("alignment.cuda_run", side_effect=fail):
+        with patch("alignment.reconstruct", side_effect=fail):
             out = run(self.root, cache_dir=self.cache, phase="align")
         result = json.loads((out / "report.json").read_text())
         self.assertEqual(len(partial), 1)

@@ -204,9 +204,6 @@ importers:
       aws4fetch:
         specifier: 1.0.20
         version: 1.0.20
-      colmap-wasm:
-        specifier: 0.1.0
-        version: 0.1.0
       d3-geo:
         specifier: 3.1.1
         version: 3.1.1
@@ -930,9 +927,6 @@ packages:
 
   character-reference-invalid@2.0.1:
     resolution: {integrity: sha512-iBZ4F4wRbyORVsu0jPV7gXkOsGYjGHPmAyv+HiHG8gi5PtC9KI2j1+v8/tlibRvjoWX027ypmG/n0HtO5t7unw==}
-
-  colmap-wasm@0.1.0:
-    resolution: {integrity: sha512-iD0jFB+WpCov+n9kuUXVJ8rCLqHj6OXEFK0q1LX/4cGlsvFB3dsekDl2nmeeOwWwaSrJuixbOGTr+Y3k5orDhw==}
 
   color-convert@1.9.3:
     resolution: {integrity: sha512-QfAUtd+vFdAtFQcC8CCyYt1fYWxSqAiK2cSD6zDB8N3cpsEBAvRxp9zOGg6G/SHHJYAT88/az/IuDGALsNVbGg==}
@@ -2101,8 +2095,6 @@ snapshots:
   character-entities@2.0.2: {}
 
   character-reference-invalid@2.0.1: {}
-
-  colmap-wasm@0.1.0: {}
 
   color-convert@1.9.3:
     dependencies:

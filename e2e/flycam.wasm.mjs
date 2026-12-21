@@ -22,7 +22,7 @@ let wasm = 0;
 let allowed = '';
 const app = createServer(async (req, res) => {
   const path = req.url;
-  if (req.method !== 'GET' || !/^[/](flycam[.]html|assets[/][a-zA-Z0-9_.-]+)$/.test(path)) {
+  if (req.method !== 'GET' || !/^[/](flycam[.]html|assets[/](?:websfm-192[/](?:assets[/])?)?[a-zA-Z0-9_.-]+)$/.test(path)) {
     blocked.push(path);
     res.writeHead(404).end();
     return;
@@ -39,7 +39,7 @@ const app = createServer(async (req, res) => {
           : 'text/html; charset=utf-8';
     const csp = path.includes('/s3.worker-')
       ? "default-src 'none';connect-src https:"
-      : "default-src 'self';connect-src 'self';script-src 'self' 'wasm-unsafe-eval';img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';worker-src 'self'";
+      : "default-src 'self';connect-src 'self' blob:;script-src 'self' 'wasm-unsafe-eval';img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';worker-src 'self'";
     res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': csp }).end(data);
   } catch {
     res.writeHead(404).end();
@@ -187,7 +187,7 @@ try {
       '-c',
       [
         'import rasterio,zipfile,numpy as np',
-        'with zipfile.ZipFile("sparse.zip") as z: assert {"cameras.bin","images.bin","points3D.bin"}<=set(z.namelist())',
+        'with zipfile.ZipFile("sparse.zip") as z: assert {"websfm.json"}<=set(z.namelist())',
         'import json',
         'data=open("cloud.ply","rb").read()',
         'head,body=data.split(b"end_header\\n",1)',

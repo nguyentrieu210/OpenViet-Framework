@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-CUDA = Path(__file__).resolve().parent / "cuda" / "bin" / "colmap.exe"
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -33,7 +32,7 @@ def opencl_device():
 
 def devices():
     cuda = opencl = None
-    if os.name == "nt" and CUDA.is_file():
+    if os.name == "nt":
         try:
             driver = ctypes.WinDLL("nvcuda.dll", winmode=0x800)
             count = ctypes.c_int()
@@ -91,41 +90,8 @@ def select(request, retry=False):
         backend=backend,
         device=gpu or "CPU",
         reason=reason,
-        extraction="CUDA" if backend == "cuda" else "CPU",
-        matching="OpenCL" if backend == "opencl" else "CUDA" if gpu else "CPU",
-    )
-
-
-def cuda_run(command, db, threads, *args):
-    group = "FeatureExtraction" if command == "feature_extractor" else "FeatureMatching"
-    subprocess.run(
-        [
-            str(CUDA),
-            command,
-            "--database_path",
-            str(db),
-            f"--{group}.num_threads",
-            str(threads),
-            f"--{group}.use_gpu",
-            "1",
-            f"--{group}.gpu_index",
-            "0",
-            *args,
-        ],
-        cwd=CUDA.parent,
-        check=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        creationflags=FLAGS,
-    )
-
-
-def match_opencl(db, pairs):
-    subprocess.run(
-        [sys.executable, str(Path(__file__).resolve()), str(db), pairs],
-        check=True,
-        stdin=subprocess.DEVNULL,
-        creationflags=FLAGS,
+        extraction="WASM",
+        matching="WebGPU" if gpu else "CPU",
     )
 
 
@@ -213,30 +179,6 @@ def candidates(count, mode):
                 yield i, i + step
 
 
-def verify_opencl(db, mode, matcher):
-    import pycolmap as pc
-
-    pairs_file = Path(db).with_name("pairs.txt")
-    with (
-        pc.Database.open(str(db)) as conn,
-        pairs_file.open("w", encoding="ascii") as stream,
-    ):
-        photos = sorted(conn.read_all_images(), key=lambda x: x.name)
-        for i, j in candidates(len(photos), mode):
-            a, b = photos[i], photos[j]
-            matches = matcher.pairs(
-                conn.read_descriptors(a.image_id), conn.read_descriptors(b.image_id)
-            )
-            if len(matches) >= 15:
-                conn.write_matches(a.image_id, b.image_id, matches)
-                stream.write(f"{a.name} {b.name}\n")
-    if not pairs_file.stat().st_size:
-        raise AccelerationError()
-    pc.verify_matches(str(db), str(pairs_file))
-
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
-        print(json.dumps(devices()))
-    else:
-        verify_opencl(sys.argv[1], sys.argv[2], Matcher(opencl_device()))
+    print(json.dumps(devices()))

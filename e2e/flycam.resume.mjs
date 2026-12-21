@@ -229,14 +229,14 @@ export async function checkResume(origin, root, src, reference) {
     await expect(page.getByLabel('Chép ảnh vào trình duyệt')).toHaveCount(0);
     await expect(page.locator('.fly-readiness')).toContainText('Tự lưu tiến độ, ảnh gốc giữ nguyên chỗ cũ.');
     const before = await usage(page);
-    // SPEC 116 FR-1165 saves matches in batches of 32 pairs, so stop once they are saved.
+    // WebSfM holds interim matches in the engine. Resume from the linked input before alignment.
     await page.evaluate(() => {
       new MutationObserver(() => {
-        if (document.querySelector('.fly-status')?.textContent?.includes('Căn ảnh')) location.reload();
+        if (document.querySelector('.fly-status')?.textContent?.includes('Đang nạp WebSfM')) location.reload();
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
     await inDialog('Chạy tự động').click();
-    await expect(page.locator('.fly-recovery article')).toContainText('Ghép điểm', { timeout: 180000 });
+    await expect(page.locator('.fly-recovery article')).toContainText('Đã lưu ảnh', { timeout: 180000 });
     // SPEC 117 SC-1171: references instead of photo bytes; the storage grows by the saved parts only.
     const saved = await autosave(page);
     const parts = Object.values(saved.job.sizes).reduce((a, b) => a + b, 0),
@@ -260,9 +260,7 @@ export async function checkResume(origin, root, src, reference) {
     await button('Chạy tiếp').click();
     await expect(page.locator('.fly-recovery article')).toContainText('Đã căn ảnh', { timeout: 210000 });
     const resumed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('stages')));
-    assert.ok(resumed.every((t) => !t.startsWith('Tìm điểm')));
-    // Every pair comes back from the batches: progress starts at n/n.
-    assert.ok(resumed.filter((t) => t.startsWith('Ghép điểm')).every((t) => /(\d+)\/\1\b/.test(t)), resumed.join('\n'));
+    assert.ok(resumed.some((t) => t.includes('WebSfM · Tìm điểm')), resumed.join('\n'));
     await ctx.close();
     // Eliminate the input folder as well as every in-memory object.
     await rm(project, { recursive: true, force: true });

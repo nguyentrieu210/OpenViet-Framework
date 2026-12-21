@@ -1154,7 +1154,7 @@ test('SPEC 118 T037: a result that lets its Ortho go keeps a report.json listing
     project: 'p',
     source: 's',
     status: 'complete',
-    colmap: '4.2.1-wasm',
+    engine: 'WebSfM 1.1.1',
     ties: 100,
     error: 0.5,
     registered: 2,
@@ -1251,6 +1251,7 @@ test('SPEC 118 T038: Chạy tự động that only aligns keeps the shown Ortho'
   const fit = { mode: 'gps', epsg: 32648 };
   // An alignment in the session (`previous`) that passed and has a map system: only the stage stops the DEM and Ortho.
   const model = {
+    provider: "websfm-192",
     summary: { registered: 3, cameras: [], total: 3, unregistered: [], warnings: [], fit, ties: 1, error: 0.5, config: { mode: 'web', threads: 2, memoryMiB: 2048, side: 960, pairs: 'sequence' } },
     points: [[0, 0, 0, 1, 2, 3]],
     geo: { passed: true, fit, views: [] },

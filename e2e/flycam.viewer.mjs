@@ -83,7 +83,7 @@ const dsmTif = tiff(grid, 32648, z);
 const sha = '0'.repeat(64);
 const report = (files) =>
   JSON.stringify({
-    version: 1, id: 'bench', project: 'bench', source: 'bench', status: 'complete', colmap: 'e2e',
+    version: 1, id: 'bench', project: 'bench', source: 'bench', status: 'complete', engine: 'e2e',
     ties: 1234, error: 0.71, registered: 12, total: 12, unregistered: [], seconds: 45,
     config: { mode: 'web', memoryMiB: 4096, side: 1800, threads: 4, stage: 'full', pairs: 'all', focalSource: 'exif', pairing: 'gps', freeMiB: 9000 },
     fit: {

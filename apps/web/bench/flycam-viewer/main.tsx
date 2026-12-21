@@ -111,7 +111,7 @@ function synth(count: number, side = 8192): Result & { version: 1 } {
   }));
   const grid = { left: 500000, top: 1200000, gsd: 480 / side, width: side, height: side };
   return {
-    version: 1, id: 'bench', project: 'bench', source: 'bench', status: 'complete', colmap: 'bench',
+    version: 1, id: 'bench', project: 'bench', source: 'bench', status: 'complete', engine: 'bench',
     ties: count, error: 0.7, registered: 176, total: 176, unregistered: [], seconds: 1,
     config: { mode: 'web', memoryMiB: 4096, side: 3200, threads: 8, stage: 'full', pairs: 'all' },
     fit: { mode: 'gps', epsg: 32648 },

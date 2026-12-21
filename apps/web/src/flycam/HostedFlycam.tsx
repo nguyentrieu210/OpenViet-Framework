@@ -58,7 +58,6 @@ import notices from './wasm-notices.txt?url';
 import './flycam.css';
 
 const SurveyReport = lazy(() => import('./SurveyReport'));
-const windowsZip = '/downloads/flycam/OpenViet-Flycam-Windows-x64.zip';
 
 function FlightProgress({ profile, state, cancel }: { profile: Profile; state: Progress; cancel: () => void }) {
   const percent = Math.max(0, Math.min(100, Math.floor(state.percent)));
@@ -1145,12 +1144,6 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       file.geojson,
       file.close,
       ...(onCloud ? [{ id: 'cloud', title: 'Tệp ứng dụng', glyph: 'database', run: onCloud } as Action] : []),
-      ...(native
-        ? []
-        : ([
-            { id: 'windows', title: 'Tải Windows x64', glyph: 'exportLayer', href: windowsZip, run: () => {} },
-            { id: 'sha', title: 'SHA-256', glyph: 'list', href: windowsZip + '.sha256', run: () => {} },
-          ] as Action[])),
     ],
     'Chỉnh sửa': [
       {
@@ -1360,20 +1353,6 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
         </small>
       </section>
       {!native && <Recovery owner={owner} busy={busy} onOpen={(job) => web(job.phase, job)} />}
-      {!native && (
-        <section className="fly-card fly-app" aria-labelledby="fly-windows">
-          <h2 id="fly-windows">Ứng dụng Windows</h2>
-          <p>Xử lý chuyến bay lớn trên máy Windows x64, dùng GPU NVIDIA hoặc OpenCL khi có.</p>
-          <div className="fly-actions">
-            <a className="fly-link" href={windowsZip} download>
-              Tải Windows x64
-            </a>
-            <a className="fly-link" href={windowsZip + '.sha256'} download title="Tải mã kiểm tra tệp ZIP">
-              SHA-256
-            </a>
-          </div>
-        </section>
-      )}
     </div>
   );
   const photoTools = (

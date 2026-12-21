@@ -7,7 +7,7 @@
 # Each run waits for 1-min load < 14 and >= 4.5G free disk, records the load in <OUT>/<tag>-<n>.json,
 # and is killed (cache removed) if free disk drops under 2.5G: the dev host also serves production.
 # OMP stands in for the OMP_NUM_THREADS=2 that main's desktop/main.cjs passes to the worker;
-# since SPEC 116 flight.py replaces it with its thread count before pycolmap loads.
+# since SPEC 116 flight.py replaces it with its thread count before native libraries loads.
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$1 kernel=$(realpath "$2"); shift 2
 : "${DATA:?set DATA to a bench_flight.py make folder}"

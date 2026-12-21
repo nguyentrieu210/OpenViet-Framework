@@ -1,4 +1,4 @@
-import type { Features, Reconstruction } from 'colmap-wasm';
+import type { Features, Reconstruction } from './geometry';
 import { warp, type Lens } from './stereo';
 
 // Damped diagonal blocks of the robust reprojection normal equations.
