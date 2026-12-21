@@ -1038,3 +1038,67 @@
   .fly-dialog > footer { flex-wrap: wrap; }
   .fly-source { width: min(65%, 260px); }
 }
+
+.fly-progress {
+  position: fixed;
+  z-index: 35;
+  top: min(18dvh, 148px);
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 24px));
+  max-height: 78dvh;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-card);
+  box-shadow: 0 10px 36px color-mix(in srgb, var(--text-primary) 24%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.fly-progress :is(header, footer, .fly-stage, .fly-clock) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+}
+.fly-progress header {
+  background: var(--surface-page);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 15px;
+}
+.fly-progress strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fly-progress button {
+  flex: none;
+  background: var(--surface-card);
+  color: inherit;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  font: 13px var(--ov-font);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.fly-progress button:hover { background: var(--surface-hover); }
+.fly-progress .fly-stage { overflow-wrap: anywhere; }
+.fly-progress .fly-stage b { font-size: 22px; color: var(--fly-done); }
+.fly-progress progress {
+  display: block;
+  width: calc(100% - 36px);
+  margin: 0 18px;
+  height: 14px;
+  accent-color: var(--fly-done);
+}
+.fly-progress .fly-clock { flex-wrap: wrap; }
+.fly-progress footer { border-top: 1px solid var(--border-subtle); }
+.fly-progress small { font-size: 12px; color: var(--text-secondary); }
+.fly-progress[data-compact='true'] {
+  left: auto;
+  right: 12px;
+  transform: none;
+  width: min(320px, calc(100vw - 24px));
+}
+.fly-progress[data-compact='true'] header { font-size: 13px; padding: 6px 10px; }

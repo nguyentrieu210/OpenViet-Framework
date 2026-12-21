@@ -1,0 +1,1 @@
+- [x] T001 FR-1911 FR-1912 SC-1911 `apps/web/src/flycam/HostedFlycam.tsx` `apps/web/src/flycam/flycam.css` `e2e/flycam.quick.mjs` `specs/191-flycam-web/spec.md` `specs/191-flycam-web/plan.md` `specs/191-flycam-web/tasks.md` | check: verify-flycam-perf

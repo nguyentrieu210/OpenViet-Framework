@@ -113,7 +113,7 @@ try {
       await act();
       return page.evaluate(() => window.lap);
     };
-    const working = /Tìm điểm|Đã đọc điểm|Ghép điểm/;
+    const working = /Tìm điểm|Đã đọc điểm|Ghép điểm|Căn ảnh và bình sai/;
 
     for (const name of ['Căn ảnh', 'Chạy tự động']) await why(name, 'Chưa có ảnh');
     await add(gps, 8);
@@ -148,7 +148,16 @@ try {
       await expect(page.locator('dialog[open]')).toHaveCount(0);
       for (const name of ['Căn ảnh', 'Chạy tự động']) await why(name, 'Đang xử lý');
       await expect(status).toContainText(working, { timeout: 60000 });
-      stops.push(await timed(() => tool('Dừng xử lý').click(), 'Đã dừng. Có thể chạy lại.'));
+      const panel = page.getByRole('dialog', { name: 'Tiến độ xử lý' });
+      await expect(panel.getByRole('progressbar')).toBeVisible();
+      if (i === 0) {
+        await panel.getByText('Thu gọn').click();
+        await expect(panel.getByRole('progressbar')).toHaveCount(0);
+        await panel.getByText('Mở rộng').click();
+        await expect(panel).toContainText('Đã chạy');
+      }
+      stops.push(await timed(() => (i === 0 ? panel.getByText('Dừng tác vụ') : tool('Dừng xử lý')).click(), 'Đã dừng. Có thể chạy lại.'));
+      await expect(panel).toHaveCount(0);
       assert.deepEqual(await tools(), ['Chạy tự động', 'Căn ảnh', ...steps, 'Chạy tiếp', 'Dừng xử lý', 'Xuất…']);
     }
     console.log('Click to progress ms', starts.map(Math.round), 'stop ms', stops.map(Math.round));
