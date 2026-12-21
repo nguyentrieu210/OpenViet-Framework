@@ -535,7 +535,7 @@ export async function processBrowser(
           : geo.passed
             ? 'Đã căn ảnh'
             : 'Cần kiểm tra mốc',
-    ['ortho:', 'features:', 'flight-stage'],
+    ['ortho:', 'features:', 'flight-stage', 'unit:'],
     true,
   );
   if (job) await clearStages(job);
