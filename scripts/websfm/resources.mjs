@@ -15,6 +15,10 @@ export function resourcePlugin() {
         edit('thumbnails.requestThumbnail(item, { source: extra?.thumb ?? file })',
           'if (!globalThis.flyDetect) thumbnails.requestThumbnail(item, { source: extra?.thumb ?? file })')
       } else if (id.endsWith('/stores/images/detection.js')) {
+        // Rehydrate worker output through the same keypoint/descriptor path.
+        edit('const res = await detectKeypoints(',
+          'const detect = globalThis.flyDetect?.wrap?.(img.name, detectKeypoints) ?? detectKeypoints; const res = await detect(')
+        edit('maxDim: res0.maxDim,', 'maxDim: globalThis.flyDetect?.limit ? Math.min(res0.maxDim || Infinity, globalThis.flyDetect.limit) : res0.maxDim,')
         // Pass a File handle to the worker. Fetching each object URL into a
         // second Blob can exhaust the browser blob store on long flights.
         edit('computeSourceOf(img),',

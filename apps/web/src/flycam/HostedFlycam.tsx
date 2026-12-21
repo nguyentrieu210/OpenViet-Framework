@@ -35,6 +35,7 @@ import {
 import { native, type Progress } from './desktop';
 import {
   machine,
+  presets,
   defaults,
   filesByName,
   openProject,
@@ -43,7 +44,7 @@ import {
   type Profile,
   type Snapshot,
 } from './project';
-import { QualitySelect, Settings, type Stage } from './Settings';
+import { BasicSettings, QualitySelect, Settings, type Stage } from './Settings';
 import { quickOff } from './quick';
 import { changedParts, original, type Quality } from './quality';
 import { Survey } from './Survey';
@@ -125,18 +126,22 @@ function FlightProgress({ profile, state, cancel }: { profile: Profile; state: P
           <div className="fly-stage"><span>{state.label}</span><b>{percent}%</b></div>
           <progress aria-label="Tiến độ tác vụ" max={100} value={percent} />
           {m && <div className="fly-meter" aria-label="Tài nguyên bước hiện tại">
-            <span>Worker có việc <b>{m.busy}/{m.limit}</b></span>
-            <span title="Luồng đã khởi tạo trong worker có việc">Rayon <b>{m.isolated ? m.rayon : 'Không cô lập'}</b></span>
-            <span title="Bộ nhớ tuyến tính WASM của nhóm worker">WASM <b>{(m.bytes / 1048576).toFixed(1)} MiB</b></span>
+            <span title="Số worker đang có việc trên tổng số worker được phép">CPU · tác vụ <b>{m.busy}/{m.limit}</b></span>
             <span>{pageMiB != null ? 'RAM trang' : 'Heap JS'} <b>{pageMiB != null ? pageMiB + ' MiB' : heap ? Math.round(heap / 1048576) + ' MiB' : '—'}</b></span>
-            <span>GPU <b>{gpu}</b> · {m.submits} lượt gửi ở bước này</span>
+            <span>GPU <b>{gpu}</b></span>
+            <details>
+              <summary>Chi tiết tài nguyên</summary>
+              <div>Worker có việc {m.busy}/{m.limit} · Rayon {m.isolated ? m.rayon : 'Không cô lập'}</div>
+              <div>WASM {(m.bytes / 1048576).toFixed(1)} MiB · GPU {m.submits} lượt gửi ở bước này</div>
+              <small>{label}</small>
+            </details>
           </div>}
           <div className="fly-clock">
             <span>Đã chạy <b>{clock}</b></span>
             {eta > 0 && <span>Còn khoảng {eta} phút</span>}
           </div>
           <footer>
-            <small title={label}>Giới hạn {m?.limit ?? threads} luồng · {m?.budget ?? ram} GiB · {profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động'}</small>
+            <small>{state.label.startsWith('WebSfM') ? 'Giữ tab mở trong khi xử lý' : ''}</small>
             <button type="button" onClick={cancel}>Dừng tác vụ</button>
           </footer>
         </>
@@ -395,6 +400,14 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   const [notice, setNotice] = useState(''),
     [over, drag] = useState(false);
   const [log, setLog] = useState<Log[]>([]);
+  const [picker, setPicker] = useState(false);
+  const [basic, setBasic] = useState(false);
+  const [storage, setStorage] = useState({ autoSave, copy, bundle });
+  function configure(simple: boolean) {
+    setStorage({ autoSave, copy, bundle });
+    setBasic(simple);
+    setDialog('align');
+  }
   const [dialog, setDialog] = useState<'align' | Stage>();
   const [params, setParams] = useState<Params>(defaults);
   const [snapshot, save] = useState<Snapshot>();
@@ -552,6 +565,15 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     }
   }, [queued]);
   function applySettings(launch?: 'auto' | 'align') {
+    if (storage.autoSave !== autoSave || storage.copy !== copy) {
+      setAutoSave(storage.autoSave);
+      setCopy(storage.copy);
+      detach();
+    }
+    if (storage.bundle !== bundle) {
+      setBundle(storage.bundle);
+      save(undefined);
+    }
     if (draft) {
       const { quality, after, ...rest } = draft.profile;
       const { quality: previous, after: _, ...base } = params.profile;
@@ -640,7 +662,13 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       change(
         // An untouched reference follows the photos; other settings, such as Sau khi thêm ảnh, do not count.
         params.ref === defaults.ref && readiness([...photos, ...group]).gps
-          ? { ...params, ref: { ...params.ref, mode: 'gps' } }
+          ? {
+              ...params,
+              ref: { ...params.ref, mode: 'gps' },
+              profile: !native && params.profile === defaults.profile && params.profile.mode === 'balanced'
+                ? { ...params.profile, mode: 'high', side: presets.high[0], tile: presets.high[3] }
+                : params.profile,
+            }
           : params,
       );
       done(skipped ? 'Đã bỏ qua ' + skipped + ' tệp khác định dạng.' : '');
@@ -773,6 +801,10 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           params: saved.params,
           snapshot: saved.snapshot,
         };
+        result(undefined);
+        filterBy('Tất cả');
+        chooseMark(0);
+        space.open('photo');
         setPhotos(input.photos);
         setParams(input.params);
         save(input.snapshot);
@@ -857,9 +889,11 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       if (cache) await exclusive(id, execute);
       else await execute();
     } catch (e) {
-      if (cache && checkpoint.current && !restore?.complete) setPending(launch);
+      if (cache && checkpoint.current && (!restore || applied) && !restore?.complete) setPending(launch);
       if (!abort.signal.aborted) setFault(reached);
-      done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
+      done(abort.signal.aborted
+        ? cache && checkpoint.current ? 'Đã dừng. Bấm Chạy tiếp để dùng lại mốc đã lưu.' : 'Đã dừng. Chưa có mốc tự lưu.'
+        : friendlyError(e));
       // A saved run that reached its checkpoint goes on from there in this tab, with or without Tự lưu.
       if (e instanceof Missing) setNeed({ e, launch, choice, job: restore && !applied ? restore : undefined });
     }
@@ -983,7 +1017,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   const steps: Action[] = [
     { ...stepAction(1, 'add', 'Thêm ảnh…', 'addPoint', () => pick(false)), key: 'Ctrl+O', state: undefined },
     // SPEC 117 FR-1176: the settings open before the first add, so Sau khi thêm ảnh can apply to it.
-    { ...stepAction(2, 'align', 'Căn ảnh…', 'processing', () => setDialog('align')), off: busy ? 'Đang xử lý' : '' },
+    { ...stepAction(2, 'align', 'Căn ảnh…', 'processing', () => configure(false)), off: busy ? 'Đang xử lý' : '' },
     ...(native ? [] : [stepAction(3, 'dense', 'Dựng điểm dày…', 'draw', () => setDialog('dense'))]),
     stepAction(stepOf('Tạo DEM'), 'dem', 'Tạo DEM…', 'area', () => setDialog('dem')),
     stepAction(stepOf('Tạo Ortho'), 'ortho', 'Tạo Ortho…', 'grid', () => setDialog('ortho')),
@@ -1150,17 +1184,22 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
   };
   // Kept, dimmed, while it runs: a button that left the toolbar would drop the keyboard focus.
   const resume: Action[] =
-    pending && !native
+    !native
       ? [
           {
             id: 'resume',
             title: 'Chạy tiếp',
             glyph: 'next',
             off: busy ? 'Đang xử lý' : '',
-            run: () => void web(pending),
+            run: () => pending && !need ? void web(pending) : setPicker(true),
           },
         ]
       : [];
+  const processPhotos: Action = {
+    id: 'process', title: 'Xử lý', glyph: 'refresh', off: busy ? 'Đang xử lý' : '',
+    run: () => configure(true),
+  };
+  const settings: Action = { ...steps[1], id: 'settings', title: 'Cài đặt', glyph: 'processing', state: undefined };
   const menus: Record<string, Action[]> = {
     Tệp: [
       steps[0],
@@ -1219,9 +1258,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       ...panes,
       { id: 'layout.reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: space.reset },
     ],
-    'Quy trình': [steps[0], autoRun, alignRun, ...steps.slice(1), ...resume, stopAction],
+    'Quy trình': [steps[0], processPhotos, autoRun, alignRun, ...steps.slice(1), ...resume, stopAction],
     'Công cụ': [
-      tools.audit,
+      settings, tools.audit,
       ...(onThree ? [file.three] : []),
       ...(onMap ? [tools.map, tools.raster] : []),
       file.geojson,
@@ -1245,6 +1284,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     if (!active) {
       setDialog(undefined);
       review(false);
+      setPicker(false);
     }
   }, [active]);
 
@@ -1287,7 +1327,7 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
       'Căn ảnh',
       'processing',
       2,
-      () => (run ? space.open('model') : !steps[1].off && setDialog('align')),
+      () => (run ? space.open('model') : !steps[1].off && configure(true)),
       [docs[0], steps[1], alignRun, autoRun],
       run && run.report.registered + '/' + run.report.total + ' ảnh',
     ),
@@ -1618,72 +1658,10 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           <Toolbar
             label="Thanh công cụ Flycam"
             groups={[
-              ['Tệp', [steps[0], file.folder, file.open, file.save, file.result, file.close]],
-              ['Quy trình', [autoRun, alignRun, ...steps.slice(2, -1), ...resume, stopAction, steps[steps.length - 1]]],
-              [
-                'Công cụ',
-                [
-                  tools.audit,
-                  ...(onThree ? [file.three] : []),
-                  file.geojson,
-                  ...(onMap ? [tools.map, tools.raster] : []),
-                ],
-              ],
-              ['Chế độ xem', docs],
+              ['Quy trình', [steps[0], processPhotos, ...resume, steps[steps.length - 1], settings]],
+              ...(run ? [['Chế độ xem', docs.filter((a) => !a.off)] as [string, Action[]]] : []),
             ]}
           />
-          {!native && current && (
-            <label
-              className="fly-autosave"
-              title="Khi chạy, lưu tiến độ trong hồ sơ trình duyệt này, ảnh gốc giữ nguyên chỗ cũ. Đóng bộ ảnh để quản lý các bản lưu."
-            >
-              <input
-                disabled={busy}
-                type="checkbox"
-                checked={autoSave}
-                onChange={(e) => {
-                  setAutoSave(e.target.checked);
-                  detach();
-                }}
-              />
-              Tự lưu trên máy
-            </label>
-          )}
-          {!native && current && autoSave && !!unlinked.length && (
-            <label
-              className="fly-autosave"
-              title="Cho ảnh nạp qua ô chọn tệp: Chạy tiếp sau khi đóng trang không cần chọn lại ảnh."
-            >
-              <input
-                disabled={busy}
-                type="checkbox"
-                checked={copy}
-                onChange={(e) => {
-                  setCopy(e.target.checked);
-                  detach();
-                }}
-              />
-              Chép ảnh vào trình duyệt
-            </label>
-          )}
-          {!native && current && !unlinked.length && (
-            <label
-              className="fly-autosave"
-              title="Lưu dự án kèm bản sao ảnh gốc, để mở ở máy khác không cần thư mục ảnh."
-            >
-              <input
-                disabled={busy}
-                type="checkbox"
-                checked={bundle}
-                onChange={(e) => {
-                  setBundle(e.target.checked);
-                  // A project saved without the photos can be saved again with them.
-                  save(undefined);
-                }}
-              />
-              Chép ảnh vào dự án
-            </label>
-          )}
           <div role="status" className="fly-status" data-busy={busy} title={state?.label ?? notice}>
             {state ? (
               <>
@@ -1712,11 +1690,6 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
               <span>{notice}</span>
             )}
           </div>
-          {pending && !busy && !native && current && (
-            <Button type="primary" size="small" onClick={() => web(pending)}>
-              Chạy tiếp
-            </Button>
-          )}
           {need && !busy && (
             <Button
               type="primary"
@@ -1745,33 +1718,60 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
           />
         </Suspense>
       )}
+      {picker && (
+        <Dialog title="Chạy tiếp" onClose={() => setPicker(false)}
+          footer={<Button onClick={() => setPicker(false)}>Đóng</Button>}>
+          <Recovery owner={owner} busy={busy} picker onOpen={(job) => {
+            if (photos.length && !confirm('Thay bộ ảnh đang mở bằng bản tự lưu này? Thay đổi chưa lưu sẽ mất.')) return;
+            setPicker(false);
+            void web(job.phase, job);
+          }} />
+        </Dialog>
+      )}
       {dialog === 'align' && (
         <Dialog
-          title="Căn ảnh"
+          title={basic ? "Xử lý ảnh" : "Cài đặt"}
           onClose={() => setDialog(undefined)}
           footer={
             <>
-              <Button onClick={() => setDialog(undefined)}>Đóng</Button>
-              <Button disabled={busy} onClick={() => applySettings()}>
-                Áp dụng
-              </Button>
-              <Button disabled={unavailable} onClick={() => applySettings('align')}>
-                Căn ảnh
-              </Button>
-              {pendingSettings.profile.stage === 'full' && (
-                <Button type="primary" data-autofocus disabled={unavailable} onClick={() => applySettings('auto')}>
-                  Chạy tự động
-                </Button>
+              {basic ? (
+                <>
+                  <Button onClick={() => setBasic(false)}>Cài đặt nâng cao</Button>
+                  <Button type="primary" data-autofocus disabled={unavailable}
+                    onClick={() => applySettings(pendingSettings.profile.stage === 'align' ? 'align' : 'auto')}>
+                    Bắt đầu
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button onClick={() => setBasic(true)}>Cơ bản</Button>
+                  <Button disabled={busy} onClick={() => applySettings()}>Áp dụng</Button>
+                  <Button disabled={unavailable} onClick={() => applySettings('align')}>Căn ảnh</Button>
+                  {pendingSettings.profile.stage === 'full' && (
+                    <Button type="primary" disabled={unavailable} onClick={() => applySettings('auto')}>Chạy tự động</Button>
+                  )}
+                </>
               )}
             </>
           }
         >
-          <p className="fly-readiness" data-blocked={blocked}>
-            {summary}
-            <br />
-            {hint}
-          </p>
+          <p className="fly-readiness" data-blocked={unavailable}>{summary}</p>
           <fieldset disabled={busy} className="fly-pane">
+            {basic ? <BasicSettings params={pendingSettings} change={setDraft} gps={check.gps} /> : <>
+            {!native && <div className="fly-form fly-storage">
+              <h3>Lưu và chạy tiếp</h3>
+              <label className="fly-check"><input type="checkbox" checked={storage.autoSave}
+                onChange={e => setStorage({ ...storage, autoSave: e.target.checked })} />Tự lưu trên máy</label>
+              {storage.autoSave && (!current || !!unlinked.length) && (
+                <label className="fly-check"><input type="checkbox" checked={storage.copy}
+                  onChange={e => setStorage({ ...storage, copy: e.target.checked })} />Chép ảnh vào trình duyệt</label>
+              )}
+              {(!current || !unlinked.length) && (
+                <label className="fly-check"><input type="checkbox" checked={storage.bundle}
+                  onChange={e => setStorage({ ...storage, bundle: e.target.checked })} />Chép ảnh vào dự án</label>
+              )}
+              <small>{storage.autoSave ? 'Ảnh chưa chép có thể cần chọn lại thư mục khi mở lại trang.' : 'Đóng trang sẽ mất tiến độ mới.'}</small>
+            </div>}
             <Settings
               qualityChange={(quality) =>
                 setDraft({ ...pendingSettings, profile: { ...pendingSettings.profile, quality } })
@@ -1781,7 +1781,9 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
               params={pendingSettings}
               change={setDraft}
             />
+            </>}
           </fieldset>
+          {basic && <small>{unavailable ? hint : !storage.autoSave && !native ? 'Tự lưu đang tắt.' : ''}</small>}
         </Dialog>
       )}
       {run && dialog && dialog !== 'align' && (

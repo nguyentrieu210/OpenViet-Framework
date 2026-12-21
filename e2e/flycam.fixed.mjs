@@ -41,6 +41,22 @@ try {
     expect(main.width).toBeGreaterThan(tree.width);
   }
   await checkLayout();
+  const bar = page.getByRole('toolbar', { name: 'Thanh công cụ Flycam' });
+  const buttons = bar.getByRole('button');
+  expect(await buttons.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))))
+    .toEqual(['Thêm ảnh…', 'Xử lý', 'Chạy tiếp', 'Xuất…', 'Cài đặt']);
+  const open = name => bar.getByRole('button', { name, exact: true }).click({timeout:3000});
+  await open('Xử lý');
+  const dialog = page.locator('dialog[open]');
+  await expect(dialog).toContainText('Hệ tọa độ');
+  await expect(dialog).not.toContainText('Bộ xử lý');
+  await expect(dialog.getByText('Bắt đầu', {exact:true})).toBeDisabled();
+  await dialog.getByText('Cài đặt nâng cao').click();
+  await expect(dialog).toContainText('Tự lưu trên máy');
+  await page.keyboard.press('Escape');
+  await open('Chạy tiếp');
+  await expect(dialog).toContainText('Chưa có bản tự lưu');
+  await page.keyboard.press('Escape');
   await select(/^Tham chiếu/);
   await expect(pane('reference')).toBeVisible();
   await select(/^Không gian làm việc/);

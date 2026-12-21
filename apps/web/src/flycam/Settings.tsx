@@ -465,3 +465,44 @@ export function Settings({
     </div>
   );
 }
+
+export function BasicSettings({ params, change, gps }: {
+  params: Params; change: (p: Params) => void; gps: boolean;
+}) {
+  const { profile: p, ref } = params;
+  const target = p.stage === 'align' ? 'align' : ref.mode;
+  return (
+    <div className="fly-form fly-basic">
+      <label>Chất lượng
+        <select value={p.mode} onChange={e => {
+          const mode = e.target.value as keyof typeof presets;
+          const [side, threads, ram, tile] = presets[mode];
+          change({ ...params, profile: { ...p, mode, side, tile,
+            ...(native ? {threads, ram} : machine({...p, mode})) } });
+        }}>
+          <option value="low">Tiết kiệm</option>
+          <option value="balanced">Cân bằng</option>
+          <option value="high">Cao</option>
+          {p.mode === 'custom' && <option value="custom" disabled>Tùy chỉnh</option>}
+        </select>
+      </label>
+      <label>Sản phẩm
+        <select value={target} onChange={e => {
+          const value = e.target.value;
+          if (value === 'align') return change({...params, profile:{...p, stage:'align'}});
+          const mode = value as Params['ref']['mode'];
+          change({...params, ref:{...ref, mode}, profile:{...p, stage:'full', websfm: !native && mode === 'gps',
+            outputs: mode === 'relative' ? ['cloud','mesh'] : ['cloud','ortho','dsm','dtm','mesh']}});
+        }}>
+          <option value="gps" disabled={!gps}>Bản đồ trực ảnh và 3D</option>
+          {ref.mode === 'gcp' && <option value="gcp">Bản đồ theo mốc đo</option>}
+          <option value="relative">Đám mây 3D</option>
+          <option value="align">Chỉ căn ảnh</option>
+        </select>
+      </label>
+      <div>Tài nguyên <strong>{p.mode === 'custom' ? 'Tùy chỉnh' : p.accelerator === 'cpu' ? 'CPU' : 'Tự động'}</strong></div>
+      <div>Hệ tọa độ <strong>{ref.mode === 'gps' ? 'Theo GPS ảnh' : ref.mode === 'gcp' ? 'EPSG ' + ref.epsg : 'Tương đối'}</strong></div>
+      {!gps && ref.mode !== 'gcp' && <small>Cần GPS có độ cao hoặc mốc đo để tạo bản đồ.</small>}
+    </div>
+  );
+}

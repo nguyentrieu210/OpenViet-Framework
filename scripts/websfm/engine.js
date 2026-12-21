@@ -120,8 +120,8 @@ async function products(recon,images,epsg,signal,ram){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.flycamRevision=200
-window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+window.flycamRevision=202
+window.runFlight=async ({files,names=[],checkpoint,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
   useSensorsStore()
@@ -140,7 +140,24 @@ window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,ful
   let id, timer, current
   const resources = []
   const urls=[]
+  let reused=0
   const detection={
+    limit,
+    wrap:(name,compute)=>async (source,options,callbacks)=>{
+      const i=detection.index.get(name)
+      if(!checkpoint || i==null || detection.errors.has(name)) return compute(source,options,callbacks)
+      const signature=JSON.stringify(options)
+      const saved=await checkpoint(i,signature)
+      signal.throwIfAborted()
+      if(saved?.keypoints?.data?.length && saved.descriptors?.byteLength){
+        reused++
+        return structuredClone(saved)
+      }
+      const result=await compute(source,options,callbacks)
+      if(result?.keypoints?.data?.length && result.descriptors?.byteLength)
+        await checkpoint(i,signature,result)
+      return result
+    },
     signal,errors:new Map(),index:new Map(files.map((f,i)=>[f.name,i])),
     name:i=>names[i]||files[i]?.name||'Ảnh không rõ tên',
     reopen:i=>{const url=URL.createObjectURL(files[i]);urls.push(url);return url},
@@ -190,7 +207,7 @@ window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,ful
       signal.throwIfAborted()
       await images.addImages(structuredClone(files.slice(i,i+8)))
       const count=images.images.length
-      notify({label:'WebSfM 200 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+      notify({label:'WebSfM 202 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
       const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
       if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
     }
@@ -227,6 +244,7 @@ window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,ful
       resources.push({step,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
       if(step==='match') usedGpu=submits>0
       current=null
+      if(step==='detect' && reused)notify({label:'Đã dùng lại điểm của '+reused+'/'+files.length+' ảnh',percent:21})
       stage(step)
       if(step==='sparse'){
         sparse=sparseModel(recon.mainSparseCloud,images.images)
