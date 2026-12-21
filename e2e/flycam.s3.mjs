@@ -2,6 +2,7 @@ import { createServer } from 'node:https';
 import { createHash, createHmac, X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
@@ -127,6 +128,67 @@ export async function checkS3(page, browser, root, origin, allow) {
   const path = '/local-flight/flycam/index.html';
   allow(endpoint);
   try {
+    await page.locator('summary').filter({ hasText: 'Tùy chọn ZIP' }).click();
+    const zoom = page.getByLabel('Zoom cuối của ZIP');
+    await zoom.fill('25');
+    await expect(button('Tải ZIP WebP')).toBeDisabled();
+    await zoom.fill('19');
+    await page.getByLabel('Chất lượng ZIP').fill('94');
+    const download = page.waitForEvent('download', { timeout: 30000 });
+    await button('Tải ZIP WebP').click();
+    const zip = await download;
+    assert.equal(zip.suggestedFilename(), 'flycam-webp.zip');
+    await zip.saveAs(join(root, 'map.zip'));
+    const entries = JSON.parse(
+      execFileSync(
+        'python',
+        [
+          '-c',
+          [
+            'from zipfile import ZipFile',
+            'import json,re',
+            'z=ZipFile("map.zip")',
+            'assert z.testzip() is None',
+            'assert {"index.html","map.json","README.txt"} <= set(z.namelist())',
+            'assert all(re.fullmatch(r"(index[.]html|map[.]json|README[.]txt|[0-9]+/[0-9]+/[0-9]+[.]webp)", f) for f in z.namelist())',
+            'assert json.loads(z.read("map.json"))["tiles"]==["{z}/{x}/{y}.webp"]',
+            'assert json.loads(z.read("map.json"))["maxzoom"]==19',
+            'z.extractall("site")',
+            'print(json.dumps(z.namelist()))',
+          ].join('\n'),
+        ],
+        { cwd: root },
+      ).toString(),
+    );
+    assert.equal(signed + preflight, 0);
+    const offline = await browser.newPage();
+    try {
+      for (const f of entries) {
+        const data = await readFile(join(root, 'site', f));
+        const type = f.endsWith('.webp') ? 'image/webp' : 'text/html';
+        files.set('/site/' + f, { data, headers: { 'content-type': type } });
+      }
+      for (const url of [
+        pathToFileURL(join(root, 'site', 'index.html')).href,
+        endpoint + '/site/index.html',
+      ]) {
+        await offline.goto(url);
+        await expect
+          .poll(() =>
+            offline
+              .locator('main img')
+              .evaluateAll(
+                (imgs) =>
+                  imgs.length > 0 && imgs.every((i) => i.naturalWidth === 256 && i.naturalHeight === 256),
+              ),
+          )
+          .toBe(true);
+      }
+    } finally {
+      await offline.close();
+      for (const f of entries) files.delete('/site/' + f);
+    }
+    console.log('PASS ZIP WebP offline and HTTPS subfolder', entries.length);
     await button('WebP và S3').click();
     await expect(button('Xuất bản WebP lên S3')).toBeDisabled();
     for (const [key, value] of [

@@ -1,4 +1,5 @@
 import { AwsClient } from 'aws4fetch';
+import { Zip, ZipPassThrough } from 'fflate';
 import proj4 from 'proj4';
 import { bytesToHex } from '@noble/hashes/utils';
 import viewer from '../../../../tools/flycam/viewer.html?raw';
@@ -6,6 +7,7 @@ import type { Destination } from './desktop';
 import type { Result } from './results';
 
 export type Upload = {
+  archive?: boolean;
   settings: Destination;
   grid: NonNullable<Result['grid']>;
   epsg: number;
@@ -105,11 +107,34 @@ function storage(s: Destination) {
   return { head: (key: string) => request(key), put };
 }
 
-async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
+function zipStorage() {
+  const parts: BlobPart[] = [];
+  let bytes = 0;
+  const zip = new Zip((err, chunk) => {
+    if (err) throw err;
+    bytes += chunk.length;
+    if (bytes >= 0xffffffff) throw Error('ZIP vượt 4 GB. Giảm mức zoom hoặc chia vùng xuất.');
+    parts.push(chunk.slice().buffer);
+  });
+  return {
+    async put(key: string, body: Blob) {
+      const entry = new ZipPassThrough(key);
+      zip.add(entry);
+      entry.push(new Uint8Array(await body.arrayBuffer()), true);
+      return true;
+    },
+    finish() {
+      zip.end();
+      return new Blob(parts, { type: 'application/zip' });
+    },
+  };
+}
+
+async function publish({ archive, settings: s, image, digest, epsg, grid: g }: Upload) {
   const prefix = s.prefix.replace(/^\/+|\/+$/g, '');
   if (!prefix.split('/').every((p) => /^[A-Za-z0-9_-]+$/.test(p)))
     throw Error('Chọn thư mục riêng, chỉ dùng chữ không dấu, số, gạch dưới hoặc gạch ngang.');
-  const web = https(s.web).href.replace(/\/+$/, '');
+  const web = archive ? '' : https(s.web).href.replace(/\/+$/, '');
   const { minZoom: minzoom, maxZoom: maxzoom, quality } = s;
   if (
     ![minzoom, maxzoom, quality].every(Number.isInteger) ||
@@ -129,15 +154,18 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
     (await sha(image)) !== digest
   )
     throw Error('Bình đồ sai hệ tọa độ hoặc nội dung đã thay đổi.');
-  const store = storage(s);
-  const key = prefix + '/index.html';
-  const previous = await store.head(key);
+  const zip = archive ? zipStorage() : undefined;
+  const remote = archive ? undefined : storage(s);
+  const store = zip ?? remote!;
+  const root = archive ? '' : prefix + '/';
+  const key = root + 'index.html';
+  const previous = await remote?.head(key);
   if (previous && previous.get('x-amz-meta-publisher') !== publisher)
     throw Error('Đã có trang khác hoặc thiếu thông tin chủ bản đồ. Kiểm tra CORS hoặc chọn thư mục riêng.');
   const version = await sha(
     new Blob([JSON.stringify(['web-1', digest, g, epsg, minzoom, maxzoom, quality])]),
   );
-  const folder = 'maps/' + version + '/';
+  const folder = archive ? '' : 'maps/' + version + '/';
   const utm = '+proj=utm +zone=' + (epsg % 100) + (epsg >= 32700 ? ' +south' : '') + ' +datum=WGS84 +units=m';
   const convert = proj4(utm, 'EPSG:3857');
   let l = Infinity,
@@ -170,6 +198,7 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
     ranges[z] = [west, north, east, south];
     total += (east - west) * (south - north);
   }
+  if (archive && total + 3 >= 65535) throw Error('Quá nhiều ô cho một ZIP. Giảm mức zoom cuối.');
   const bitmap = await createImageBitmap(image);
   if (bitmap.width !== g.width || bitmap.height !== g.height)
     throw Error('Kích thước bình đồ không khớp báo cáo.');
@@ -177,6 +206,7 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
   src.drawImage(bitmap, 0, 0);
   bitmap.close();
   const pixels = src.getImageData(0, 0, g.width, g.height).data;
+  src.canvas.width = 1;
   const canvas = new OffscreenCanvas(256, 256),
     ctx = canvas.getContext('2d')!,
     tile = ctx.createImageData(256, 256);
@@ -227,11 +257,11 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
         ctx.putImageData(tile, 0, 0);
         const body = await canvas.convertToBlob({ type: 'image/webp', quality: quality / 100 });
         if (body.type !== 'image/webp') throw Error('Trình duyệt không hỗ trợ mã hóa WebP.');
-        if (await store.put(prefix + '/' + folder + z + '/' + x + '/' + y + '.webp', body)) uploaded++;
+        if (await store.put(root + folder + z + '/' + x + '/' + y + '.webp', body)) uploaded++;
         else reused++;
         self.postMessage({
           progress: {
-            label: 'WebP lên S3 · ' + (uploaded + reused) + '/' + total,
+            label: (archive ? 'ZIP WebP · ' : 'WebP lên S3 · ') + (uploaded + reused) + '/' + total,
             percent: (98 * (uploaded + reused)) / total,
           },
         });
@@ -249,7 +279,7 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
     tiles: ['{z}/{x}/{y}.webp'],
   };
   await store.put(
-    prefix + '/' + folder + 'map.json',
+    root + folder + 'map.json',
     new Blob([JSON.stringify(metadata)], { type: 'application/json' }),
   );
   metadata.tiles = [folder + metadata.tiles[0]];
@@ -258,6 +288,15 @@ async function publish({ settings: s, image, digest, epsg, grid: g }: Upload) {
     new Blob([viewer.replace('/*CONFIG*/', JSON.stringify(metadata))], { type: 'text/html; charset=utf-8' }),
     previous,
   );
+  if (zip) {
+    await zip.put(
+      'README.txt',
+      new Blob([
+        'Giải nén rồi mở index.html trong trình duyệt.\r\nĐưa lên web: chép toàn bộ nội dung đã giải nén vào một thư mục riêng trên máy chủ tĩnh, giữ nguyên đường dẫn. Mở URL thư mục đó kèm /index.html.\r\nXYZ: {z}/{x}/{y}.webp (EPSG:3857). Thông tin phạm vi và zoom nằm trong map.json.',
+      ]),
+    );
+    return { blob: zip.finish(), uploaded, reused, url: '' };
+  }
   return { url: web + '/' + key, uploaded, reused };
 }
 self.onmessage = async ({ data }: MessageEvent<Upload>) => {
@@ -268,7 +307,9 @@ self.onmessage = async ({ data }: MessageEvent<Upload>) => {
       error:
         error instanceof Error && error.constructor === Error
           ? error.message
-          : 'Không thể xuất bản. Kiểm tra URL, CORS và cấu hình S3.',
+          : data.archive
+            ? 'Không thể tạo ZIP. Kiểm tra dung lượng bộ nhớ và hỗ trợ WebP.'
+            : 'Không thể xuất bản. Kiểm tra URL, CORS và cấu hình S3.',
     });
   }
 };

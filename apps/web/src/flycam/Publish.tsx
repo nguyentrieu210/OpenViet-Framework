@@ -1,9 +1,15 @@
 import { useState, useEffect } from 'react';
+import { downloadBlob } from '@openviet-framework/workbench';
 import type { Run } from './results';
 import type { Upload } from './s3.worker';
 import { native, type Progress, type Destination } from './desktop';
 export type StartWeb = () => { signal: AbortSignal; progress: (p: Progress) => void };
-function publishBrowser(run: Run, settings: Destination, { signal, progress }: ReturnType<StartWeb>) {
+function publishBrowser(
+  run: Run,
+  settings: Destination,
+  { signal, progress }: ReturnType<StartWeb>,
+  archive = false,
+) {
   const r = run.report,
     image = run.files.get('ortho.png');
   if (
@@ -19,20 +25,25 @@ function publishBrowser(run: Run, settings: Destination, { signal, progress }: R
   signal.throwIfAborted();
   const worker = new Worker(new URL('./s3.worker.ts', import.meta.url), { type: 'module' });
   const data: Upload = {
+    archive,
     settings,
     grid: r.orthoGrid ?? r.grid,
     epsg: r.fit.epsg,
     image,
     digest: r.files['ortho.png'],
   };
-  return new Promise<{ url: string; uploaded: number; reused: number }>((resolve, reject) => {
+  return new Promise<{ blob?: Blob; url: string; uploaded: number; reused: number }>((resolve, reject) => {
     function close() {
       worker.terminate();
       signal.removeEventListener('abort', abort);
     }
     function abort() {
       close();
-      reject(Error('Đã dừng xuất bản. Bấm xuất lại để dùng tiếp các ô đã xác minh.'));
+      reject(
+        Error(
+          archive ? 'Đã dừng tạo ZIP.' : 'Đã dừng xuất bản. Bấm xuất lại để dùng tiếp các ô đã xác minh.',
+        ),
+      );
     }
     signal.addEventListener('abort', abort, { once: true });
     worker.onmessage = ({ data }) => {
@@ -63,6 +74,83 @@ const empty: Destination = {
   token: '',
   remember: false,
 };
+export function MapArchive({
+  run,
+  busy,
+  publishWeb,
+  done,
+}: {
+  run: Run;
+  busy: boolean;
+  publishWeb: StartWeb;
+  done: (s: string) => void;
+}) {
+  const [zoom, setZoom] = useState(empty.maxZoom);
+  const [quality, setQuality] = useState(empty.quality);
+  const valid =
+    Number.isInteger(zoom) &&
+    zoom >= 14 &&
+    zoom <= 24 &&
+    Number.isInteger(quality) &&
+    quality >= 1 &&
+    quality <= 100;
+  async function save() {
+    try {
+      const result = await publishBrowser(run, { ...empty, maxZoom: zoom, quality }, publishWeb(), true);
+      if (!result.blob?.size) throw Error('Tệp ZIP trống.');
+      downloadBlob(result.blob, 'flycam-webp.zip');
+      done('Đã tạo ZIP · ' + result.uploaded + ' ô WebP. Giải nén rồi mở index.html.');
+    } catch (e) {
+      done(String(e));
+    }
+  }
+  return (
+    <>
+      <button type="button" className="fly-primary" disabled={busy || !valid} onClick={save}>
+        Tải ZIP WebP
+      </button>
+      <small>
+        Giải nén rồi mở index.html để xem. Để đưa lên web, chép cả thư mục đã giải nén lên máy chủ tĩnh. Không
+        cần tài khoản S3.
+      </small>
+      <details>
+        <summary>
+          Tùy chọn ZIP · zoom 14–{zoom} · WebP {quality}%
+        </summary>
+        <div className="fly-grid">
+          <label>
+            Zoom cuối của ZIP
+            <input
+              type="number"
+              min={14}
+              max={24}
+              value={zoom}
+              disabled={busy}
+              onChange={(e) => setZoom(+e.target.value)}
+            />
+          </label>
+          <label>
+            Chất lượng ZIP
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={quality}
+              disabled={busy}
+              onChange={(e) => setQuality(+e.target.value)}
+            />
+          </label>
+        </div>
+        <small>
+          {valid
+            ? 'Zoom cao cho ảnh chi tiết hơn và tăng dung lượng ZIP.'
+            : 'Nhập zoom từ 14 đến 24 và chất lượng từ 1 đến 100 bằng số nguyên.'}
+        </small>
+      </details>
+    </>
+  );
+}
+
 export function Publish({
   run,
   publishWeb,
@@ -103,6 +191,13 @@ export function Publish({
       />
     </label>
   );
+  const missing = [
+    !s.bucket && 'Bucket',
+    !s.prefix && 'Thư mục',
+    !s.web && 'URL gốc',
+    !s.access && 'Access key',
+    !s.secret && 'Secret key',
+  ].filter(Boolean);
   async function publish() {
     if (native) start();
     link('');
@@ -124,7 +219,8 @@ export function Publish({
   }
   return (
     <div className="fly-form">
-      <h3>Đích xuất bản</h3>
+      <h3>Xuất lên máy chủ S3</h3>
+      {!native && <MapArchive run={run} busy={busy} publishWeb={publishWeb} done={done} />}
       {!native && (
         <small>Khóa chỉ dùng khi bảng này mở. Ưu tiên khóa tạm thời, giới hạn vào thư mục bản đồ.</small>
       )}
@@ -198,14 +294,11 @@ export function Publish({
           {field('quality', 'WebP (1–100)', 'number')}
         </div>
         <p>Chỉ gửi ô ảnh, thông tin bản đồ và trang xem. Quyền đọc và tên miền do chủ kho quản lý.</p>
+        {missing.length > 0 && <small>Cần nhập để gửi lên S3 · {missing.join(', ')}</small>}
         <strong>
           s3://{s.bucket}/{s.prefix}/index.html
         </strong>
-        <button
-          className="fly-primary"
-          disabled={busy || !s.access || !s.secret || !s.bucket || !s.web || !s.prefix}
-          onClick={publish}
-        >
+        <button className="fly-primary" disabled={busy || missing.length > 0} onClick={publish}>
           Xuất bản WebP lên S3
         </button>
         <button

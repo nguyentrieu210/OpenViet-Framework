@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
 import type { Result, Run } from './results';
 import { native } from './desktop';
-import { Publish, type StartWeb } from './Publish';
+import { MapArchive, Publish, type StartWeb } from './Publish';
 import { PointView } from './viewer/PointView';
 import { RasterView } from './viewer/RasterView';
 import { utmWkt } from './viewer/las';
@@ -26,7 +26,9 @@ function TerrainExports({ run }: { run: Run }) {
     dtm = run.files.get('dtm.tif');
   if (!grid || !fit.epsg || !dsm || !dtm) return null;
   const build = (classes: boolean) => {
-    const w = (worker.current = new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
+    const w = (worker.current = new Worker(new URL('./ortho.worker.ts', import.meta.url), {
+      type: 'module',
+    }));
     setPending(true);
     setNote('Đang tính chiều cao…');
     const finish = (msg: string) => {
@@ -72,7 +74,8 @@ function TerrainExports({ run }: { run: Run }) {
       </button>
       <button onClick={bounds}>↓ Khung GIS</button>
       <small role="status">
-        {note} CHM ước tính từ DSM trừ DTM. Lớp 2 ≤ 0,25 m, lớp 3 dưới 2 m, lớp 5 từ 2 m. Có thể gồm công trình.
+        {note} CHM ước tính từ DSM trừ DTM. Lớp 2 ≤ 0,25 m, lớp 3 dưới 2 m, lớp 5 từ 2 m. Có thể gồm công
+        trình.
       </small>
     </>
   );
@@ -195,8 +198,8 @@ function Tables({ r }: { r: Result }) {
       {!!r.fit.cameras?.length && (
         <details>
           <summary>
-            Sai số tâm chụp so với GPS ({r.fit.cameras.length} ảnh) · RMSE ngang {m3(rmse(r.fit.cameras)[0])} m · đứng{' '}
-            {m3(rmse(r.fit.cameras)[1])} m
+            Sai số tâm chụp so với GPS ({r.fit.cameras.length} ảnh) · RMSE ngang {m3(rmse(r.fit.cameras)[0])}{' '}
+            m · đứng {m3(rmse(r.fit.cameras)[1])} m
           </summary>
           <table aria-label="Sai số tâm chụp">
             <thead>
@@ -237,7 +240,8 @@ export function Report({ run }: { run: Run }) {
       <dl>
         <dt>Căn ảnh</dt>
         <dd>
-          Đã căn {r.registered}/{r.total} ảnh · {r.ties.toLocaleString('vi-VN')} điểm liên kết · {r.error.toFixed(3)} px
+          Đã căn {r.registered}/{r.total} ảnh · {r.ties.toLocaleString('vi-VN')} điểm liên kết ·{' '}
+          {r.error.toFixed(3)} px
         </dd>
         {!!r.unregistered.length && (
           <>
@@ -268,8 +272,9 @@ export function Report({ run }: { run: Run }) {
           <>
             <dt>{r.resumed ? 'Dùng lại kết quả căn ảnh' : 'Bộ xử lý'}</dt>
             <dd>
-              {String(r.config.acceleration.device)} · Tìm điểm bằng {String(r.config.acceleration.extraction)} · Ghép
-              điểm bằng {String(r.config.acceleration.matching)}
+              {String(r.config.acceleration.device)} · Tìm điểm bằng{' '}
+              {String(r.config.acceleration.extraction)} · Ghép điểm bằng{' '}
+              {String(r.config.acceleration.matching)}
               {r.config.acceleration.reason && <> · {String(r.config.acceleration.reason)}</>}
             </dd>
           </>
@@ -323,7 +328,8 @@ export function Report({ run }: { run: Run }) {
             <dt>Biến dạng phép chiếu</dt>
             <dd title="Tỷ số diện tích so với mặt phẳng ngang. Mẫu co dưới 0,5 lần hoặc giãn trên 1,5 lần. Không phải sai số đo mốc.">
               {r.config.deformation.folds} đảo chiều · {r.config.deformation.compressed} co ·{' '}
-              {r.config.deformation.stretched} giãn / {r.config.deformation.samples.toLocaleString('vi-VN')} mẫu
+              {r.config.deformation.stretched} giãn / {r.config.deformation.samples.toLocaleString('vi-VN')}{' '}
+              mẫu
             </dd>
           </>
         )}
@@ -358,7 +364,8 @@ export function Report({ run }: { run: Run }) {
           <>
             <dt>Ngân sách xử lý</dt>
             <dd>
-              Tìm điểm {r.config.extraction} luồng · tối đa {r.config.threads} luồng · {r.config.memoryMiB / 1024} GiB
+              Tìm điểm {r.config.extraction} luồng · tối đa {r.config.threads} luồng ·{' '}
+              {r.config.memoryMiB / 1024} GiB
             </dd>
           </>
         )}
@@ -410,8 +417,8 @@ export function Report({ run }: { run: Run }) {
               {r.observed != null && (
                 <small>
                   {' '}
-                  · Ô có điểm đo trên lưới gốc {(100 * r.observed).toFixed(1)}% · Bổ sung {r.extraPairs ?? 0} cặp cho
-                  DSM
+                  · Ô có điểm đo trên lưới gốc {(100 * r.observed).toFixed(1)}% · Bổ sung {r.extraPairs ?? 0}{' '}
+                  cặp cho DSM
                 </small>
               )}
             </dd>
@@ -519,6 +526,14 @@ export function ExportPane({
       ) : (
         <div className="fly-form">
           <h3>Tệp kết quả</h3>
+          {!native &&
+            (available ? (
+              <MapArchive run={run} busy={busy} publishWeb={publishWeb} done={done} />
+            ) : (
+              <small>
+                Để xuất ZIP WebP hoặc gửi lên máy chủ S3, hãy tạo Bình đồ có tọa độ trong Flycam Web.
+              </small>
+            ))}
           {run.local && (
             <button type="button" onClick={() => native?.reveal()}>
               Mở thư mục kết quả
