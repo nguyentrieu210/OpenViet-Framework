@@ -80,6 +80,26 @@ function FlightProgress({ profile, state, cancel }: { profile: Profile; state: P
     advance = percent - start.current.percent,
     eta = advance > 1 && percent < 98 && seconds > 10 ? Math.ceil((seconds * (100 - percent)) / advance / 60) : 0;
   const { threads, ram } = machine(profile);
+  const m = state.meter;
+  const gpu = !m?.gpu ? 'Đã tắt' : m.adapter === 'lost' ? 'Mất thiết bị' :
+    m.adapter === 'software' ? 'Mô phỏng · dùng CPU' : m.submits ? 'WebGPU' : m.adapter ? 'Sẵn sàng' : 'Dùng CPU';
+  const [pageMiB, setPageMiB] = useState<number>();
+  useEffect(() => {
+    const perf = performance as Performance & { measureUserAgentSpecificMemory?: () => Promise<{bytes:number}> };
+    if (!globalThis.crossOriginIsolated || !perf.measureUserAgentSpecificMemory) return;
+    let closed = false;
+    let next: number | undefined;
+    const measure = async () => {
+      try {
+        const result = await perf.measureUserAgentSpecificMemory!();
+        if (closed) return;
+        setPageMiB(Math.round(result.bytes / 1048576));
+        next = window.setTimeout(measure, 10000);
+      } catch { /* Permission policy or unsupported renderer. Keep the heap sample. */ }
+    };
+    void measure();
+    return () => { closed = true; window.clearTimeout(next); };
+  }, []);
   const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
   const label =
     'Ngân sách ' +
@@ -104,12 +124,19 @@ function FlightProgress({ profile, state, cancel }: { profile: Profile; state: P
         <>
           <div className="fly-stage"><span>{state.label}</span><b>{percent}%</b></div>
           <progress aria-label="Tiến độ tác vụ" max={100} value={percent} />
+          {m && <div className="fly-meter" aria-label="Tài nguyên bước hiện tại">
+            <span>Worker có việc <b>{m.busy}/{m.limit}</b></span>
+            <span title="Luồng đã khởi tạo trong worker có việc">Rayon <b>{m.isolated ? m.rayon : 'Không cô lập'}</b></span>
+            <span title="Bộ nhớ tuyến tính WASM của nhóm worker">WASM <b>{(m.bytes / 1048576).toFixed(1)} MiB</b></span>
+            <span>{pageMiB != null ? 'RAM trang' : 'Heap JS'} <b>{pageMiB != null ? pageMiB + ' MiB' : heap ? Math.round(heap / 1048576) + ' MiB' : '—'}</b></span>
+            <span>GPU <b>{gpu}</b> · {m.submits} lượt gửi ở bước này</span>
+          </div>}
           <div className="fly-clock">
             <span>Đã chạy <b>{clock}</b></span>
             {eta > 0 && <span>Còn khoảng {eta} phút</span>}
           </div>
           <footer>
-            <small title={label}>{threads} luồng · {ram} GiB · {profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động'}</small>
+            <small title={label}>Giới hạn {m?.limit ?? threads} luồng · {m?.budget ?? ram} GiB · {profile.accelerator === 'cpu' ? 'CPU' : 'GPU tự động'}</small>
             <button type="button" onClick={cancel}>Dừng tác vụ</button>
           </footer>
         </>
