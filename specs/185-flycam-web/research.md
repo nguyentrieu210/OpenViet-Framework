@@ -1,0 +1,1 @@
+Tham khảo phương pháp bù phơi sáng theo vùng chồng của OpenCV modules/stitching/src/exposure_compensate.cpp và xử lý biên trong OpenDroneMap/ODM opendm/orthophoto.py. Tự triển khai trên dữ liệu sẵn có, không sao chép mã. Ảnh chụp màn hình không đủ để xác định sai số thực địa.

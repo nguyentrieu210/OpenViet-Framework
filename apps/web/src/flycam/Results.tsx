@@ -13,8 +13,8 @@ import type { CloudReply, CloudRequest } from './viewer/cloud.worker';
 export function ModelView({ run }: { run: Run }) {
   return <PointView run={run} />;
 }
-export function OrthoView({ run, ...sources }: { run: Run } & import('./viewer/RasterView').Sources) {
-  return <RasterView run={run} name="ortho" {...sources} />;
+export function OrthoView({ run, actions, ...sources }: { run: Run; actions?:import('react').ReactNode } & import('./viewer/RasterView').Sources) {
+  return <RasterView run={run} name="ortho" {...sources}>{actions}</RasterView>;
 }
 function TerrainExports({ run }: { run: Run }) {
   const { grid, fit, config } = run.report;
@@ -354,7 +354,7 @@ export function Report({ run }: { run: Run }) {
               r.config.orthoAlgorithm === 12 ||
               r.config.orthoAlgorithm === 13 ||
               r.config.orthoAlgorithm === 16 ||
-              r.config.orthoAlgorithm === 17
+              r.config.orthoAlgorithm === 17 || r.config.orthoAlgorithm === 18
                 ? ' · đường nối 2D'
                 : ''}
             </dd>

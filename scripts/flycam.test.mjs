@@ -1571,3 +1571,36 @@ test('FLY-180: no extrapolation, fill propagation, cliff or unsupported measurem
  for(const k of [0,1,-1,2,-2,3,-3])raw[i+k]=10;
  assert.equal(recoverMeasured(raw,grid,out,w,w,.02),0);
 });
+
+test('FLY-185 repeated relief on both axes, single edges and gaps', async () => {
+  const { calmRows } = await import('../apps/web/src/flycam/quality.ts');
+  for (const vertical of [true, false]) {
+    const filter = (values) => {
+      const z = Float32Array.from({ length: 1024 }, (_, i) => values(i));
+      const original = z.slice();
+      calmRows(z, new Float32Array(z.length), vertical ? 1 : 1024, vertical ? 1024 : 1, 0.05);
+      return { z, original };
+    };
+    for (const f of [(i) => i / 10, (i) => i < 512 ? 1 : 4, (i) => i === 500 ? -9999 : Math.abs(700-i)]) {
+      const { z, original } = filter(f);
+      assert.deepEqual(z, original);
+    }
+    const { z, original } = filter((i) => 100 + 0.15 * Math.sin(2 * Math.PI * i / 60));
+    const rms = (a) => Math.sqrt(a.slice(64, 960).reduce((s, v) => s + (v - 100) ** 2, 0) / 896);
+    assert.ok(rms(z) < 0.35 * rms(original));
+  }
+});
+
+test('FLY-186 compensate colour per channel only with sufficient overlap', async () => {
+  const { overlapOffsets } = await import('../apps/web/src/flycam/radiometry.ts');
+  const layers = [-1, 0, 1].map((sign) => ({
+    x: 0, y: 0, w: 64, s: new Float32Array(256).fill(1),
+    uv: Uint32Array.from({ length: 256 }, (_, i) =>
+      i % 10 === 0 && sign === 1 ? 0x202020 : (i % 100 + 50) * 65793 + sign * (20 + 12 * 256 + 8 * 65536)),
+  }));
+  const run = (n) => overlapOffsets(layers, 64, new Uint8Array(768).fill(3, 0, n * 3), new Float32Array(768));
+  assert.ok(run(63).flat().every((v) => v === 0));
+  const offsets = run(256);
+  for (const [k, d] of [40, 24, 16].entries())
+    assert.ok(Math.abs(d + offsets[2][k] - offsets[0][k]) < 1);
+});

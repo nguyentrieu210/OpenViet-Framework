@@ -1,3 +1,4 @@
+import { overlapOffsets } from './radiometry';
 import { atlasEngine } from './atlas';
 export type Layer = { x: number; y: number; w: number; s: Float32Array; uv: Uint32Array };
 export type Field = { layers: Layer[]; heights?: Float32Array };
@@ -205,7 +206,7 @@ export async function refine(
     return delta.map((d) => (count < 64 ? 0 : Math.max(-5, Math.min(5, d / count))));
   });
   if (graph) expand(labels, w, field, qa);
-  return { qa, offsets, stats: engine.stats() };
+  return { qa, offsets: graph ? overlapOffsets(field.layers, w, qa, sum) : offsets, stats: engine.stats() };
 }
 
 // Local signed area factor relative to a flat patch. Test the actual selected
