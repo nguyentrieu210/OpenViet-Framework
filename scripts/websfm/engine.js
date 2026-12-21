@@ -95,7 +95,8 @@ async function raster(o,signal){
   return new Blob(parts,{type:'image/png'})
 }
 function grid(a){return {width:a.width,height:a.height,left:a.originX,top:a.originY,gsd:a.gsd}}
-async function products(recon,images,epsg,signal,ram){
+async function products(recon,images,epsg,signal,ram,storage,token,notify){
+  const pack=(name,build)=>storage?storage.pack(token,name,build,notify):build()
   const resolved=await recon.effectiveFrameSpec({crs:'project'})
   const o=recon.ortho,d=recon.dem,c=recon.mainDenseCloud
   if(resolved.source!=='georef'||o.crs!=='EPSG:'+epsg||d.crs!==o.crs||!o.cog?.size||!c?.count||!o.sampled)throw Error('Chưa xác nhận được tọa độ sản phẩm.')
@@ -110,20 +111,20 @@ async function products(recon,images,epsg,signal,ram){
   const dense=project(c)
   const sample=[]
   for(let i=0;i<c.count;i+=Math.ceil(c.count/7000))sample.push([...dense.pos.subarray(3*i,3*i+3),...(c.col?c.col.subarray(3*i,3*i+3):[128,128,128])])
-  files['cloud.ply']=new Blob([...cloudToPlyParts(dense,{normals:false,attributes:false})])
+  files['cloud.ply']=await pack('cloud.ply',async()=>new Blob([...cloudToPlyParts(dense,{normals:false,attributes:false})]))
   const mesh=recon.clouds.find(a=>a.kind==='mesh')
-  if(mesh)files['model.obj']=new Blob([...meshToObjParts(project(mesh))])
-  files['dsm.tif']=new Blob([await demToGeoTiff(d,{crs:{code:epsg}})],{type:'image/tiff'})
-  files['dsm.png']=new Blob([d.previewBlob],{type:'image/png'})
-  files['ortho.tif']=o.cog instanceof Blob ? o.cog.slice(0,o.cog.size,'image/tiff') : await new Response(o.cog.stream(),{headers:{'Content-Type':'image/tiff'}}).blob()
-  files['ortho.png']=await raster(o,signal)
+  if(mesh)files['model.obj']=await pack('model.obj',async()=>new Blob([...meshToObjParts(project(mesh))]))
+  files['dsm.tif']=await pack('dsm.tif',async()=>new Blob([await demToGeoTiff(d,{crs:{code:epsg}})],{type:'image/tiff'}))
+  files['dsm.png']=await pack('dsm.png',async()=>new Blob([d.previewBlob],{type:'image/png'}))
+  files['ortho.tif']=await pack('ortho.tif',async()=>o.cog instanceof Blob?o.cog.slice(0,o.cog.size,'image/tiff'):await new Response(o.cog.stream(),{headers:{'Content-Type':'image/tiff'}}).blob())
+  files['ortho.png']=await pack('ortho.png',async()=>await raster(o,signal))
   const cameras=images.flatMap((im,index)=>{
     const cam=recon.mainSparseCloud.cameras.get(im.uuid)
     return cam?[{index,center:Array.from(frame.fromSfm(cameraCenter(cam)))}]:[]
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.flycamRevision=203
+window.flycamRevision=204
 window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   if(storage)globalThis.flyStageRoot=storage.root
   setActivePinia(createPinia())
@@ -145,7 +146,17 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
   const resources = []
   const urls=[]
   let reused=0
+  globalThis.flyMemo ??= (_,key,compute)=>compute()
+  const titles={pose:'Tư thế máy ảnh',triangulate:'Giao hội',pnp:'Định vị máy ảnh',bundle:'Lượt bình sai',fusion:'Đối chiếu độ sâu',grid:'Lưới cao độ',block:'Khối DSM',survey:'Cân màu',ortho:'Vùng trực ảnh','mesh-input':'Chuẩn bị lưới',poisson:'Giải bề mặt','mesh-tile':'Khối lưới'}
   const detection={
+    part:({step,kind,status})=>{
+      if(!current || current.step!==step || signal.aborted)return
+      const n=current.units[kind]??={hit:0,saved:0,failed:0}
+      n[status]++
+      const label=titles[kind]||kind
+      current.label=(status==='failed'?'Không lưu được · ':status==='saved'?'Đã lưu · ':'Dùng lại · ')+label+' '+n[status]
+      if(n[status]===1)sample()
+    },
     limit,
     wrap:(name,compute)=>async (source,options,callbacks)=>{
       const i=detection.index.get(name)
@@ -236,7 +247,7 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
         signal.throwIfAborted()
         await images.addImages(structuredClone(files.slice(i,i+8)))
         const count=images.images.length
-        notify({label:'WebSfM 203 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+        notify({label:'WebSfM 204 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
         const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
         if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
       }
@@ -286,13 +297,17 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
       notify({label:'Đã khôi phục đến '+pipeline[through][2],percent:pipeline[through][1]})
       stage('restore')
     }
+    // Only the immediate successor can read the preceding committed generation.
+    let token=through>=0 && pipeline[through][0]===last.step ? last.token || id : crypto.randomUUID()
     for(const [step,percent,label] of pipeline.slice(through+1,full?pipeline.length:3)){
       signal.throwIfAborted()
       // Descriptor caches are disposable after matching. Retain worker 0
       // for the GPU device, free other heaps before large depth allocations.
       if(step==='sparse') releaseIdleWorkers({keep:settings.useGpu.value ? [0] : []})
       const before=readPool(true).submits
-      current={step,label:'WebSfM · '+label,percent,before,workers:0,rayon:0,wasm:0,submits:0}
+      detection.scope=storage && ['sparse','dense','dem','ortho','mesh'].includes(step) ?
+        {job:storage.job,revision:storage.revision,step,token:[204,token,threads,ram,gpu,limit].join('-')} : undefined
+      current={step,units:{},label:'WebSfM · '+label,percent,before,workers:0,rayon:0,wasm:0,submits:0}
       sample()
       const began=performance.now()
       const r=await api.run('run_'+step,{})
@@ -303,14 +318,15 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
       if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
       sample()
       const {workers,rayon,wasm,submits,adapter}=current
-      resources.push({step,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
+      resources.push({step,units:current.units,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
       if(step==='match') usedGpu=submits>0
       current=null
       if(step==='detect' && reused)notify({label:'Đã dùng lại điểm của '+reused+'/'+files.length+' ảnh',percent:21})
       if(storage){
         await images.flushPendingWork()
         await flushPersistence()
-        await storage.save({id,step,resources,usedGpu},label)
+        token=crypto.randomUUID()
+        await storage.save({id,step,resources,usedGpu,token},label)
       }
       stage(step)
       if(step==='sparse'){
@@ -320,7 +336,7 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
     }
     signal.throwIfAborted()
     if(full)notify({label:'Đóng gói sản phẩm',percent:97})
-    const product=full?await products(recon,images.images,epsg,signal,ram):undefined
+    const product=full?await products(recon,images.images,epsg,signal,ram,storage,token,notify):undefined
     return {...sparse,product,usedGpu,resources}
   }finally{
     clearInterval(timer)

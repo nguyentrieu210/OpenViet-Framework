@@ -13,3 +13,5 @@ Dùng Node 26, pnpm theo package.json, Chromium Playwright 1.56.1. Cài Rust nig
 - 3D kiểm tra 32.768 hộp và 6 triệu đỉnh PLY tổng hợp. Đo thời gian xuất hiện bản xem trước riêng với thời gian đọc toàn bộ tệp.
 - Flycam chạy e2e/flycam.websfm.mjs với CHECK_RAYON=1 và riêng STAGE_TEST=1. Tám ảnh thử cho 2.187 điểm liên kết. Ảnh Ortho PNG trùng SHA-256 khi chạy cũ, mới và khôi phục sau mỗi mốc.
 - Giới hạn đo gồm WebGPU phần mềm, dữ liệu tổng hợp và tải CPU nền khác nhau. Chưa kết luận tốc độ trên GPU vật lý, DXF lớn hoặc bộ 165 ảnh thật. Ngân sách trong một Workbench là giới hạn mềm, không áp đặt toàn bộ trình duyệt.
+
+Tích hợp lại trên FLY-204. Giữ nguyên bộ nhớ đệm các phần sản phẩm, sử dụng Blob trực tiếp ở bên trong pack. Kiểm tra lại với run-204 và giữ đường dẫn tài nguyên tĩnh perf204.

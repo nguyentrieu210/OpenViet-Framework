@@ -54,6 +54,31 @@ try{
 execFileSync('python',['tools/flycam/fixture.py',src]);
 await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','framework-only'));
 const steps=['detect','match','sparse','depth','dense','dem','ortho','mesh'];
+const checkpoints=['Lượt bình sai','Đối chiếu độ sâu','Lưới cao độ','Cân màu','Vùng trực ảnh','Chuẩn bị lưới','Giải bề mặt','cloud.ply'];
+if(process.env.UNIT_TEST) await page.addInitScript(names=>{
+  if(window===top)return;
+  Object.defineProperty(window,'runFlight',{configurable:true,set(run){
+    Object.defineProperty(window,'runFlight',{value:async request=>{
+      const notify=request.notify;
+      request.notify=p=>{
+        notify(p);
+        const n=Number(sessionStorage.interrupts || 0);
+        const name=names[n];
+        if(p.label.startsWith('Dùng lại · ') || p.label.startsWith('Dùng lại cloud.')){
+          console.log('HIT',p.label);
+          sessionStorage['restored:'+names[n-1]] ||= p.label.includes(names[n-1])?'yes':'';
+        }
+        if(name && (p.label==='Đã lưu · '+name+' 1' || p.label==='Đã đóng gói '+name)){
+          sessionStorage.interrupts=String(n+1);
+          const stop=[...parent.document.querySelectorAll('.fly-progress button')].find(b=>b.textContent==='Dừng tác vụ');
+          stop.click();
+        }
+      };
+      return run(request);
+    }});
+  }});
+},checkpoints);
+if (process.env.UNIT_TEST) page.on('console',m=>{if(m.text().startsWith('HIT'))console.log(m.text())});
 if(process.env.PARTIAL_TEST) await page.addInitScript(()=>{
   if(window===top)return;
   Object.defineProperty(window,'runFlight',{configurable:true,set(run){
@@ -146,14 +171,25 @@ console.log('Framework shell loaded');
   } else {
     await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
     await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
-    if (process.env.RESUME_TEST || process.env.STAGE_TEST || process.env.PARTIAL_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
+    if (process.env.UNIT_TEST || process.env.RESUME_TEST || process.env.STAGE_TEST || process.env.PARTIAL_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
     await snap('config');
     console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
     await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
   }
   const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});
   await expect(panel).toBeVisible();
-  if(process.env.PARTIAL_TEST){
+  if(process.env.UNIT_TEST){
+    for(const [i,name] of checkpoints.entries()){
+      await expect(page.locator('.fly-status')).toHaveAttribute('data-busy','false',{timeout:120000});
+      const n=await page.evaluate(()=>Number(sessionStorage.interrupts));
+      console.log('INTERRUPT',n,name,await page.locator('.fly-status').innerText());
+      assert.equal(n,i+1);
+      await page.reload();
+      await page.getByRole('toolbar',{name:'Thanh công cụ Flycam'}).getByRole('button',{name:'Chạy tiếp'}).click();
+      await page.locator('dialog[open]').getByRole('button',{name:'Chạy tiếp'}).click();
+      await page.waitForFunction(k=>sessionStorage['restored:'+k]==='yes',name,{timeout:25000});
+    }
+  }else if(process.env.PARTIAL_TEST){
     for(const key of ['match','depth']){
       await expect(page.locator('.fly-status')).toHaveAttribute('data-busy','false',{timeout:90000});
       const stopped=await page.evaluate(k=>sessionStorage[k+'Stopped'],key);
@@ -225,6 +261,13 @@ console.log('Framework shell loaded');
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
   console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
   assert.deepEqual(report.resources.map(x=>x.step),steps);
+  if(process.env.UNIT_TEST){
+    const units=Object.assign({},...report.resources.map(r=>r.units));
+    for(const k of ['bundle','fusion','grid','survey','ortho','mesh-input','poisson']){
+      assert.ok(units[k].hit>0,k);
+      assert.equal(units[k].failed,0,k);
+    }
+  }
   if(process.env.STAGE_TEST){
     assert.ok(report.resources.every(r=>r.resumed));
     assert.deepEqual(await page.evaluate(async()=>{
