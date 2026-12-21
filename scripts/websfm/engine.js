@@ -1,3 +1,4 @@
+import {retryDetection,detectionError} from './detection.mjs'
 import { readPool, depthBackend, releaseIdleWorkers } from './src/workers/computeClient.js'
 // Adapter to Felix Dahle's WebSfM 1.1.1 (MIT). Runs in a fresh same-origin frame per job.
 import {createPinia,setActivePinia} from 'pinia'
@@ -119,7 +120,7 @@ async function products(recon,images,epsg,signal,ram){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+window.runFlight=async ({files,names=[],epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
   useSensorsStore()
@@ -132,13 +133,28 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
   const settings=useComputeSettings()
   const {onLog,takePending}=useLog()
   let usedGpu=false
-  onLog(()=>{takePending()})
+  const unsubscribe=onLog(()=>{takePending()})
   const stop=()=>host.pipeline.cancelRun()
   signal.addEventListener('abort',stop)
   let id, timer, current
   const resources = []
+  const urls=[]
+  const detection={
+    signal,errors:new Map(),index:new Map(files.map((f,i)=>[f.name,i])),
+    name:i=>names[i]||files[i]?.name||'Ảnh không rõ tên',
+    reopen:i=>{const url=URL.createObjectURL(files[i]);urls.push(url);return url},
+    reset:()=>releaseIdleWorkers(),
+    progress:label=>{current.label=label;sample()},
+    retry:(...args)=>retryDetection(...args,detection),
+  }
+  globalThis.flyDetect=detection
   const sample = () => {
     if (!current || signal.aborted) return
+    if(current.step==='detect' && current.label.startsWith('WebSfM')){
+      const done=images.images.filter(im=>im.kpStatus==='done'||im.kpStatus==='error').length
+      current.label='WebSfM · Tìm điểm '+done+'/'+files.length
+      current.percent=6+Math.floor(15*done/files.length)
+    }
     const m = readPool()
     current.workers = Math.max(current.workers, m.peak)
     current.rayon = Math.max(current.rayon, m.peakRayon)
@@ -168,7 +184,8 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
       if(performance.now()>until)throw Error('Hết thời gian đọc ảnh')
       await new Promise(r=>setTimeout(r,50))
     }
-    if(images.images.length!==files.length||images.images.some(i=>i.previewFailed))throw Error('Không đọc đủ ảnh')
+    const invalid=files.findIndex((f,i)=>images.images[i]?.name!==f.name || images.images[i]?.previewFailed)
+    if(invalid>=0)throw Error('Không đọc được ảnh '+detection.name(invalid))
     const backend=await ready
     // Software WebGPU competes with Rayon for the same CPU. Avoid running
     // matching and PatchMatch through a CPU rasterizer in automatic mode.
@@ -185,6 +202,9 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
       sample()
       const r=await api.run('run_'+step,{})
       signal.throwIfAborted()
+      if(!r.ok && step==='detect' && /Feature detection failed/.test(r.reason||'')){
+        throw Error(detectionError(images.images,detection)||r.reason)
+      }
       if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
       sample()
       const {workers,rayon,wasm,submits,adapter}=current
@@ -202,6 +222,9 @@ window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,s
     return {...sparse,product,usedGpu,resources}
   }finally{
     clearInterval(timer)
+    unsubscribe()
+    delete globalThis.flyDetect
+    for(const url of urls) URL.revokeObjectURL(url)
     signal.removeEventListener('abort',stop)
     if(id){await flushPersistence();await projects.deleteProjectById(id)}
   }

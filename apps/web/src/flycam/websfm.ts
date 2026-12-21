@@ -10,7 +10,7 @@ export type Products = {
 };
 type Output = {rec: Reconstruction; features: Features[];product?:Products;resources?:import("./desktop").StageResources[];usedGpu:boolean};
 type Runtime = (request: {
-  files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
+  names:string[];files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
   notify:(p:Progress)=>void;stage:(step:string)=>void;
 })=>Promise<Output>;
 
@@ -42,6 +42,7 @@ export async function websfm(
     const child=frame.contentWindow as Window & {runFlight?:Runtime};
     if(!child.runFlight)throw Error('WebSfM chưa sẵn sàng.');
     const data=await child.runFlight({
+      names:photos.map(p=>p.name || p.file.name),
       files:photos.map((p,i)=>new File([p.file],String(i).padStart(8,'0')+'.jpg',{type:'image/jpeg',lastModified:p.file.lastModified})),
       gpu:params.profile.accelerator!=='cpu',threads:Math.min(photos.length,machine(params.profile).threads),ram:machine(params.profile).ram,epsg,signal,notify,full,
       stage:(s)=>lap(s==='detect'?'features':s==='match'?'matching':s==='sparse'?'align':s),
@@ -58,6 +59,6 @@ export async function websfm(
     return {rec,features,product,usedGpu:data.usedGpu,resources:data.resources};
   }catch(e){
     signal.throwIfAborted();
-    throw Error('WebSfM · '+String(e).slice(0,250));
+    throw Error('WebSfM · '+String((e as Error)?.message || e).slice(0,300));
   }finally{frame.remove()}
 }

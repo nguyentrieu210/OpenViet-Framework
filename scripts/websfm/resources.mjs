@@ -7,7 +7,11 @@ export function resourcePlugin() {
         if (!code.includes(from)) throw Error('WebSfM source changed: ' + id + ' / ' + from)
         code = code.replaceAll(from, to)
       }
-      if (id.endsWith('/workers/computeClient.js')) {
+      if (id.endsWith('/stores/images/detection.js')) {
+        edit("if (found) found.kpStatus = 'error'", "globalThis.flyDetect?.errors.set(img.name, String(err?.message ?? err)); if (found) found.kpStatus = 'error'")
+        const drained = 'await Promise.all(Array.from({ length: concurrency }, drain))'
+        edit(drained, drained + '\n    if (!stop()) await globalThis.flyDetect?.retry(pending, settings, detectOne, stop)')
+      } else if (id.endsWith('/workers/computeClient.js')) {
         edit('Math.min(8, (navigator.hardwareConcurrency || 4) - 1)', 'Math.min(32, navigator.hardwareConcurrency || 4)')
         edit('worker.postMessage({ id, op, args }', 'worker.postMessage({ id, op, args, limit: POOL_SIZE }')
         edit('pending.set(id, entry)', 'pending.set(id, entry); observePool()')
