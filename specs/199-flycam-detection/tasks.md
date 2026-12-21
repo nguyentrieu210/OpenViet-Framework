@@ -1,0 +1,1 @@
+- [x] T001 FR-1991 FR-1992 SC-1991 `specs/199-flycam-detection/spec.md` `specs/199-flycam-detection/plan.md` `specs/199-flycam-detection/tasks.md` `scripts/websfm/detection.mjs` `scripts/websfm/detection.test.mjs` `scripts/websfm/resources.mjs` `scripts/websfm/setup.sh` `scripts/websfm/engine.js` `apps/web/src/flycam/websfm.ts` `e2e/flycam.detect.mjs` | check: detection recovery
