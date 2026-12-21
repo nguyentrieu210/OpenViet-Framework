@@ -11,11 +11,14 @@ export function Recovery({
   owner,
   busy,
   onOpen,
+  picker = false,
 }: {
+  picker?: boolean;
   owner: string;
   busy: boolean;
   onOpen: (job: Job) => void;
 }) {
+  const [loaded, ready] = useState(false);
   const [jobs, show] = useState<Job[]>([]);
   const [error, warn] = useState('');
   const [removing, removingId] = useState('');
@@ -24,7 +27,7 @@ export function Recovery({
     const refresh = () =>
       listJobs(owner)
         .then((rows) => {
-          if (live) show(rows);
+          if (live) { show(rows); ready(true); }
         })
         .catch((e) => {
           if (live) warn(friendlyError(e));
@@ -54,7 +57,7 @@ export function Recovery({
       removingId('');
     }
   }
-  if (!jobs.length && !error) return null;
+  if (!jobs.length && !error) return picker ? <p>{loaded ? 'Chưa có bản tự lưu trong trình duyệt này. Bật Tự lưu trên máy trong Cài đặt trước khi chạy.' : 'Đang tìm bản tự lưu…'}</p> : null;
   return (
     <section aria-label="Dự án tự lưu" className="fly-card fly-recovery">
       <header>
@@ -76,9 +79,9 @@ export function Recovery({
             <Button type="primary" disabled={busy || !!removing} onClick={() => onOpen(j)}>
               {j.complete ? 'Mở kết quả đã lưu' : 'Chạy tiếp'}
             </Button>
-            <Button status="danger" disabled={busy || !!removing} onClick={() => remove(j)}>
+            {!picker && <Button status="danger" disabled={busy || !!removing} onClick={() => remove(j)}>
               Xóa bản lưu
-            </Button>
+            </Button>}
           </span>
         </article>
       ))}

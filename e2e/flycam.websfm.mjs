@@ -53,6 +53,13 @@ const root=process.argv[3],src=join(root,'flight.ovfly');
 try{
 execFileSync('python',['tools/flycam/fixture.py',src]);
 await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','framework-only'));
+if (process.env.RESUME_TEST) await page.addInitScript(() => {
+  const send = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function(message, ...args) {
+    if (message?.op === 'detect') sessionStorage.detects = String(Number(sessionStorage.detects || 0) + 1);
+    return send.call(this, message, ...args);
+  };
+});
 await page.goto(origin+'/app?app=openviet_flycam');
 await expect(rail('flycam')).toBeVisible();
 console.log('Framework shell loaded');
@@ -85,16 +92,49 @@ console.log('Framework shell loaded');
   await expect(page.locator('.fly-tree')).toContainText('Ảnh (8)', { timeout: 15000 });
   await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false');
   await snap('photos');
-  await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
-  await snap('config');
-  console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
   const start=Date.now();
-  await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
+  if (process.env.RESUME_TEST === 'repick') {
+    await page.getByRole('toolbar',{name:'Thanh công cụ Flycam'}).getByRole('button',{name:'Xử lý',exact:true}).click();
+    await snap('basic');
+    await page.getByRole('dialog').getByRole('button',{name:'Bắt đầu',exact:true}).click();
+  } else {
+    await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+    if (process.env.RESUME_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
+    await snap('config');
+    console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
+    await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
+  }
   await snap('run');
   const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
+  await panel.getByText('Chi tiết tài nguyên').click();
   await expect(panel.locator('.fly-meter')).toContainText('Worker có việc');
   await expect(panel.locator('.fly-meter')).toContainText('WASM');
+  if (process.env.RESUME_TEST) {
+    await expect(panel).toContainText(/Ghép điểm|Bình sai|Tính độ sâu/, {timeout:60000});
+    await panel.getByText('Dừng tác vụ').click();
+    await expect(panel).toHaveCount(0,{timeout:30000});
+    const calls = () => page.evaluate(() => Number(sessionStorage.detects || 0));
+    assert.equal(await calls(), 8);
+    const resume = () => page.getByRole('toolbar',{name:'Thanh công cụ Flycam'}).getByRole('button',{name:'Chạy tiếp'});
+    await resume().click();
+    await expect(panel).toContainText(/Ghép điểm|Bình sai|Tính độ sâu/, {timeout:60000});
+    console.log('detect calls after same-tab resume',await calls());
+    assert.equal(await calls(), 8);
+    await panel.getByText('Dừng tác vụ').click();
+    await expect(panel).toHaveCount(0,{timeout:30000});
+    await page.reload();
+    await resume().click();
+    await page.locator('dialog[open]').getByRole('button',{name:'Chạy tiếp'}).click();
+    if (process.env.RESUME_TEST === 'repick') {
+      await expect(page.getByRole('button',{name:'Chọn lại thư mục ảnh'})).toBeVisible();
+      await page.getByLabel('Thư mục ảnh gốc').setInputFiles(src);
+    }
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText(/Ghép điểm|Bình sai|Tính độ sâu/, {timeout:60000});
+    console.log('detect calls after reload',await calls());
+    assert.equal(await calls(), 8);
+  }
   await snap('meter');
   await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false', { timeout: 300000 });
   await snap('result');

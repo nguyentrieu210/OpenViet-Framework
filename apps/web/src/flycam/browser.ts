@@ -55,6 +55,7 @@ async function align(
   full: boolean,
   lap: (stage: string) => void,
   products: (p: Products) => void,
+  job?: Key,
 ) {
   const p = params.profile;
   const ids = photos.flatMap((photo, i) => (!photo.unreadable && photo.duplicateOf == null ? [i] : []));
@@ -71,7 +72,7 @@ async function align(
     throw Error('Kiểm tra cạnh ảnh, luồng và RAM.');
   const budget = machine(p);
   const threads = Math.min(budget.threads, ids.length);
-  const output=await websfm(ids.map(i=>photos[i]),params,signal,notify,lap,full);
+  const output=await websfm(ids.map(i=>photos[i]),params,signal,notify,lap,full,job);
   const {features}=output;
   let rec=output.rec;
   if(output.product){
@@ -335,7 +336,7 @@ export async function processBrowser(
     }
     return { model: existing, run };
   }
-  const model = existing ?? (await align(photos, params, signal, notify, full, lap, p=>product=p));
+  const model = existing ?? (await align(photos, params, signal, notify, full, lap, p=>product=p, job));
   if (job && !existing) {
     const { geo, dense, ...base } = model;
     await writePart(
@@ -534,7 +535,7 @@ export async function processBrowser(
           : geo.passed
             ? 'Đã căn ảnh'
             : 'Cần kiểm tra mốc',
-    ['ortho:'],
+    ['ortho:', 'features:'],
     true,
   );
   return { run, model };

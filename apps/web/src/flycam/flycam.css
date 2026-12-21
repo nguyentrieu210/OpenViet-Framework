@@ -1105,7 +1105,7 @@
 
 .fly-progress .fly-meter {
   display: grid;
-  grid-template-columns: repeat(auto-fit,minmax(144px,1fr));
+  grid-template-columns: repeat(auto-fit,minmax(116px,1fr));
   gap: 6px 12px;
   margin: 4px 18px;
   padding-block: 10px;
@@ -1115,3 +1115,34 @@
 }
 .fly-meter b { color: var(--text-primary); }
 .fly-meter > :last-child { grid-column: 1 / -1; }
+
+.ov-fly .fly-chrome .fly-toolbar .ovg-strip:first-child button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding-inline: 7px;
+  white-space: nowrap;
+}
+.ov-fly .fly-toolbar .ovg-strip:first-child button::after {
+  content: attr(aria-label);
+  font: 500 12px var(--ov-font);
+}
+.ov-fly .fly-toolbar button[data-command="flycam:process"] {
+  background: var(--wb-active);
+  color: var(--wb-header-text);
+}
+.fly-form.fly-storage { margin-bottom: 12px; }
+.fly-dialog:has(.fly-basic) { width: min(410px, calc(100vw - 32px)); }
+.fly-dialog .fly-basic :is(label, div) {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  min-height: 26px;
+}
+.fly-basic strong { font-weight: 500; }
+
+.fly-meter summary { cursor: pointer; color: var(--text-primary); }
+.fly-meter details[open] summary { margin-bottom: 4px; }
