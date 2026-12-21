@@ -1,0 +1,173 @@
+// Adapter to Felix Dahle's WebSfM 1.1.1 (MIT). Runs in a fresh same-origin frame per job.
+import {createPinia,setActivePinia} from 'pinia'
+import {useProjectsStore} from './src/stores/useProjectsStore.js'
+import {useImagesStore} from './src/stores/useImagesStore.js'
+import {useSensorsStore} from './src/stores/useSensorsStore.js'
+import {useReconstructionStore} from './src/stores/useReconstructionStore.js'
+import {usePosesStore} from './src/stores/usePosesStore.js'
+import {useGcpsStore} from './src/stores/useGcpsStore.js'
+import {useComputeSettings} from './src/composables/useComputeSettings.js'
+import {usePipelineHost} from './src/composables/usePipelineHost.js'
+import {bindConsole} from './src/composables/useCommands.js'
+import {installScriptApi} from './src/composables/useOperations.js'
+import {flushPersistence} from './src/utils/persistence.js'
+import {useLog} from './src/composables/useLog.js'
+import {frameFromSpec} from './src/core/products/frameSpec.js'
+import {cloudToPlyParts,meshToObjParts,demToGeoTiff} from './src/core/products/exporters.js'
+
+import {projectPoint,cameraCenter} from './src/core/sfm/geometry.js'
+import {fromBlob} from 'geotiff'
+
+function sparseModel(sparse,images){
+  const index=new Map(images.map((im,i)=>[im.uuid,i]))
+  const first=images.find(im=>sparse.cameras.has(im.uuid))
+  if(!first||sparse.cameras.size<3||sparse.points.length<10)throw Error('Chưa đủ điểm chung giữa các ảnh.')
+  const {width,height}=first.meta
+  const k=sparse.cameras.get(first.uuid).K
+  const camera={model:'SIMPLE_PINHOLE',width,height,cx:k.cx,cy:k.cy,focal:(k.fx+k.fy)/2}
+  const keys=images.map(()=>[])
+  const poses=images.map(im=>{
+    const c=sparse.cameras.get(im.uuid)
+    return {name:im.name,registered:!!c,R:c?new Float64Array(c.R.flat()):null,t:c?Array.from(c.t):null}
+  })
+  const a=sparse.points,points=[]
+  for(let i=0;i<a.length;i++){
+    const xyz=a.xyz(i),track=[]
+    let error=0
+    a.forEachPixel(i,(uuid,x,y)=>{
+      const j=index.get(uuid),c=sparse.cameras.get(uuid)
+      if(!c||j==null)return
+      const p=projectPoint(c,...xyz)
+      if(!p)return
+      error+=Math.hypot(x-p.u,y-p.v)
+      track.push([j,keys[j].length/6])
+      keys[j].push(x,y,0,0,0,0)
+    })
+    if(track.length>1)points.push({xyz,track,color:a.colorAt(i)||[128,128,128],error:error/track.length})
+  }
+  if(points.length<10)throw Error('Không đủ quan sát bình sai.')
+  return {rec:{camera,images:poses,points},features:keys.map(v=>({width,height,count:v.length/6,keypoints:new Float32Array(v)}))}
+}
+
+import {Zlib} from 'fflate'
+// Write PNG scanlines in strips. A single large canvas can exceed the
+// browser's dimension limit even when the COG itself fits on disk.
+async function raster(o,signal){
+  const im=await (await fromBlob(o.cog)).getImage()
+  if(im.getWidth()!==o.width||im.getHeight()!==o.height)throw Error('Sai kích thước Ortho')
+  const parts=[Uint8Array.of(137,80,78,71,13,10,26,10)]
+  const crc=Uint32Array.from({length:256},(_,i)=>{
+    for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0)
+    return i
+  })
+  function chunk(name,bytes){
+    const b=new Uint8Array(12+bytes.length),view=new DataView(b.buffer)
+    view.setUint32(0,bytes.length)
+    b.set(new TextEncoder().encode(name),4)
+    b.set(bytes,8)
+    let sum=-1
+    for(let i=4;i<b.length-4;i++)sum=crc[(sum^b[i])&255]^(sum>>>8)
+    view.setUint32(b.length-4,~sum)
+    parts.push(new Blob([b]))
+  }
+  const hdr=new Uint8Array(13),v=new DataView(hdr.buffer)
+  v.setUint32(0,o.width);v.setUint32(4,o.height)
+  hdr.set([8,6],8)
+  chunk('IHDR',hdr)
+  const compress=new Zlib({level:1},b=>chunk('IDAT',b))
+  const stride=o.width*4,strip=Math.max(1,Math.min(256,Math.floor(8388608/stride)))
+  for(let y=0;y<o.height;y+=strip){
+    signal.throwIfAborted()
+    const end=Math.min(o.height,y+strip)
+    const pixels=await im.readRasters({window:[0,y,o.width,end],interleave:true})
+    if(pixels.length!==stride*(end-y))throw Error('Thiếu kênh alpha Ortho')
+    const rows=new Uint8Array((stride+1)*(end-y))
+    for(let i=0;i<end-y;i++)rows.set(pixels.subarray(i*stride,(i+1)*stride),i*(stride+1)+1)
+    compress.push(rows,end===o.height)
+    await new Promise(r=>setTimeout(r,0))
+  }
+  chunk('IEND',new Uint8Array())
+  return new Blob(parts,{type:'image/png'})
+}
+function grid(a){return {width:a.width,height:a.height,left:a.originX,top:a.originY,gsd:a.gsd}}
+async function products(recon,images,epsg,signal,ram){
+  const resolved=await recon.effectiveFrameSpec({crs:'project'})
+  const o=recon.ortho,d=recon.dem,c=recon.mainDenseCloud
+  if(resolved.source!=='georef'||o.crs!=='EPSG:'+epsg||d.crs!==o.crs||!o.cog?.size||!c?.count||!o.sampled)throw Error('Chưa xác nhận được tọa độ sản phẩm.')
+  if(d.fullWidth&&d.fullWidth!==d.width)throw Error('DSM dạng khối vượt giới hạn xuất. Hãy chia nhỏ chuyến bay.')
+  const frame=frameFromSpec(resolved.frameSpec)
+  function project(a){
+    const pos=new Float64Array(a.pos.length)
+    for(let i=0;i<pos.length;i+=3)pos.set(frame.fromSfm([a.pos[i],a.pos[i+1],a.pos[i+2]]),i)
+    return {pos,col:a.col,idx:a.idx,count:a.count,nVerts:a.nVerts}
+  }
+  const files={}
+  const dense=project(c)
+  const sample=[]
+  for(let i=0;i<c.count;i+=Math.ceil(c.count/7000))sample.push([...dense.pos.subarray(3*i,3*i+3),...(c.col?c.col.subarray(3*i,3*i+3):[128,128,128])])
+  files['cloud.ply']=new Blob([...cloudToPlyParts(dense,{normals:false,attributes:false})])
+  const mesh=recon.clouds.find(a=>a.kind==='mesh')
+  if(mesh)files['model.obj']=new Blob([...meshToObjParts(project(mesh))])
+  files['dsm.tif']=new Blob([await demToGeoTiff(d,{crs:{code:epsg}})],{type:'image/tiff'})
+  files['dsm.png']=new Blob([await d.previewBlob.arrayBuffer()],{type:'image/png'})
+  files['ortho.tif']=await new Response(o.cog.stream(),{headers:{'Content-Type':'image/tiff'}}).blob()
+  files['ortho.png']=await raster(o,signal)
+  const cameras=images.flatMap((im,index)=>{
+    const cam=recon.mainSparseCloud.cameras.get(im.uuid)
+    return cam?[{index,center:Array.from(frame.fromSfm(cameraCenter(cam)))}]:[]
+  })
+  return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
+}
+window.runFlight=async ({files,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+  setActivePinia(createPinia())
+  const projects=useProjectsStore(), images=useImagesStore()
+  useSensorsStore()
+  const recon=useReconstructionStore()
+  usePosesStore()
+  useGcpsStore()
+  const host=usePipelineHost()
+  bindConsole({env:host.consoleEnv})
+  const api=installScriptApi({})
+  const settings=useComputeSettings()
+  const {onLog,takePending}=useLog()
+  let usedGpu=false
+  onLog(()=>{for(const e of takePending())if(/backend = webgpu/i.test(e.message))usedGpu=true})
+  const stop=()=>host.pipeline.cancelRun()
+  signal.addEventListener('abort',stop)
+  let id
+  try{
+    settings.setMemBudgetGb(ram)
+    settings.setUseGpu(gpu)
+    settings.setWorkerCount(threads)
+    await projects.loadIndex()
+    await projects.createProject('OpenViet Flycam','aerial','EPSG:'+epsg)
+    id=projects.currentProjectId
+    await images.addImages(structuredClone(files))
+    const until=performance.now()+300000
+    while(!images.images.every(i=>i.meta||i.previewFailed)){
+      signal.throwIfAborted()
+      if(performance.now()>until)throw Error('Hết thời gian đọc ảnh')
+      await new Promise(r=>setTimeout(r,50))
+    }
+    if(images.images.length!==files.length||images.images.some(i=>i.previewFailed))throw Error('Không đọc đủ ảnh')
+    let sparse
+    for(const [step,percent,label] of [['detect',6,'Tìm điểm'],['match',22,'Ghép điểm'],['sparse',40,'Bình sai'],['depth',70,'Tính độ sâu'],['dense',80,'Hợp nhất điểm'],['dem',85,'Dựng DSM'],['ortho',86,'Ghép Ortho'],['mesh',94,'Dựng lưới 3D']]){
+      signal.throwIfAborted()
+      notify({label:'WebSfM · '+label,percent})
+      const r=await api.run('run_'+step,{})
+      signal.throwIfAborted()
+      if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
+      stage(step)
+      if(step==='sparse'){
+        sparse=sparseModel(recon.mainSparseCloud,images.images)
+        if(!full)break
+      }
+    }
+    signal.throwIfAborted()
+    const product=full?await products(recon,images.images,epsg,signal,ram):undefined
+    return {...sparse,product,usedGpu}
+  }finally{
+    signal.removeEventListener('abort',stop)
+    if(id){await flushPersistence();await projects.deleteProjectById(id)}
+  }
+}

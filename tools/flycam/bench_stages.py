@@ -1,11 +1,6 @@
 """Stage micro-benchmarks for the Flycam desktop worker (SPEC 116 audit).
 
   python bench_stages.py decode PROJECT SIDE [--workers N] [--draft]
-  python bench_stages.py extract INPUT DB [--threads N] [--features 8192]
-  python bench_stages.py match DB [INPUT] --how sequence|spatial|all [--threads N] [--project P]
-      (copies DB; with INPUT it also runs incremental mapping on the matched copy)
-  python bench_stages.py small MODEL   (per-call costs of products.py inner loops)
-  python bench_stages.py map DB INPUT [--threads N]
   python bench_stages.py stereo MODEL [--workers N] [--threads N]
 
 MODEL is a kept `aligned` cache folder (bench_flight.py run --keep). Every command
@@ -73,71 +68,6 @@ def decode(project, side, workers, draft):
         print(json.dumps(dict(name="decode-diff", meanAbs=round(float(diff.mean()), 3), p99=float(np.percentile(diff, 99)))))
     elif not draft:
         np.save(ref, keep[0])
-    shutil.rmtree(out)
-
-
-def extract(inp, db, threads, features, side=100000):
-    import pycolmap as pc
-    Path(db).unlink(missing_ok=True)
-    o = pc.FeatureExtractionOptions()
-    o.num_threads, o.max_image_size, o.use_gpu = threads, side, False
-    o.sift.max_num_features = features
-    t0, c0 = time.monotonic(), cpu()
-    pc.extract_features(db, inp, camera_mode=pc.CameraMode.SINGLE, camera_model="SIMPLE_RADIAL",
-                        extraction_options=o, device=pc.Device.cpu)
-    report("extract", t0, c0, threads=threads, features=features, side=side, omp=os.environ.get("OMP_NUM_THREADS"))
-
-
-def match(db, how, threads, project, inp=None, fast=False):
-    import pycolmap as pc
-    work = Path(tempfile.mkdtemp(prefix="match-")) / "m.db"
-    shutil.copy(db, work)
-    m = pc.FeatureMatchingOptions()
-    m.num_threads, m.use_gpu = threads, False
-    t0, c0 = time.monotonic(), cpu()
-    if how == "sequence":
-        p = pc.SequentialPairingOptions()
-        p.num_threads = threads
-        pc.match_sequential(str(work), matching_options=m, pairing_options=p, device=pc.Device.cpu)
-    elif how == "spatial":
-        # Fixture route as a stand-in for EXIF GPS (metres, local frame).
-        route = json.loads((Path(project) / "route.json").read_text())
-        with pc.Database.open(str(work)) as conn:
-            for im in conn.read_all_images():
-                x, y, z = route[int(Path(im.name).stem)]
-                conn.write_pose_prior(im.image_id, pc.PosePrior(np.array([x, y, z], float), pc.PosePriorCoordinateSystem.CARTESIAN))
-        p = pc.SpatialPairingOptions()
-        p.num_threads, p.max_num_neighbors = threads, 20
-        pc.match_spatial(str(work), matching_options=m, pairing_options=p, device=pc.Device.cpu)
-    else:
-        pc.match_exhaustive(str(work), matching_options=m, device=pc.Device.cpu)
-    with pc.Database.open(str(work)) as conn:
-        verified = conn.num_verified_image_pairs()
-    report("match", t0, c0, how=how, threads=threads, verifiedPairs=verified)
-    if inp:
-        mapping(str(work), inp, threads)
-        if fast:
-            mapping(str(work), inp, threads, True)
-    shutil.rmtree(work.parent)
-
-
-def mapping(db, inp, threads, fast=False):
-    import pycolmap as pc
-    out = Path(tempfile.mkdtemp(prefix="map-"))
-    o = pc.IncrementalPipelineOptions()
-    # Same mapper options as alignment.py:182-190 (focal refined: the bench DB has no prior).
-    o.random_seed, o.num_threads, o.min_model_size = 42, threads, 3
-    o.mapper.init_min_tri_angle, o.mapper.init_min_num_inliers, o.mapper.abs_pose_min_num_inliers = 4.0, 35, 20
-    if fast:
-        # Candidate: lighter bundle adjustment schedule.
-        o.ba_local_max_num_iterations, o.ba_global_max_num_iterations = 12, 25
-        o.ba_global_frames_ratio = o.ba_global_points_ratio = 1.32
-        o.ba_global_max_refinements = 2
-    t0, c0 = time.monotonic(), cpu()
-    models = pc.incremental_mapping(db, inp, str(out), options=o)
-    best = max(models.values(), key=lambda m: m.num_reg_images())
-    report("map", t0, c0, threads=threads, fast=fast, models=len(models), registered=best.num_reg_images(),
-           points=best.num_points3D(), error=round(best.compute_mean_reprojection_error(), 3))
     shutil.rmtree(out)
 
 
@@ -262,22 +192,11 @@ if __name__ == "__main__":
     a.add_argument("args", nargs="*")
     a.add_argument("--workers", type=int, default=1)
     a.add_argument("--threads", type=int, default=4)
-    a.add_argument("--features", type=int, default=8192)
-    a.add_argument("--side", type=int, default=100000)
     a.add_argument("--draft", action="store_true")
-    a.add_argument("--how", default="sequence")
-    a.add_argument("--project")
     a.add_argument("--limit", type=int, default=16)
-    a.add_argument("--fast", action="store_true", help="match: also map with a lighter BA schedule")
     x = a.parse_args()
     if x.cmd == "decode":
         decode(x.args[0], int(x.args[1]), x.workers, x.draft)
-    elif x.cmd == "extract":
-        extract(x.args[0], x.args[1], x.threads, x.features, x.side)
-    elif x.cmd == "match":
-        match(x.args[0], x.how, x.threads, x.project, x.args[1] if len(x.args) > 1 else None, x.fast)
-    elif x.cmd == "map":
-        mapping(x.args[0], x.args[1], x.threads)
     elif x.cmd == "stereo":
         stereo(x.args[0], x.workers, x.threads, x.limit)
     elif x.cmd == "small":

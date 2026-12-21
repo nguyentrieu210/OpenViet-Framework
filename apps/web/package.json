@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && bash ../../scripts/websfm/setup.sh dist/assets/websfm-192",
     "typecheck": "tsc --noEmit",
     "build:erp": "tsc --noEmit && vite build --mode erp --outDir dist-erp",
     "build:gis": "tsc --noEmit && vite build --mode gis --outDir dist-gis",
@@ -36,7 +36,6 @@
     "world-atlas": "2.0.2",
     "@noble/hashes": "1.8.0",
     "aws4fetch": "1.0.20",
-    "colmap-wasm": "0.1.0",
     "delaunator": "5.0.1",
     "ml-matrix": "6.12.1",
     "proj4": "2.23.0",

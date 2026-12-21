@@ -1,5 +1,5 @@
 import type { Computer } from './compute';
-import type { Camera } from 'colmap-wasm';
+import type { Camera } from './geometry';
 export type Frame = { lens?: Lens; center: number[]; r: number[]; file: File; index: number };
 export type PointSink = (x: number, y: number, z: number, r: number, g: number, b: number) => void;
 export const sub = (a: number[], b: number[]) => a.map((v, i) => v - b[i]);

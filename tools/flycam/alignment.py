@@ -1,4 +1,4 @@
-"""Local COLMAP provider, coordinate conversion and the OpenVietGIS kernel boundary."""
+"""Local WebSfM provider, coordinate conversion and the OpenVietGIS kernel boundary."""
 
 import json, os, subprocess, math
 from concurrent.futures import ThreadPoolExecutor
@@ -7,8 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 import cv2
-import pycolmap as pc
-from accelerator import cuda_run, match_opencl, AccelerationError
+from ws_engine import reconstruct
 from rasterio.warp import transform
 from scipy.optimize import least_squares
 
@@ -72,7 +71,6 @@ def read_photo(file, side=0):
 
 
 def align(project, source, work, profile, progress, sources=None):
-    pc.logging.minloglevel = pc.logging.WARNING
     images = work / "input"
     images.mkdir()
     unique = set()
@@ -94,7 +92,12 @@ def align(project, source, work, profile, progress, sources=None):
         except (OSError, ValueError):
             return None
         img.thumbnail((profile["side"], profile["side"]), Image.Resampling.LANCZOS)
-        img.save(images / f"{i:09d}.jpg", quality=97)
+        exif = Image.Exif()
+        focal_px = project["ref"]["focal"]
+        mm = focal_px * 43.27 / math.hypot(*full) if focal_px else f35
+        if mm:
+            exif[41989] = round(mm)
+        img.save(images / f"{i:09d}.jpg", quality=97, exif=exif)
         return img.size, full, f35
 
     focal35 = []
@@ -127,175 +130,26 @@ def align(project, source, work, profile, progress, sources=None):
             f"Cần thêm {3 - len(unique)} ảnh JPEG khác nhau chụp cùng khu vực."
         )
     scale = [w / size[0], h / size[1]]
-    threads = profile["threads"]
-    db = str(work / "matches.db")
-    focal = project["ref"]["focal"]
-    reader = pc.ImageReaderOptions()
-    source_of_focal = "user" if focal else "estimated"
-    if focal:
-        if not (0.1 * size[0] < focal < 20 * size[0]):
-            raise ValueError("Tiêu cự pixel không phù hợp.")
-        reader.camera_params = ",".join(
-            map(str, [focal * scale[0], focal * scale[1], w / 2, h / 2])
-        )
-    elif focal35:
-        # The re-encoded copies carry no EXIF, so pass the 35 mm prior as the SIMPLE_RADIAL start.
-        reader.camera_params = f"{exif_focal(np.median(focal35), w, h)},{w / 2},{h / 2},0"
-        source_of_focal = "exif"
-    options = pc.FeatureExtractionOptions()
-    options.num_threads = threads
-    options.max_image_size = profile["side"]
-    options.use_gpu = False
-    options.sift.max_num_features = 8192 if profile["mode"] != "low" else 4096
-    hardware = profile.get("acceleration", {})
-    backend = hardware.get("backend", "cpu")
-    try:
-        progress("Tìm đặc trưng · " + hardware.get("extraction", "CPU"), 12)
-        if backend == "cuda":
-            params = (
-                ["--ImageReader.camera_params", reader.camera_params]
-                if reader.camera_params
-                else []
-            )
-            cuda_run(
-                "feature_extractor",
-                db,
-                threads,
-                "--image_path",
-                str(images),
-                "--ImageReader.single_camera",
-                "1",
-                "--ImageReader.camera_model",
-                "PINHOLE" if focal else "SIMPLE_RADIAL",
-                "--SiftExtraction.max_image_size",
-                str(profile["side"]),
-                "--SiftExtraction.max_num_features",
-                str(options.sift.max_num_features),
-                *params,
-            )
-        else:
-            pc.extract_features(
-                db,
-                str(images),
-                camera_mode=pc.CameraMode.SINGLE,
-                camera_model="PINHOLE" if focal else "SIMPLE_RADIAL",
-                reader_options=reader,
-                extraction_options=options,
-                device=pc.Device.cpu,
-            )
-        progress("Ghép cặp ảnh · " + hardware.get("matching", "CPU"), 23)
-        pairing = profile["pairs"]
-        if backend in ("cuda", "hybrid"):
-            cuda_run(
-                "sequential_matcher"
-                if profile["pairs"] == "sequence"
-                else "exhaustive_matcher",
-                db,
-                threads,
-            )
-        elif backend == "opencl":
-            match_opencl(db, profile["pairs"])
-        else:
-            matching = pc.FeatureMatchingOptions()
-            matching.num_threads = threads
-            matching.use_gpu = False
-            if pairing == "sequence" and gps_priors(project, db):
-                pairing = "gps"
-                # k = 10 nearest on the ground, then the 2 next photos (pairs already matched are skipped).
-                near = pc.SpatialPairingOptions(
-                    max_num_neighbors=10, min_num_neighbors=10, ignore_z=True
-                )
-                near.num_threads = threads
-                pc.match_spatial(
-                    db, matching_options=matching, pairing_options=near, device=pc.Device.cpu
-                )
-                pairs = pc.SequentialPairingOptions(overlap=2, quadratic_overlap=False)
-                pairs.num_threads = threads
-                pc.match_sequential(
-                    db,
-                    matching_options=matching,
-                    pairing_options=pairs,
-                    device=pc.Device.cpu,
-                )
-            elif pairing == "sequence":
-                pairs = pc.SequentialPairingOptions()
-                pairs.num_threads = threads
-                pc.match_sequential(
-                    db,
-                    matching_options=matching,
-                    pairing_options=pairs,
-                    device=pc.Device.cpu,
-                )
-            else:
-                pc.match_exhaustive(db, matching_options=matching, device=pc.Device.cpu)
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        if backend == "cpu":
-            raise
-        raise AccelerationError() from exc
-    with pc.Database.open(db) as conn:
-        matched = conn.num_matched_image_pairs()
-    progress("Căn ảnh và bình sai", 35)
-    opts = pc.IncrementalPipelineOptions()
-    opts.random_seed = 42
-    opts.num_threads = threads
-    opts.ba_refine_focal_length = not focal
-    opts.ba_refine_extra_params = not focal
-    opts.min_model_size = 3
-    opts.mapper.init_min_tri_angle = 4.0
-    opts.mapper.init_min_num_inliers = 35
-    opts.mapper.abs_pose_min_num_inliers = 20
-    out = work / "models"
-    out.mkdir()
-    models = pc.incremental_mapping(db, str(images), str(out), options=opts)
-    if not models and backend != "cpu":
-        raise AccelerationError()
-    if not models:
-        raise ValueError(
-            "Không ghép được ảnh. Chọn các ảnh liên tiếp có cùng chi tiết mặt đất hoặc thử ghép tất cả cặp trong Nâng cao."
-        )
-    model = max(models.values(), key=lambda m: m.num_reg_images())
-    if model.num_reg_images() < 3 or model.num_points3D() < 10:
-        if backend != "cpu":
-            raise AccelerationError()
-        raise ValueError("Chưa đủ camera hoặc điểm liên kết. Bổ sung ảnh chồng phủ.")
+    hw = profile.get("acceleration", {"backend": "cpu"})
+    result = reconstruct(images, hw["backend"] != "cpu", progress)
+    if not result["usedGpu"]:
+        hw.update(backend="cpu", device="CPU", matching="CPU")
+    cam = result["camera"]
     views = []
-    for image in sorted(model.images.values(), key=lambda im: im.name):
-        i = int(Path(image.name).stem)
-        cam = model.cameras[image.camera_id]
-        k = cam.calibration_matrix()
-        d = [0.0, 0.0, 0.0, 0.0]
-        if not focal:
-            d[0] = float(cam.params[-1])
-        # COLMAP pixel centres start at 0.5, OpenCV at 0.
-        k[0, 2] -= 0.5
-        k[1, 2] -= 0.5
-        pose = image.cam_from_world()
-        rgb = cv2.imread(str(images / image.name))
-        fixed = cv2.undistort(rgb, k, np.array(d))
-        cv2.imwrite(str(work / f"{i}.png"), fixed)
-        views.append(
-            dict(
-                i=i,
-                r=pose.rotation.matrix().tolist(),
-                c=image.projection_center().tolist(),
-                k=[k[0, 0], k[1, 1], k[0, 2], k[1, 2]],
-                w=w,
-                h=h,
-                d=d,
-                scale=scale,
-            )
-        )
-    xyz = np.array([list(p.xyz) + list(p.color) for p in model.points3D.values()])
+    for image in result["images"]:
+        i = int(Path(image["name"]).stem)
+        r = np.array(image["R"]).reshape(3, 3)
+        c = -r.T @ np.array(image["t"])
+        k = [cam["focal"], cam["focal"], cam["cx"], cam["cy"]]
+        cv2.imwrite(str(work / f"{i}.png"), cv2.imread(str(images / image["name"])))
+        views.append(dict(i=i, r=r.tolist(), c=c.tolist(), k=k, w=w, h=h, d=[0.0]*4, scale=scale))
+    xyz = np.array(result["points"])
     np.save(work / "sparse.npy", xyz)
-    return dict(
-        views=views,
-        ties=len(xyz),
-        error=model.compute_mean_reprojection_error(),
-        colmap=pc.__version__,
-        focalSource=source_of_focal,
-        pairing=pairing,
-        pairs=matched,
-    )
+    focal = project["ref"]["focal"]
+    return dict(views=views, ties=len(xyz), error=result["error"], engine="WebSfM 1.1.1",
+                initialFocal=focal*scale[0] if focal else exif_focal(np.median(focal35), w, h) if focal35 else None,
+                focalSource="user" if focal else "exif" if focal35 else "estimated",
+                pairing="websfm", pairs=result["pairs"])
 
 
 def exif_focal(f35, w, h):
@@ -303,8 +157,8 @@ def exif_focal(f35, w, h):
     return f35 * math.hypot(w, h) / 43.27
 
 
-def gps_priors(project, db):
-    """Store UTM photo positions as pose priors when at least 80% of photos have GPS."""
+def gps_priors(project, db=None):
+    """Check for distinct GPS positions on at least 80% of photos."""
     def lonlat(photo):
         try:
             x, y = float(photo["position"]["longitude"]), float(photo["position"]["latitude"])
@@ -316,16 +170,6 @@ def gps_priors(project, db):
     # Distinct fixes, so a receiver stuck on one position keeps the sequence pairs.
     if len(set(fixes.values())) < 0.8 * len(project["photos"]):
         return False
-    lon, lat = next(iter(fixes.values()))
-    epsg = (32600 if lat >= 0 else 32700) + min(60, int((lon + 180) // 6) + 1)
-    e, n = transform(4326, epsg, [q[0] for q in fixes.values()], [q[1] for q in fixes.values()])
-    where = {i: (e[k], n[k]) for k, i in enumerate(fixes)}
-    with pc.Database.open(db) as conn:
-        for image in conn.read_all_images():
-            i = int(Path(image.name).stem)
-            if i in where:
-                prior = pc.PosePrior(np.array([*where[i], 0.0]), pc.PosePriorCoordinateSystem.CARTESIAN)
-                conn.write_pose_prior(image.image_id, prior)
     return True
 
 

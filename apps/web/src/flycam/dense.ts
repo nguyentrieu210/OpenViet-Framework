@@ -1,4 +1,4 @@
-import type { Camera } from 'colmap-wasm';
+import type { Camera } from './geometry';
 import type { Result } from './results';
 import type { Progress } from './desktop';
 import type { Photo } from './photos';

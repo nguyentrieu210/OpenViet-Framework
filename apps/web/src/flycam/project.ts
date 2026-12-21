@@ -5,6 +5,7 @@ import { native } from './desktop';
 import { linked, recall, remember, type Found } from './handles';
 
 export type Profile = {
+  websfm?: boolean;
   quality?: Quality;
   selfCalibrate?: boolean;
   lens?: { k1: number; k2: number; p1: number; p2: number; skew: number };
@@ -165,6 +166,7 @@ export async function openProject(
     (p.profile.selfCalibrate !== undefined && typeof p.profile.selfCalibrate !== 'boolean') ||
     (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
     (p.profile.after !== undefined && !['align', 'auto'].includes(p.profile.after)) ||
+    (p.profile.websfm !== undefined && typeof p.profile.websfm !== 'boolean') ||
     !Array.isArray(p.profile.outputs) ||
     !validReference(p.ref) ||
     !Array.isArray(p.marks)

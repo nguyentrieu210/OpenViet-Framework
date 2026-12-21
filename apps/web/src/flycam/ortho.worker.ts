@@ -14,7 +14,7 @@ import {
   tiff,
   viewScore,
 } from './quality';
-import type { Camera } from 'colmap-wasm';
+import type { Camera } from './geometry';
 import type { Result } from './results';
 // SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once and hand
 // it to the row bands that need it; each band projects in camera order, so every cell gets

@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import patch
 import cv2
 import numpy as np
-import pycolmap as pc
 from PIL import Image
 from fixture import make
 from profiles import settings
@@ -105,7 +104,7 @@ class Decode(unittest.TestCase):
 class Alignment(unittest.TestCase):
     """One plain alignment and one with EXIF focal, GPS positions and the report fields."""
 
-    # COLMAP results on 8 small photos vary with the thread count; compare at the same count.
+    # WebSfM results on 8 small photos vary with the thread count; compare at the same count.
     PROFILE = dict(mode="custom", side=960, threads=2, ram=2, tile=480, pairs="sequence")
 
     @classmethod
@@ -132,9 +131,7 @@ class Alignment(unittest.TestCase):
         cls.report = json.loads((result / "report.json").read_text(encoding="utf8"))
 
     def test_exif_focal_is_the_initial_camera(self):
-        db = next(self.cache.iterdir()) / "aligned" / "matches.db"
-        with pc.Database.open(str(db)) as conn:
-            f = conn.read_all_cameras()[0].params[0]
+        f = json.loads(next(self.cache.rglob("model.json")).read_text())["model"]["initialFocal"]
         self.assertLess(abs(f - 31 * 1000 / 43.27), 1)
         self.assertLess(abs(exif_focal(31, 800, 600) - 716.4), 0.1)
         self.assertEqual(self.report["config"]["focalSource"], "exif")
@@ -142,8 +139,8 @@ class Alignment(unittest.TestCase):
 
     def test_exif_and_gps_align_no_worse(self):
         r = self.report
-        self.assertEqual(r["config"]["pairing"], "gps")
-        self.assertEqual(self.plain["pairing"], "sequence")
+        self.assertEqual(r["config"]["pairing"], "websfm")
+        self.assertEqual(self.plain["pairing"], "websfm")
         self.assertGreaterEqual(r["registered"], len(self.plain["views"]))
         self.assertLessEqual(r["error"], max(1.1 * self.plain["error"], self.plain["error"] + 0.05))
         self.assertGreater(r["pairs"], 0)

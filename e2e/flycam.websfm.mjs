@@ -1,0 +1,113 @@
+// Run against a production bundle and the assembled static file editors, all on loopback.
+import {chromium, expect} from '@playwright/test';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {resolve,extname} from 'node:path';
+import assert from 'node:assert/strict';
+const dist=resolve(process.argv[2]), spatial=resolve(process.argv[3]);
+let services=[],origin;
+const principal={user_id:'example',roles:['admin'],tenant_id:'00000000-0000-4000-8000-000000000001'};
+const errors=[],uploads=[];
+const server=createServer(async(req,res)=>{
+  const path=new URL(req.url,origin).pathname;
+  if(path.startsWith('/api/') || path.startsWith('/erp/api/')){
+    if(path==='/api/events')return res.writeHead(200,{'Content-Type':'text/event-stream'}).end();
+    if(req.method==='POST')uploads.push(path);
+    const json={'/api/health':{status:'ok',documents_enabled:true},'/api/auth/config':{},
+      '/api/auth/me':principal,'/api/marketplace/service-apps':services,
+      '/erp/api/accounting/companies':[{code:'VN',name:'VN',version:0,parent:null}],
+      '/erp/api/erp/apps':['inventory'],'/erp/api/erp/modules':{company:'VN',version:0,pin_version:0,enabled:['inventory'],pins:[]}};
+    return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(json[path]??[]));
+  }
+  const local=false;
+  const file=local?resolve(spatial,path.slice(9)):resolve(dist,/^\/assets\/(?:websfm-192\/(?:assets\/)?)?[\w-]+\.[\w.-]+$/.test(path)?path.slice(1):'index.html');
+  if(local){
+    const src=origin+'/spatial/';
+    res.setHeader('Access-Control-Allow-Origin','*');
+    res.setHeader('Content-Security-Policy',"sandbox allow-scripts allow-downloads; default-src 'none'; frame-ancestors 'self'; base-uri 'none'; worker-src data: "+src+"cad/; script-src 'unsafe-inline' 'wasm-unsafe-eval' "+src+"; connect-src "+src+"; style-src 'unsafe-inline' "+src+"; img-src data: blob: "+src+"; font-src "+src);
+  } else res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mt0.google.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+  if(path.startsWith('/assets/websfm-192/'))res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob:; frame-ancestors 'self'");
+  try{
+    let body=await readFile(file);
+if(file.endsWith('index.html')&&!body.includes('openviet-login'))body=body.toString().replace('<head>','<head><meta name="openviet-login" content="inline"><meta name="openviet-erp" content="hosted"><meta name="openviet-spatial" content="local">');
+    const mime={'.webp':'image/webp','.js':'text/javascript','.wasm':'application/wasm','.html':'text/html; charset=utf-8','.css':'text/css','.svg':'image/svg+xml','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf'};
+    res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream'}).end(body);
+  }catch{res.writeHead(404).end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+origin='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({args:process.env.GPU?['--enable-unsafe-swiftshader']:['--disable-gpu']});
+const page=await browser.newPage({viewport:{width:1440,height:870}});
+page.on('pageerror',e=>{errors.push(e.message);console.log(e.message.slice(0,160))});
+page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,180))});
+page.setDefaultTimeout(9500);
+const rail=id=>page.locator('.ovf-installed [data-application=openviet_'+id+']');
+const view=id=>page.locator('[data-tool="openviet_'+id+'"]');
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+const root=process.argv[3],src=join(root,'flight.ovfly');
+try{
+execFileSync('python',['tools/flycam/fixture.py',src]);
+await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','framework-only'));
+await page.goto(origin+'/app?app=openviet_flycam');
+await expect(rail('flycam')).toBeVisible();
+console.log('Framework shell loaded');
+  const snap = async (n) => {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(root, n + '.jpg'), quality: 75 });
+  };
+  await snap('start');
+  execFileSync(
+    'python',
+    [
+      '-c',
+      [
+        'from pathlib import Path',
+        'from PIL import Image, TiffImagePlugin',
+        'r=TiffImagePlugin.IFDRational',
+        'for i,(x,y) in enumerate([(-8,-5),(0,-5),(8,-5),(8,4),(0,4),(-8,4),(-5,0),(5,0)]):',
+        ' im=Image.open("images/%d.jpg"%i)',
+        ' exif=Image.Exif()',
+        ' exif[0x8825]={1:"N",2:(r(10),r(30),r(1000+y*3,100)),3:"E",4:(r(105),r(0),r(1000+x*3,100)),5:0,6:r(900+13*(i%3),10)}',
+        ' im.save("gps%d.jpg"%i,exif=exif,quality=98)',
+      ].join('\n'),
+    ],
+    { cwd: src },
+  );
+  await page
+    .getByLabel('Chọn ảnh JPEG')
+    .setInputFiles(Array.from({ length: 8 }, (_, i) => join(src, 'gps' + i + '.jpg')));
+
+  await expect(page.locator('.fly-tree')).toContainText('Ảnh (8)', { timeout: 15000 });
+  await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false');
+  await snap('photos');
+  await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
+  await snap('config');
+  console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
+  const start=Date.now();
+  await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
+  await snap('run');
+  const panel=page.getByRole('dialog',{name:'Tiến độ xử lý'});await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
+  await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false', { timeout: 300000 });
+  await snap('result');
+  console.log('result',(Date.now()-start)/1000,await page.locator('.fly-status').innerText(),(await page.locator('.fly-log li').allTextContents()).slice(-13));
+  await expect(panel).toHaveCount(0);console.log('PASS auto-close');
+  const btn = (name) => page.getByRole('button', { name, exact: true });
+  await btn('Bình đồ').click();
+  await expect(btn('WebP + Server')).toBeVisible();
+  await snap('quick');
+
+  if (!(await btn("↓ report.json").isVisible())) await btn("Xuất…").click();
+  const wait = page.waitForEvent("download");
+  await btn("↓ report.json").click();
+  const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
+  console.log("METRICS", report.registered,report.ties,report.error,report.seconds,report.config, Object.keys(report.files));
+  assert.equal(report.registered,8);assert.ok(report.files["ortho.tif"] && report.files["dsm.tif"]);
+  const pngEvent=page.waitForEvent("download");
+  await btn("↓ ortho.png").click();
+  const png=await (await pngEvent).path();
+  execFileSync("python",["-c","from PIL import Image;import sys;im=Image.open(sys.argv[1]);im.load();assert im.mode=='RGBA' and im.getbbox() and im.width==int(sys.argv[2])",png,String(report.orthoGrid.width)]);
+console.log('PASS WebP + Server');
+assert.deepEqual(errors,[]);
+}finally{await browser.close();server.closeAllConnections();server.close()}

@@ -92,7 +92,7 @@ try {
     await expect(accelerator).toHaveValue(mode);
   }
   await button('Nâng cao').click();
-  await expect(page.locator('.ov-fly')).not.toContainText(/colmap/i);
+  await expect(page.locator('.ov-fly')).not.toContainText(/invoking remote/i);
   for (const [name, px] of [
     ['Tiết kiệm', '960'],
     ['Cân bằng', '1800'],

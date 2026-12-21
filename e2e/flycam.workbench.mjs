@@ -56,11 +56,7 @@ try {
   await trigger('Tệp').focus();
   await page.keyboard.press('ArrowDown');
   await expect(menu('Tệp').getByRole('menuitem').first()).toBeFocused();
-  await expect(menu('Tệp').getByRole('menuitem', { name: /^Tải Windows x64/ })).toHaveAttribute(
-    'href',
-    /OpenViet-Flycam-Windows-x64\.zip$/,
-  );
-  await expect(menu('Tệp').getByRole('menuitem', { name: /^SHA-256/ })).toHaveAttribute('href', /\.zip\.sha256$/);
+  await expect(menu("Tệp").getByRole("menuitem", { name: /^Tải Windows x64/ })).toHaveCount(0);
   await page.keyboard.press('ArrowRight');
   await expect(trigger('Chỉnh sửa')).toBeFocused();
   await expect(menu('Chỉnh sửa')).toBeVisible();

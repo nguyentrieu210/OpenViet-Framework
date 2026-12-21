@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
-import type { Features } from 'colmap-wasm';
+import type { Features } from './geometry';
 
 export type Photo = {
   file: File;
@@ -432,8 +432,7 @@ export function readiness(photos: Photo[]) {
 
 export function friendlyError(e: unknown) {
   const msg = (e instanceof Error ? e.message : String(e))
-    .replace(/^(?:Error: |Error invoking remote method '[^']+': )+/i, '')
-    .replace(/(?:py)?colmap/gi, 'bộ xử lý');
+    .replace(/^(?:Error: |Error invoking remote method '[^']+': )+/i, '');
   if (/ENOSPC/.test(msg)) return 'Ổ đĩa đã đầy. Chọn nơi lưu khác hoặc giải phóng dung lượng.';
   if (/EPERM|EACCES/.test(msg)) return 'Không có quyền đọc hoặc ghi. Chọn thư mục riêng có quyền ghi.';
   if (/ENOENT/.test(msg)) return 'Không tìm thấy tệp. Kiểm tra thư mục dự án và giải nén đầy đủ ứng dụng.';

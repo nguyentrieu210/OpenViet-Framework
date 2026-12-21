@@ -3,10 +3,13 @@
 
 	header {
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
+	@engine path /assets/websfm-192/*
+	@other not path /assets/websfm-192/*
+	header @engine X-Frame-Options "SAMEORIGIN"
+	header @other X-Frame-Options "DENY"
 
 	@sse path /api/events
 	handle @sse {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // SPEC 116: one Verification for every cluster. Unit tests and web types always run;
@@ -33,6 +33,9 @@ if (web) {
       ],
       'apps/web',
     );
+    const engine = join(dist, "assets/websfm-192");
+    if (process.env.FLYCAM_WEBSFM && !process.env.DRY) cpSync(process.env.FLYCAM_WEBSFM,engine,{recursive:true});
+    else run("bash",["scripts/websfm/setup.sh",engine]);
     // flycam.wasm.mjs also runs the compute, resume and S3 checks; it and flycam.quick.mjs (SPEC 117 runs)
     // need `python` with the fixture packages.
     for (const flow of ['flycam.local.mjs', 'flycam.workbench.mjs', 'flycam.viewer.mjs', 'flycam.wasm.mjs', 'flycam.quick.mjs'])

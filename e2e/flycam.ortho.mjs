@@ -23,7 +23,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // label GeoTIFF with --labels for the seam step (SC-1184); a build without them is measured without.
 const [dist, photos, out, profile, runs = '3', like] = process.argv.slice(2);
 // SPEC 116 measured 8 threads as custom 1800 px, 8 threads, 8 GiB, tile 768; the user's run was Tiết kiệm with 2 GiB.
-// colmap-wasm defaultWorkers() caps the pool at 6, so the high report reads 6 threads.
 const settings = { low: [960, 2, 2, 480], high: [1800, 8, 8, 768] }[profile];
 assert.ok(dist && photos && out && settings, 'usage: flycam.ortho.mjs <dist> <photos> <out> <low|high> [runs] [like.json]');
 assert.ok(Number.isInteger(+runs) && +runs >= 1, 'runs must be a whole number from 1, not ' + runs);

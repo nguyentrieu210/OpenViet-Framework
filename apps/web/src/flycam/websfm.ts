@@ -1,0 +1,63 @@
+import type { Features, Reconstruction } from './geometry';
+import type { Progress } from './desktop';
+import type { Result } from './results';
+import { machine, type Params } from './project';
+import type { Photo } from './photos';
+
+export type Products = {
+  files: Record<string,Blob>;
+  report: Pick<Result,'cameras'|'points'|'grid'|'orthoGrid'|'dense'|'faces'|'dsmRange'|'coverage'|'observed'>;
+};
+type Output = {rec: Reconstruction; features: Features[];product?:Products;usedGpu:boolean};
+type Runtime = (request: {
+  files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
+  notify:(p:Progress)=>void;stage:(step:string)=>void;
+})=>Promise<Output>;
+
+// A separate realm gives each flight its own Pinia state and worker pool. Only
+// File handles cross into it, never a server URL, a user session or a project key.
+export async function websfm(
+  photos: Photo[],params:Params,signal:AbortSignal,notify:(p:Progress)=>void,
+  lap:(step:string)=>void,full:boolean,
+){
+  const pos=photos.find(p=>p.position?.altitude!=null)?.position;
+  if(full&&!pos)throw Error('WebSfM cần GPS có độ cao.');
+  const epsg=pos?(pos.latitude<0?32700:32600)+Math.min(60,Math.floor((pos.longitude+180)/6)+1):32648;
+  const frame=document.createElement('iframe');
+  frame.hidden=true;
+  frame.title='WebSfM';
+
+  try{
+    signal.throwIfAborted();
+    notify({label:'Đang nạp WebSfM',percent:2});
+    await new Promise<void>((resolve,reject)=>{
+      const abort=()=>reject(signal.reason);
+      signal.addEventListener('abort',abort,{once:true});
+      frame.onload=()=>{signal.removeEventListener('abort',abort);resolve()};
+      frame.onerror=()=>{signal.removeEventListener('abort',abort);reject(Error('Không tải được WebSfM. Vui lòng kiểm tra đường truyền.'))};
+      frame.src='/assets/websfm-192/run.html';
+      document.body.append(frame);
+    });
+    signal.throwIfAborted();
+    const child=frame.contentWindow as Window & {runFlight?:Runtime};
+    if(!child.runFlight)throw Error('WebSfM chưa sẵn sàng.');
+    const data=await child.runFlight({
+      files:photos.map((p,i)=>new File([p.file],String(i).padStart(8,'0')+'.jpg',{type:'image/jpeg',lastModified:p.file.lastModified})),
+      gpu:params.profile.accelerator!=='cpu',threads:Math.min(photos.length,machine(params.profile).threads),ram:machine(params.profile).ram,epsg,signal,notify,full,
+      stage:(s)=>lap(s==='detect'?'features':s==='match'?'matching':s==='sparse'?'align':s),
+    });
+    signal.throwIfAborted();
+    const {rec,features,product}=data;
+    if(rec.images.length!==photos.length||!rec.points.length||!Number.isFinite(rec.camera.focal)||rec.camera.focal<=0)
+      throw Error('Kết quả camera WebSfM không hợp lệ.');
+    for(const [i,image] of rec.images.entries()){
+      if(Number.parseInt(image.name,10)!==i)throw Error('Sai thứ tự ảnh WebSfM.');
+      image.name=photos[i].name ?? photos[i].file.name;
+    }
+    if(full&&(!product?.files['ortho.tif']?.size||!product.report.orthoGrid))throw Error('WebSfM chưa tạo được Ortho.');
+    return {rec,features,product,usedGpu:data.usedGpu};
+  }catch(e){
+    signal.throwIfAborted();
+    throw Error('WebSfM · '+String(e).slice(0,250));
+  }finally{frame.remove()}
+}

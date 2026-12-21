@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from accelerator import Matcher, candidates, cuda_run, select, CUDA
+from accelerator import Matcher, candidates, select
 
 
 class Modes(unittest.TestCase):
@@ -15,34 +15,19 @@ class Modes(unittest.TestCase):
             select("../unknown.exe")
         probe.assert_not_called()
         probe.return_value = {"cuda": "GeForce", "opencl": "Intel"}
-        self.assertEqual(select("auto")["extraction"], "CUDA")
+        self.assertEqual(select("auto")["extraction"], "WASM")
         self.assertEqual(select("cuda")["device"], "GeForce")
-        self.assertEqual(select("hybrid")["extraction"], "CPU")
-        self.assertEqual(select("hybrid")["matching"], "CUDA")
+        self.assertEqual(select("hybrid")["extraction"], "WASM")
+        self.assertEqual(select("hybrid")["matching"], "WebGPU")
         self.assertEqual(select("opencl")["device"], "Intel")
         probe.return_value = {"opencl": "AMD"}
-        self.assertEqual(select("auto")["matching"], "OpenCL")
-        self.assertEqual(select("hybrid")["matching"], "OpenCL")
+        self.assertEqual(select("auto")["matching"], "WebGPU")
+        self.assertEqual(select("hybrid")["matching"], "WebGPU")
         self.assertEqual(select("cuda")["backend"], "cpu")
         probe.return_value = {}
         for request in ("auto", "cuda", "opencl", "hybrid"):
             self.assertEqual(select(request)["backend"], "cpu")
             self.assertTrue(select(request)["reason"])
-
-    @patch("accelerator.subprocess.run")
-    def test_cuda_is_fixed(self, execute):
-        for cmd in ("feature_extractor", "sequential_matcher", "exhaustive_matcher"):
-            cuda_run(cmd, "D:/ảnh của tôi/matches.db", 2)
-            args = execute.call_args.args[0]
-            self.assertEqual(
-                args[:4],
-                [str(CUDA), cmd, "--database_path", "D:/ảnh của tôi/matches.db"],
-            )
-            group = (
-                "FeatureExtraction" if cmd == "feature_extractor" else "FeatureMatching"
-            )
-            self.assertEqual(args[args.index("--" + group + ".use_gpu") + 1], "1")
-            self.assertTrue(execute.call_args.kwargs["check"])
 
     def test_pairing(self):
         self.assertEqual(len(list(candidates(23, "all"))), 253)
