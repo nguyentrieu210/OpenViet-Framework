@@ -1,3 +1,4 @@
+import {transform} from '../perf';
 import { archives, archive, removeMap, type SavedMap } from "./localArchive";
 import { capacity } from "./capacity";
 import { useEffect, useState, useRef } from "react";
@@ -135,6 +136,14 @@ export function Studio({ scope }: { scope?: string }) {
         else a.forEach(collect);
       }
       for (const f of fc.features) collect(f.geometry.coordinates);
+      const rad=(op==='affine'?params.d:0)*Math.PI/180;
+      const packed=new Float64Array(points.length*2);
+      points.forEach((p,i)=>{packed[i*2]=p[0];packed[i*2+1]=p[1]});
+      const parallel=await transform('affine',packed,[Math.cos(rad),Math.sin(rad),params.x,params.y],session.current.signal);
+      if(parallel){
+        points.forEach((p,i)=>{p[0]=parallel.coords[i*2];p[1]=parallel.coords[i*2+1]});
+        label=parallel.threads+' Rayon · SIMD · ';
+      }else{
       const count = Math.min(profile.workers, Math.ceil(points.length / 16384));
       const chunkSize = Math.min(
         profile.chunk,
@@ -164,6 +173,7 @@ export function Studio({ scope }: { scope?: string }) {
         }),
       );
       label = count + " worker · " + (simd ? "SIMD" : "CPU") + " · ";
+      }
     }
     const r = await run({
       ...request,

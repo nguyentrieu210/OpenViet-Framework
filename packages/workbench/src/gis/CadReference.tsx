@@ -1,3 +1,6 @@
+import {transform} from '../perf';
+import {project} from './mapGeometry';
+const drawingCache=new WeakMap<Entities[],WeakMap<XY,XY>>();
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {GisError,type GisLayer} from './api';
 import {type Drawing,type CadFrame,type Entities,type SpatialReference,type UnderlayTile,parseFrame,toDrawing,georef,
@@ -18,15 +21,15 @@ function DrawingView({frame,set}:{frame:CadFrame;set:(f:CadFrame)=>void}){
   const [links,setLinks]=useState<Link[]|string>();
   const live=useRef(layers),box=useRef<SVGSVGElement>(null);
   live.current=layers;
-  const xy=(p:XY)=>toDrawing(frame,p);
+  const xy=(p:XY)=>drawingCache.get(frame.features)?.get(p)??toDrawing(frame,p);
   const bounds=useMemo(()=>{
     let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
     for(const r of frame.features)for(const part of r.parts)for(const point of part.points){
-      const [x,y]=toDrawing(frame,point);
+      const [x,y]=xy(point);
       left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
     }
     return {cx:(left+right)/2,cy:(top+bottom)/2,span:Math.max(right-left,bottom-top,frame.factor)*1.18};
-  },[frame]);
+  },[frame.features,frame.placement,frame.factor]);
   const picked=frame.features.find(row=>row.id===frame.active);
   const [x,y]=picked?xy(picked.parts[0].points[0]):[bounds.cx,bounds.cy];
   const side=bounds.span/factor;
@@ -196,7 +199,23 @@ export default function CadReference(){
     signal.throwIfAborted();
     const result=parseFrame(data,doc,m.scope);
     if(!result.features.length)throw Error('Không có phần tử Model phù hợp.');
-    for(const f of result.features)for(const part of f.parts)for(const p of part.points)toDrawing(result,p);
+    const points=result.features.flatMap(f=>f.parts.flatMap(p=>p.points));
+    const cache=new WeakMap<XY,XY>();
+    const t=result.placement;
+    const dataXY=new Float64Array(2*points.length);
+    points.forEach((p,i)=>{
+      const [x,y]=project(p),dx=x-t.translation[0],dy=y-t.translation[1];
+      if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=1e9)||t.radius&&Math.hypot(dx,dy)>t.radius)throw Error('Vượt phạm vi đặt bản vẽ.');
+      dataXY.set([dx,dy],i*2);
+    });
+    const batch=await transform('drawing',dataXY,[Math.cos(t.rotation),Math.sin(t.rotation),...t.origin,t.scale,1/result.factor],signal);
+    signal.throwIfAborted();
+    points.forEach((p,i)=>{
+      const local:XY=batch?[batch.coords[i*2],batch.coords[i*2+1]]:toDrawing(result,p);
+      if(!local.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e9))throw Error('Tọa độ ngoài giới hạn bản vẽ.');
+      cache.set(p,local);
+    });
+    drawingCache.set(result.features,cache);
     m.displayCad(result);
     m.frameShape({type:'MultiPoint',coordinates:result.features.flatMap(r=>r.parts.flatMap(p=>p.points))});
   })}

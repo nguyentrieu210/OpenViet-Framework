@@ -38,15 +38,16 @@ function layer(k:Kernel,req:Extract<Request,{mode:'layer'}>){
 
 async function grid(k:Kernel,req:Extract<Request,{mode:'grid'}>):Promise<AnalysisResult>{
   const {file,op,a,b}=req;
-  if(file.size>256*1024*1024)throw Error('Tệp vượt 256 MiB.');
+  const wide=((navigator as Navigator & {deviceMemory?:number}).deviceMemory??4)>=8;
+  if(file.size>(wide?512:256)*1024*1024)throw Error('Tệp vượt '+(wide?512:256)+' MiB.');
   const {fromBlob,writeArrayBuffer}=await import('geotiff');
   const tif=await fromBlob(file),im=await tif.getImage();
   const w=im.getWidth(),h=im.getHeight(),bands=im.getSamplesPerPixel(),dir=im.getFileDirectory();
   const keys=im.getGeoKeys(),projected=keys?.ProjectedCSTypeGeoKey,code=projected??keys?.GeographicTypeGeoKey;
   const pair=op>=1&&op<=3,dem=op>=4;
   const samples=pair?[a-1,b-1]:[a-1];
-  if(!w||!h||w>32768||w*h>8_000_000||bands>32||im.getTileWidth()*Math.min(h,im.getTileHeight())*bands>32_000_000)
-    throw Error('Ảnh quá lớn. Tối đa 8 triệu ô, rộng 32.768 cột và 32 băng.');
+  if(!w||!h||w>32768||w*h>(wide?16_000_000:8_000_000)||bands>32||im.getTileWidth()*Math.min(h,im.getTileHeight())*bands>32_000_000)
+    throw Error('Ảnh quá lớn. Tối đa '+(wide?16:8)+' triệu ô, rộng 32.768 cột và 32 băng.');
   if(samples.some(i=>!Number.isInteger(i)||i<0||i>=bands)||pair&&a===b)throw Error('Kiểm tra số băng. Ảnh có '+bands+' băng, A và B phải khác nhau.');
   const tie=dir.getValue('ModelTiepoint');
   if(!Number.isInteger(code)||code<=0||code>=32767||!tie||tie.length!==6||tie[0]!==0||tie[1]!==0||
@@ -60,7 +61,7 @@ async function grid(k:Kernel,req:Extract<Request,{mode:'grid'}>):Promise<Analysi
     throw Error('DEM cần lưới chiếu mét từ 3 × 3 ô và cao độ theo mét.');
   const nd=im.getGDALNoData(),out=new Float32Array(w*h);
   const stride=Math.min(256,Math.floor(262144/w)-2);
-  const compute=await accelerator(op,w,dx,dy).catch(()=>undefined);let gpuRows=0;
+  const compute=(req as {gpu?:boolean}).gpu===false?undefined:await accelerator(op,w,dx,dy).catch(()=>undefined);let gpuRows=0;
   let min=Infinity,max=-Infinity,mean=0,valid=0,m2=0;
   for(let row=0;row<h;row+=stride){
     const start=Math.max(0,row-1),end=Math.min(h,row+stride+1),height=end-start,n=w*height;

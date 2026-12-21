@@ -1,3 +1,4 @@
+import {reserve} from '../../../../packages/workbench/src/perf';
 import { stageRoot, readPart, writePart, type Key } from './recovery';
 import type { Features, Reconstruction } from './geometry';
 import type { Progress } from './desktop';
@@ -34,6 +35,8 @@ export async function websfm(
   const frame=document.createElement('iframe');
   frame.hidden=true;
   frame.title='WebSfM';
+  const budget=machine(params.profile);
+  const lease=reserve('flycam',Math.min(photos.length,budget.threads),budget.ram,params.profile.accelerator!=='cpu');
 
   try{
     signal.throwIfAborted();
@@ -87,7 +90,7 @@ export async function websfm(
       } : undefined,
       names:photos.map(p=>p.name || p.file.name),
       files:photos.map((p,i)=>new File([p.file],String(i).padStart(8,'0')+'.jpg',{type:'image/jpeg',lastModified:p.file.lastModified})),
-      gpu:params.profile.accelerator!=='cpu',threads:Math.min(photos.length,machine(params.profile).threads),ram:machine(params.profile).ram,epsg,signal,notify,full,
+      gpu:lease.gpu,threads:lease.threads,ram:lease.ram,epsg,signal,notify,full,
       stage:(s)=>lap(s==='detect'?'features':s==='match'?'matching':s==='sparse'?'align':s),
     });
     signal.throwIfAborted();
@@ -106,5 +109,5 @@ export async function websfm(
     if(/storage is full|quotaexceeded|disk full|no space left/i.test(detail))
       throw Error('WebSfM 203 · Không đủ dung lượng lưu tạm trên máy. Kiểm tra dung lượng ổ đĩa và bộ nhớ trang web trước khi chạy lại.');
     throw Error('WebSfM 203 · '+detail.slice(0,300));
-  }finally{frame.remove()}
+  }finally{frame.remove();lease.release()}
 }
