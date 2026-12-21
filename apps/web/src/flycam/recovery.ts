@@ -120,10 +120,25 @@ function bytes(value: unknown): number {
 export function size(job: Job) {
   return Object.values(job.sizes).reduce((sum, n) => sum + n, 0);
 }
+// Private scratch area. Never remove the shared WebSfM directory.
+export function stageRoot(key: Key) {
+  return 'flycam-stage-' + key.id;
+}
+export async function clearStages(key: Key) {
+  try {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry(stageRoot(key), { recursive: true });
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError'))
+      console.warn('Không dọn được dữ liệu tạm Flycam', error);
+  }
+}
 export function erase(job: Job) {
-  return exclusive(job.id, () =>
-    update(job, (parts) => parts.delete(IDBKeyRange.bound([job.id], [job.id, []])), undefined, true),
-  );
+  return exclusive(job.id, async () => {
+    const deleted = await update(job, parts => parts.delete(IDBKeyRange.bound([job.id], [job.id, []])), undefined, true);
+    await clearStages(job);
+    return deleted;
+  });
 }
 const lost = (photos: Saved[]) => photos.some((p) => !p.file && !p.ref?.root);
 export async function begin(owner: string, phase: Phase, source: Source, id: string, old?: Job, copy = false) {

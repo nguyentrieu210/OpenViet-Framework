@@ -7,8 +7,37 @@ export function resourcePlugin() {
         if (!code.includes(from)) throw Error('WebSfM source changed: ' + id + ' / ' + from)
         code = code.replaceAll(from, to)
       }
-      if (id.endsWith('/stores/images/ingest.js')) {
-        // The private, disposable project lives only as long as the iframe.
+      if (id.endsWith('/utils/opfs/base.js')) {
+        edit("root.getDirectoryHandle('websfm',", "root.getDirectoryHandle(globalThis.flyStageRoot ?? 'websfm',")
+      } else if (id.endsWith('/stores/useImagesStore.js')) {
+        // The host verified and re-linked the originals before opening the checkpoint.
+        edit('await opfs.loadImageBlob(projectId, record.uuid, dirs)',
+          'globalThis.flyDetect?.originals?.get(record.name) ?? await opfs.loadImageBlob(projectId, record.uuid, dirs)')
+      } else if (id.endsWith('/stores/matching/matchAll.js')) {
+        edit('const tRun = performance.now()', 'resume ??= globalThis.flyDetect?.journals?.match; const tRun = performance.now()')
+        edit('const finished = [...kept]', 'const finished = [...kept]; if (kept.size) globalThis.flyDetect?.units?.(kept.size,pairs.length,true)')
+        edit('if (isDone(i)) finished.push(i)', 'if (isDone(i)) { finished.push(i); globalThis.flyDetect?.units?.(finished.length,pairs.length,false) }')
+        edit('await checkpointing\n      await save()', `await checkpointing
+      await save()
+      if (journal?.phase === 'pairs' && (cancelled || shouldCancel?.())) {
+        journal.done = [...finished]
+        await saveJournal({...journal,updatedAt:new Date().toISOString()})
+      }`)
+      } else if (id.endsWith('/stores/reconstruction/depthRun.js')) {
+        const begin = 'async function computeDepthMaps(settings = {}, onProgress, { resume = null, continued = false } = {}) {'
+        edit(begin, begin + ' resume ??= globalThis.flyDetect?.journals?.depth;')
+        edit('const refs1 = remaining(saved1)', 'const refs1 = remaining(saved1); if (saved1.size) globalThis.flyDetect?.units?.(saved1.size,inputImages.length,true)')
+        edit('writer.touch(journal)', 'writer.touch(journal); globalThis.flyDetect?.units?.(journal.done.length,inputImages.length,false)')
+        const cancel = "if (!writeFailure && cancelled(err, 'Depth maps', 'Dense')) return"
+        edit(cancel, `if (!writeFailure && cancelled(err, 'Depth maps', 'Dense')) {
+          if (live) {
+            await live.run.settled()
+            await live.writer.flush(live.journal)
+          }
+          return
+        }`)
+      } else if (id.endsWith('/stores/images/ingest.js')) {
+        // A restored project gets original JPEGs from the host again.
         // Keep OPFS for feature sidecars and dense products, never duplicate JPEGs.
         edit('if (persistImport) {\n        originalUrls.set',
           'if (persistImport && !(globalThis.flyDetect && file.type === "image/jpeg")) {\n        originalUrls.set')
