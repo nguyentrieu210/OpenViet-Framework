@@ -1,4 +1,4 @@
-import { mixConfidence, restoreDetail, exposure } from './radiometry';
+import { mixConfidence, restoreDetail, exposure, lowBand } from './radiometry';
 import { warp, correct, type Lens } from './stereo';
 import { inside, limitRays, refine, type Field } from './precision';
 import { canopy } from './workstation';
@@ -298,7 +298,8 @@ async function band(m: Band) {
               win = !before || peak > out[4 * j + 3];
             for (let c = 0; c < 3; c++) {
               const k = at + c;
-              const low = (4 * color[c] + colors[k - dx] + colors[k + dx] + colors[k - dy] + colors[k + dy]) / 8;
+              const surround = (colors[k - dx] + colors[k + dx] + colors[k - dy] + colors[k + dy]) / 4;
+              const low = lowBand(color[c], surround, offset?.[c] ?? 0);
               const previous = out[4 * j + c] - detail[3 * j + c];
               if (win) detail[3 * j + c] = Math.round(color[c] - low);
               out[4 * j + c] = (before ? previous + ((low - previous) * f) / (before + f) : low) + detail[3 * j + c];
