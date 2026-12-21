@@ -15,3 +15,6 @@ serde = { version = "1", features = ["derive"] }
 opt-level = 3
 strip = true
 panic = "abort"
+
+[features]
+parallel=[]

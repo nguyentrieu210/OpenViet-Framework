@@ -1,4 +1,6 @@
 //! One job per dedicated worker. A page is discarded once its shapes are indexed.
+#[cfg(feature="parallel")]
+use rayon::prelude::*;
 use geo::{
     algorithm::bool_ops::unary_union,
     orient::{Direction, Orient},
@@ -89,6 +91,8 @@ struct Job {
     op: u32,
     per_feature: bool,
     pending: Vec<Polygon>,
+    #[cfg(feature="parallel")]
+    batch: Vec<Result<Option<Value>, i32>>,
     done: usize,
     kind: u32,
 }
@@ -140,9 +144,11 @@ impl Job {
         }
         self.op = op;
         self.per_feature = op == 0 || self.kind > 1;
-        let entries = self
-            .rows
-            .iter()
+        #[cfg(feature="parallel")]
+        let rows = self.rows.par_iter();
+        #[cfg(not(feature="parallel"))]
+        let rows = self.rows.iter();
+        let entries = rows
             .enumerate()
             .filter_map(|(index, item)| {
                 let row = item.as_ref()?;
@@ -159,7 +165,7 @@ impl Job {
         self.index = RTree::bulk_load(entries);
         1
     }
-    fn single(&mut self, row: Row) -> Result<Option<Value>, i32> {
+    fn single(&self, row: Row) -> Result<Option<Value>, i32> {
         let r = row.g.bounding_rect().ok_or(-1)?;
         let bounds = Bounds::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]);
         let mask = merge(
@@ -339,6 +345,29 @@ impl Job {
     fn next(&mut self) -> Result<Option<Value>, i32> {
         if self.attributed {
             return self.attributed_next();
+        }
+        #[cfg(feature="parallel")]
+        if self.per_feature {
+            if self.batch.is_empty() {
+                let mut batch = Vec::new();
+                let mut vertices = 0;
+                while self.cursor < self.rows.len() && batch.len()<256 && vertices<16384 {
+                    let i=self.cursor;
+                    self.cursor+=1;
+                    if self.rows[i].as_ref().is_some_and(|r| !r.b) {
+                        let r=self.rows[i].take().unwrap();
+                        vertices+=r.g.coords_count();
+                        batch.push(r);
+                    }
+                }
+                self.batch=batch.into_par_iter().map(|row| self.single(row)).collect();
+                self.batch.reverse();
+            }
+            if let Some(v)=self.batch.pop(){
+                self.done+=1;
+                return v.map(|geom|Some(geom.unwrap_or(Value::Null)));
+            }
+            return Ok(None);
         }
         if let Some(p) = self.pending.pop() {
             return Ok(Some(encode(p)));

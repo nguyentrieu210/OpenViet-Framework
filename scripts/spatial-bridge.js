@@ -8,10 +8,37 @@
     // can import the fixed CORS-enabled parser, including its sibling WASM.
     const parser = new URL('ocs-parse-worker.js?v=7', base);
     const entry = 'data:text/javascript,' + encodeURIComponent('import ' + JSON.stringify(parser.href) + ';');
-    window.Worker = class extends Worker {
+    const NativeWorker = window.Worker;
+    let warm, expiry;
+    const discard = () => {
+      clearTimeout(expiry);
+      warm?.terminate();
+      warm = undefined;
+    };
+    // Prepare the fixed decoder while the user picks a drawing. Never reuse a worker with document data.
+    function prepare() {
+      if (warm || !active || (navigator.deviceMemory || 4) < 4 || navigator.connection?.saveData) return;
+      try {
+        warm = new NativeWorker(entry,{type:'module', credentials:'omit'});
+        warm.addEventListener('error',discard,{once:true});
+        expiry = setTimeout(discard,30000);
+      } catch { discard(); }
+    }
+    addEventListener('dragenter',prepare);
+    addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o')prepare()});
+    addEventListener('click',e=>{if(e.target?.type==='file')prepare()},true);
+    addEventListener('pagehide',discard);
+    window.Worker = class extends NativeWorker {
       constructor(url, options) {
         if (new URL(url, base).href !== parser.href || options?.type !== 'module') {
           throw new TypeError('Unknown CAD worker');
+        }
+        if (warm) {
+          const worker = warm;
+          worker.removeEventListener('error',discard);
+          warm = undefined;
+          clearTimeout(expiry);
+          return worker;
         }
         super(entry, {...options, credentials: 'omit'});
       }

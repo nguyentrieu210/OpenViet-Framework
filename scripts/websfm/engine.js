@@ -115,8 +115,8 @@ async function products(recon,images,epsg,signal,ram,storage,token,notify){
   const mesh=recon.clouds.find(a=>a.kind==='mesh')
   if(mesh)files['model.obj']=await pack('model.obj',async()=>new Blob([...meshToObjParts(project(mesh))]))
   files['dsm.tif']=await pack('dsm.tif',async()=>new Blob([await demToGeoTiff(d,{crs:{code:epsg}})],{type:'image/tiff'}))
-  files['dsm.png']=await pack('dsm.png',async()=>new Blob([await d.previewBlob.arrayBuffer()],{type:'image/png'}))
-  files['ortho.tif']=await pack('ortho.tif',async()=>await new Response(o.cog.stream(),{headers:{'Content-Type':'image/tiff'}}).blob())
+  files['dsm.png']=await pack('dsm.png',async()=>new Blob([d.previewBlob],{type:'image/png'}))
+  files['ortho.tif']=await pack('ortho.tif',async()=>o.cog instanceof Blob?o.cog.slice(0,o.cog.size,'image/tiff'):await new Response(o.cog.stream(),{headers:{'Content-Type':'image/tiff'}}).blob())
   files['ortho.png']=await pack('ortho.png',async()=>await raster(o,signal))
   const cameras=images.flatMap((im,index)=>{
     const cam=recon.mainSparseCloud.cameras.get(im.uuid)

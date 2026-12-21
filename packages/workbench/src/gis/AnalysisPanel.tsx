@@ -1,3 +1,4 @@
+import {reserve} from '../perf';
 import {Studio} from './Studio';
 import {OverlayPanel} from './OverlayPanel';
 import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
@@ -48,6 +49,7 @@ function Panel({mode}:{mode:number}){
     const values=new FormData(event.currentTarget),number=(key:string)=>Number(values.get(key));
     const c=new AbortController(),signal=c.signal;
     ref.current=c;reset();report('Đang chuẩn bị…');
+    const lease=reserve('gis-analysis',1,1,mode===2);
     let worker:Worker|undefined;
     try{
       const w=new Worker(new URL('./analysis.worker.ts',import.meta.url),{type:'module'});
@@ -65,7 +67,7 @@ function Panel({mode}:{mode:number}){
           clear();
           if(data.error)reject(Error(data.error));else resolve(data.result);
         };
-        w.postMessage(input);
+        w.postMessage({...input,gpu:lease.gpu});
       });
       let output:AnalysisResult;
       if(mode===1)output=await compute({mode:'vn',x:number('x'),y:number('y'),central:zone.meridian??0,tm3:!!zone.tm3,inverse});
@@ -79,7 +81,7 @@ function Panel({mode}:{mode:number}){
       }
       if(!signal.aborted)setResult(output);
     }catch(e){if(!signal.aborted)warn(e instanceof Error?e.message:'Không tính được dữ liệu.')}
-    finally{worker?.terminate();if(ref.current===c){ref.current=null;report('')}}
+    finally{lease.release();worker?.terminate();if(ref.current===c){ref.current=null;report('')}}
   }
   const geographic=!inverse||!zone.meridian;
   return <section aria-label={modes[mode]} style={{display:'grid',gap:12}}>
@@ -99,7 +101,7 @@ function Panel({mode}:{mode:number}){
           <label>Băng A<input type="number" name="a" min="1" required defaultValue={1}/></label>
           {op>0&&op<4&&<label>Băng B<input type="number" name="b" min="1" required defaultValue={2}/></label>}
           {op>=4&&<label><input type="checkbox" required name="metres"/> Tôi xác nhận giá trị cao độ gốc tính bằng mét</label>}
-          <small>GeoTIFF hướng Bắc ≤ 256 MiB, 8 triệu ô. Dùng giá trị băng gốc. {op>=4?'DEM cần lưới chiếu mét. Bỏ biên và ô thiếu lân cận.':op===1||op===2?'Chọn A và B theo thứ tự trên để tính (A − B) / (A + B).':''}</small></>:
+          <small>GeoTIFF hướng Bắc ≤ {((navigator as Navigator & {deviceMemory?:number}).deviceMemory??4)>=8?'512 MiB, 16 triệu ô':'256 MiB, 8 triệu ô'}. Dùng giá trị băng gốc. {op>=4?'DEM cần lưới chiếu mét. Bỏ biên và ô thiếu lân cận.':op===1||op===2?'Chọn A và B theo thứ tự trên để tính (A − B) / (A + B).':''}</small></>:
         <><label>Lớp nguồn<select name="layer" required defaultValue={m.layer?.meta.id}>
           {layers.map(({meta:l})=><option key={l.id} value={l.id}>{l.name} · {l.featureCount??'?'} bản ghi</option>)}</select></label>
           <small>Đọc toàn lớp theo trang 500 bản ghi, kể cả ngoài khung nhìn. Cộng từng hình hợp lệ trên mặt cầu, kể cả phần chồng lấn. Hình rỗng và hình lỗi được đếm riêng. Tối đa 20.000 đỉnh mỗi hình.</small></>}

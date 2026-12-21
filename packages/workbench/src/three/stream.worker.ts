@@ -1,3 +1,4 @@
+import {visibility} from '../visibility';
 import { guard, declared } from '../gis/cloudLoad';
 import { local, type XYZ } from '../gis/pointCloud';
 const Mi = 1048576,
@@ -195,6 +196,7 @@ type Box = {
   n: number;
 };
 const pages: Box[] = [];
+let select:ReturnType<typeof visibility>|undefined,threads=1,gpu=false;
 let revision = 0,
   disposed = false;
 let src: Awaited<ReturnType<typeof source>>;
@@ -365,7 +367,10 @@ async function query(q: Query) {
   const axis = packedFile ? (v: DataView, k: number, i: number) => v.getFloat32(k + i * 4, true) : src.axis;
   const color = packedFile ? (v: DataView, k: number) => v.getUint32(k + 12, true) : src.color;
   const ranges: { block: Block; spans: [number, number][] }[] = [];
-  for (const c of pages) {
+  const ids=await (select??=visibility(pages,threads,gpu))(q.planes);
+  if(disposed||revision!==q.revision)return;
+  for(const id of ids){
+    const c=pages[id];
     if (
       q.planes.some(
         ([a, b, d, w]) => a * (a > 0 ? c.X : c.x) + b * (b > 0 ? c.Y : c.y) + d * (d > 0 ? c.Z : c.z) + w < 0,
@@ -476,6 +481,7 @@ self.onmessage = async ({ data }) => {
       return;
     }
     if (data.kind === 'query') return await query(data);
+    threads=data.threads||1;gpu=!!data.gpu;
     await index(data.file, data.anchor, data.code, data.key);
   } catch (e) {
     if (!disposed) {

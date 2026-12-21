@@ -187,7 +187,8 @@ export function Studio({
         return;
       }
       app.current = api;
-      say('Sẵn sàng');
+      say('Đang khôi phục dữ liệu…');
+      let restoring=false;
       try {
         const db = await storage(owner);
         if (a.signal.aborted) return;
@@ -195,12 +196,16 @@ export function Studio({
         const saved = await db.restore();
         if (a.signal.aborted) return;
         enable(localStorage.getItem(db.scope) === 'on');
-        if (saved.length) await add(saved, a.signal, true);
+        restoring=saved.length>0;
+        if (restoring) await add(saved, a.signal, true);
       } catch (e) {
         store.current = undefined;
         status('Không tự lưu được · ' + String(e));
       }
-      if (!a.signal.aborted) setReady(true);
+      if (!a.signal.aborted) {
+        setReady(true);
+        if(!restoring)say('Sẵn sàng');
+      }
     })().catch((e) => say(String(e)));
     return () => {
       a.abort();
@@ -428,6 +433,7 @@ export function Studio({
             hidden
             multiple
             type="file"
+            disabled={!ready||busy}
             ref={file}
             onChange={(e) => {
               void open(Array.from(e.target.files || []));

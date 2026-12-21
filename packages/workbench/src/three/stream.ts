@@ -1,3 +1,4 @@
+import {reserve} from '../perf';
 import * as T from 'three';
 import type { XYZ } from '../gis/pointCloud';
 import type { Layer, Source } from './engine';
@@ -60,6 +61,7 @@ export function stream(
         })
         .catch(() => {});
     const worker = new Worker(new URL('./stream.worker.ts', import.meta.url), { type: 'module' });
+    const budget=reserve('3d',2,1);
     const mesh = /[.]stl$/i.test(src.files[0].name);
     const root = new T.Group(),
       mat = mesh
@@ -97,7 +99,7 @@ export function stream(
       closed = true;
       clearTimeout(timer);
       signal.removeEventListener('abort', cleanup);
-      worker.terminate();
+      budget.release();worker.terminate();
       unlock();
       clear();
       base?.geometry.dispose();
@@ -130,7 +132,7 @@ export function stream(
     };
     worker.onmessage = ({ data: d }) => {
       if (d.kind === 'closed') {
-        worker.terminate();
+        budget.release();worker.terminate();
         return;
       }
       if (closed) return;
@@ -179,6 +181,6 @@ export function stream(
       }
       draw();
     };
-    worker.postMessage({ file: src.files[0], anchor, code: src.epsg, key });
+    worker.postMessage({ file: src.files[0], anchor, code: src.epsg, key,threads:budget.threads,gpu:true });
   });
 }

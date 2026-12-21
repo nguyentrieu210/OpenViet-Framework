@@ -1,3 +1,4 @@
+import {reserve} from '../perf';
 import {useRef,useState,useEffect} from 'react';
 import {useGis} from './projectModel';
 import {operations,pages,verifyLayers,type Output} from './overlayPages';
@@ -54,6 +55,8 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
     const c=new AbortController(),signal=c.signal;
     task.current=c;report('Đang kiểm tra quyền và phiên bản…');warn('');
     let worker:Worker|undefined;
+    const heavy=(a.featureCount??0)>=12000&&!a.geometryType.endsWith('Point');
+    const lease=reserve('overlay',heavy?4:1);
     try{
       if(download&&result){
         await verifyLayers(m.gis,m.scope,[a,b],signal);
@@ -80,7 +83,7 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
           if(data.error){fail(data.error);return}
           clear();resolve(data.result);
         };
-        w.postMessage(message);
+        w.postMessage({...message as object,threads:lease.threads});
       });
       const empty=await pages(m.gis,m.scope,[a,b],signal,async(side,rows,attributes)=>{await request({side,rows,attributes:keep?attributes:undefined})},report);
       report('Đang lập chỉ mục và chồng lớp…');
@@ -89,7 +92,7 @@ function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>
       signal.throwIfAborted();
       save({...output,empty});
     }catch(e){if(!signal.aborted){save(undefined);warn(e instanceof Error?e.message:'Không xử lý được dữ liệu.')}}
-    finally{worker?.terminate();if(task.current===c){task.current=null;report('')}}
+    finally{lease.release();worker?.terminate();if(task.current===c){task.current=null;report('')}}
   }
   const option=(l:GisLayer)=><option key={l.id} value={l.id}>{l.name} · {l.featureCount??'?'} bản ghi</option>;
   return <section aria-label="Chồng lớp lớn" style={{display:'grid',gap:12}}>

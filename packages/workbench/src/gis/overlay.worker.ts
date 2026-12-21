@@ -1,3 +1,4 @@
+import {parallel} from '../rayon';
 import {combine,type Origin,type Column} from './overlayFields';
 const sources:Origin[]=[];
 let sourceBytes=0;
@@ -42,7 +43,8 @@ function finish(k:Kernel,op:number,fields?:Column[]){
     }
     if(size===-4)continue;
     check(size);
-    let geometry=decoder.decode(new Uint8Array(k.memory.buffer,p,size));
+    const view=new Uint8Array(k.memory.buffer,p,size);
+    let geometry=decoder.decode(view.buffer instanceof ArrayBuffer?view:view.slice());
     let properties='{}';
     if(fields){
       const [i,j,g]=JSON.parse(geometry);
@@ -60,6 +62,10 @@ function finish(k:Kernel,op:number,fields?:Column[]){
 }
 self.onmessage=async({data})=>{
   try{
+    if(!kernel&&data.rows?.length>=256){
+      const mod=await parallel(data.threads).catch(()=>undefined);
+      if(mod)kernel=mod.raw as Kernel;
+    }
     if(!kernel){
       const response=await fetch(new URL('./overlay.wasm',import.meta.url));
       if(!response.ok)throw Error('Không tải được mô-đun chồng lớp.');

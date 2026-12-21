@@ -80,6 +80,9 @@ try {
       assert.equal(await child.locator('#wire').getAttribute('aria-pressed'),'true');
     }else{
       await child.waitForFunction(()=>!!window.wasmBindings,undefined,{timeout:30000});
+      await child.evaluate(()=>window.dispatchEvent(new Event('dragenter')));
+      await page.waitForTimeout(500);
+      const start=performance.now();
       const workerResult=await child.evaluate(()=>new Promise((resolve,reject)=>{
         const w=new Worker('ocs-parse-worker.js?v=7',{type:'module'});
         const timer=setTimeout(()=>{w.terminate();reject(Error('worker timeout'))},20000);
@@ -88,7 +91,7 @@ try {
         const dxf='0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n11\n1.0\n21\n1.0\n0\nENDSEC\n0\nEOF\n';
         w.postMessage({name:'line.dxf',bytes:new TextEncoder().encode(dxf).buffer});
       }));
-      console.log('DXF worker',workerResult);
+      console.log('DXF worker',workerResult,'ms',performance.now()-start);
       assert.ok(workerResult.ok && workerResult.size>0);
     }
     assert.deepEqual(violations,[]);

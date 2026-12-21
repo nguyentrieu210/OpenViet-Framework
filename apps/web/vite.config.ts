@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
         // Old immutable responses lack the embedder policy required by Rayon.
         entryFileNames: chunk => chunk.facadeModuleId?.includes('/src/flycam/')
           ? 'assets/[name]-coep1-[hash].js'
-          : 'assets/[name]-[hash].js',
+          : 'assets/[name]-coep204-[hash].js',
       },
     },
   },
