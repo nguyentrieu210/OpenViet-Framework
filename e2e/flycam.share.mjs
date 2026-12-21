@@ -47,6 +47,9 @@ try {
   await expect(page.locator('.fly-status')).toHaveAttribute('data-busy', 'false', { timeout: 120000 });
   await snap('result');
   const btn = (name) => page.getByRole('button', { name, exact: true });
+  await btn('Bình đồ').click();
+  await expect(btn('WebP + Server')).toBeVisible();
+  await snap('quick');
   await btn('Xuất…').click();
   let writes = 0;
   page.on('request', (r) => {
@@ -87,8 +90,14 @@ try {
   expect(writes).toBe(0);
   console.log('PASS GIS local tiles, position, opacity and visibility');
   await btn('← Trở lại Flycam').click();
-  await btn('Chia sẻ').click();
-  const link = page.getByLabel('Liên kết chia sẻ');
+  await btn('Bình đồ').click();
+  const zip = page.waitForEvent('download');
+  await btn('WebP + Server').click();
+  await (await zip).saveAs(join(root, 'both.zip'));
+  execFileSync('python', ['-m', 'zipfile', '-t', join(root, 'both.zip')]);
+  console.log('PASS combined ZIP');
+
+  const link = page.getByLabel('Link bản đồ', { exact: true });
   await expect(link).toBeVisible({ timeout: 15000 });
   const url = await link.inputValue();
   const guest = await browser.newPage();
@@ -115,7 +124,7 @@ try {
     expect(denied.status()).toBe(403);
     console.log('PASS guest viewer, denied wrong key');
   } finally {
-    await btn('Thu hồi liên kết').click();
+    await btn('Gỡ link').click();
     await expect(link).toHaveCount(0);
     expect((await guest.request.get(url)).status()).toBe(404);
     await guest.close();

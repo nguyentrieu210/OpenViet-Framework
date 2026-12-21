@@ -41,3 +41,64 @@ export function mixConfidence(count: number, difference: number, contrast: numbe
 export function exposure(value: number, offset: number) {
   return value + offset * Math.min(1, value / 24, (255 - value) / 24);
 }
+
+// Compare only projections of the same ground cell. Each occupied cell has
+// one vote per view. Median residuals reject shadows, moving leaves and parallax.
+// Reuse the atlas accumulation buffer instead of constructing an image-pair matrix.
+export function overlapOffsets(
+  layers: { x: number; y: number; w: number; s: Float32Array; uv: Uint32Array }[],
+  columns: number,
+  qa: Uint8Array,
+  sums: Float32Array,
+) {
+  const offsets = layers.map(() => [0, 0, 0]);
+  const bins = new Uint32Array(3 * 129);
+  for (let pass = 0; pass < 5; pass++) {
+    sums.fill(0);
+    for (const [a, l] of layers.entries()) {
+      for (let j = 0; j < l.s.length; j++) {
+        if (!l.s[j] || !l.uv[j]) continue;
+        const i = 3 * ((l.y + Math.floor(j / l.w)) * columns + l.x + (j % l.w));
+        if (qa[i] < 2 || qa[i] === 255) continue;
+        for (let k = 0; k < 3; k++) sums[i + k] += ((l.uv[j] >>> (8 * k)) & 255) + offsets[a][k];
+      }
+    }
+    let change = 0;
+    for (const [a, l] of layers.entries()) {
+      bins.fill(0);
+      let count = 0;
+      for (let j = 0; j < l.s.length; j++) {
+        if (!l.s[j] || !l.uv[j]) continue;
+        const i = 3 * ((l.y + Math.floor(j / l.w)) * columns + l.x + (j % l.w));
+        if (qa[i] < 2 || qa[i] === 255) continue;
+        const pixel = l.uv[j];
+        const low = Math.min(pixel & 255, (pixel >>> 8) & 255, (pixel >>> 16) & 255);
+        const high = Math.max(pixel & 255, (pixel >>> 8) & 255, (pixel >>> 16) & 255);
+        if (low < 8 || high > 247) continue;
+        for (let k = 0; k < 3; k++) {
+          const delta = sums[i + k] / qa[i] - ((pixel >>> (8 * k)) & 255) - offsets[a][k];
+          bins[k * 129 + 64 + Math.max(-64, Math.min(64, Math.round(delta * 2)))]++;
+        }
+        count++;
+      }
+      if (count < 64) continue;
+      for (let k = 0; k < 3; k++) {
+        let n = 0,
+          m = 0;
+        for (; m < 129; m++) {
+          n += bins[k * 129 + m];
+          if (2 * n >= count) break;
+        }
+        let support = 0;
+        for (let b = Math.max(0, m - 20); b <= Math.min(128, m + 20); b++) support += bins[k * 129 + b];
+        if (support < 0.55 * count) continue;
+        const prior = offsets[a][k];
+        const next = Math.max(-24, Math.min(24, prior + 0.45 * (m - 64)));
+        offsets[a][k] = next;
+        change = Math.max(change, Math.abs(next - prior));
+      }
+    }
+    if (change < 0.4) break;
+  }
+  return offsets;
+}

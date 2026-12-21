@@ -9,7 +9,7 @@ function publishBrowser(
   run: Run,
   settings: Destination,
   { signal, progress }: ReturnType<StartWeb>,
-  archive: boolean | 'tiles' = false,
+  archive: boolean | 'tiles' | 'both' = false,
 ) {
   const r = run.report,
     image = run.files.get('ortho.png');
@@ -80,11 +80,13 @@ const empty: Destination = {
   remember: false,
 };
 export function MapArchive({
+  quick = false,
   run,
   busy,
   publishWeb,
   done,
 }: {
+  quick?: boolean;
   run: Run;
   busy: boolean;
   publishWeb: StartWeb;
@@ -133,15 +135,32 @@ export function MapArchive({
       say('Chọn đường dẫn bên dưới để sao chép.');
     }
   }
-  async function transfer(share: boolean) {
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<{ key: string; item?: Link }>).detail;
+      if (detail?.key === storageKey) {
+        setLink(detail.item);
+        say('');
+      }
+    };
+    window.addEventListener('flycam-share-change', sync);
+    return () => window.removeEventListener('flycam-share-change', sync);
+  }, [storageKey]);
+  function syncLink(item?: Link) {
+    window.dispatchEvent(new CustomEvent('flycam-share-change', { detail: { key: storageKey, item } }));
+  }
+  async function transfer(share: boolean, both = false) {
     if (share && link) {
+      if (both) await save();
       await copy(link);
       return;
     }
     const task = publishWeb();
     say('');
     try {
-      const { pack } = await publishBrowser(run, empty, task, 'tiles');
+      const { pack, blob } = await publishBrowser(run, empty, task, both ? 'both' : 'tiles');
+      if (both && blob) downloadBlob(blob, 'flycam-webp.zip');
+      if (both && !pack) throw Error('Đã tải ZIP. Bản đồ vượt giới hạn chia sẻ 32 MiB hoặc 2.000 ô.');
       if (!pack) throw Error('Không tạo được lớp ảnh.');
       if (!share) {
         done('Đã thêm Bình đồ Flycam vào GIS cục bộ.');
@@ -174,6 +193,7 @@ export function MapArchive({
       )
         throw Error('Phản hồi máy chủ không hợp lệ.');
       setLink(item);
+      syncLink(item);
       try {
         sessionStorage.setItem(storageKey, JSON.stringify(item));
       } catch {
@@ -199,6 +219,7 @@ export function MapArchive({
       });
       if (response.status !== 204 && response.status !== 404) throw Error();
       setLink(undefined);
+      syncLink();
       try {
         sessionStorage.removeItem(storageKey);
       } catch {}
@@ -219,6 +240,46 @@ export function MapArchive({
       done(String(e));
     }
   }
+  if (quick)
+    return (
+      <>
+        <button
+          type="button"
+          style={{ fontWeight: 700 }}
+          disabled={busy}
+          title="Tải ZIP và tạo đường dẫn xem trong 24 giờ"
+          onClick={() => transfer(true, true)}
+        >
+          WebP + Server
+        </button>
+        <button type="button" disabled={busy} onClick={save}>
+          Xuất WebP
+        </button>
+        <button type="button" disabled={busy} onClick={() => transfer(true)}>
+          {link ? 'Sao chép link' : 'Lên server'}
+        </button>
+        {link ? (
+          <>
+            <a href={url(link)} target="_blank" rel="noopener noreferrer">
+              Xem bản đồ
+            </a>
+            <input
+              style={{ width: 140 }}
+              aria-label="Link bản đồ"
+              value={url(link)}
+              readOnly
+              onFocus={(e) => e.target.select()}
+            />
+            <button type="button" disabled={busy} onClick={() => revoke(link)}>
+              Gỡ link
+            </button>
+          </>
+        ) : (
+          <small>Server · ai có link đều xem được trong 24 giờ</small>
+        )}
+        {note && <small role="status">{note}</small>}
+      </>
+    );
   return (
     <>
       <div className="fly-grid">

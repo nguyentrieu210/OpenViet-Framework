@@ -852,6 +852,7 @@ export function projectionSurface(
         dst[i] = sum / total;
       }
   }
+  if (flight?.precision) calmRows(out, tmp, width, height, gsd);
   // SPEC 123: an abrupt height jump can reverse the texture mapping on
   // oblique views. Bound both directional slopes on the projection copy.
   // Average the lower and upper envelopes to avoid a systematic height
@@ -987,5 +988,77 @@ export function groundSupport(
     const v = Math.min(height - 1, Math.floor(((row + 0.5) * span) / gsd));
     if (z[v * width + u] === -9999) continue;
     z[v * width + u] = Math.min(z[v * width + u], level);
+  }
+}
+
+// Suppress repeated reversals of the projection slope at canopy scale.
+// A single step, a ridge, a uniform incline and missing samples stay untouched.
+// The two directional passes reuse the projection worker's scratch buffer.
+export function calmRows(z: Float32Array, tmp: Float32Array, w: number, h: number, gsd: number) {
+  if (!(gsd > 0) || gsd > 0.5) return;
+  const radius = Math.max(1, Math.round(1.35 / gsd)),
+    reach = 3 * radius,
+    n = Math.max(w, h);
+  const line = new Float32Array(n),
+    sum = new Float64Array(n + 1),
+    weight = new Float64Array(n + 1);
+  const min = new Int32Array(n),
+    max = new Int32Array(n);
+  for (const vertical of [false, true]) {
+    const stride = vertical ? w : 1,
+      span = vertical ? h : w;
+    const src = vertical ? tmp : z,
+      dst = vertical ? z : tmp;
+    dst.set(src);
+    if (span <= 2 * reach) continue;
+    for (let k = 0; k < (vertical ? w : h); k++) {
+      const base = vertical ? k : k * w;
+      for (let j = 0; j < span; j++) line[j] = src[base + j * stride];
+      let start = 0;
+      while (start < span) {
+        if (line[start] === -9999) {
+          start++;
+          continue;
+        }
+        let end = start;
+        while (end < span && line[end] !== -9999) end++;
+        if (end - start > 2 * reach) {
+          let lo = 0,
+            hi = 0,
+            loEnd = 0,
+            hiEnd = 0,
+            variation = 0;
+          sum[start] = 0;
+          weight[start] = 0;
+          for (let i = start; i < end; i++) {
+            sum[i + 1] = sum[i] + line[i];
+            if (i > start) variation += Math.abs(line[i] - line[i - 1]);
+            const left = i - 2 * reach;
+            if (left > start) variation -= Math.abs(line[left] - line[left - 1]);
+            while (lo < loEnd && min[lo] < left) lo++;
+            while (hi < hiEnd && max[hi] < left) hi++;
+            while (lo < loEnd && line[min[loEnd - 1]] >= line[i]) loEnd--;
+            while (hi < hiEnd && line[max[hiEnd - 1]] <= line[i]) hiEnd--;
+            min[loEnd++] = i;
+            max[hiEnd++] = i;
+            if (left < start) continue;
+            // Variation beyond the shortest path visiting both extrema:
+            // zero for a planar slope, single step, valley or ridge.
+            const extra = variation - 2 * (line[max[hi]] - line[min[lo]]) + Math.abs(line[i] - line[left]);
+            weight[left + 1] = weight[left] + Math.min(0.85, Math.max(0, (extra - 0.06) * 2.5));
+          }
+          const last = end - 2 * reach;
+          for (let i = start + radius; i < end - radius; i++) {
+            const a = Math.max(start, i - reach - radius),
+              b = Math.min(last, i - reach + radius + 1);
+            if (a >= b) continue;
+            const mix = (weight[b] - weight[a]) / (2 * radius + 1);
+            const mean = (sum[i + radius + 1] - sum[i - radius]) / (2 * radius + 1);
+            dst[base + i * stride] = line[i] + mix * Math.max(-0.2, Math.min(0.2, mean - line[i]));
+          }
+        }
+        start = end;
+      }
+    }
   }
 }

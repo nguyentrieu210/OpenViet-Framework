@@ -1,3 +1,4 @@
+import { MapArchive } from './Publish';
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@arco-design/web-react';
 import { IconLocation } from '@arco-design/web-react/icon';
@@ -1475,6 +1476,8 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
     model: run && <ModelView key={run.report.id} run={run} />,
     ortho: run && ortho && (
       <OrthoView
+        actions={!native && run.webOrtho && run.report.fit.epsg && run.report.status==='complete' ?
+          <MapArchive quick run={run} busy={busy} publishWeb={publishWeb} done={done} /> : undefined}
         key={run.report.id}
         run={run}
         photos={photos}
