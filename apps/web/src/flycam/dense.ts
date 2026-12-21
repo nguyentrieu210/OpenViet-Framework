@@ -159,9 +159,23 @@ export async function measure(
   return dispatch<Dense>(input, signal, notify);
 }
 
-export type TerrainInput = { elevations: Float32Array; base: NonNullable<Dense['grid']>; factor: number };
-export function terrain(input: TerrainInput, signal: AbortSignal) {
-  return dispatch<{ z: Float32Array; ground: Float32Array; before: number }>(input, signal);
+export type TerrainInput = {
+  elevations: Float32Array;
+  base: NonNullable<Dense['grid']>;
+  factor: number;
+  projectionOnly?: boolean;
+};
+export function projectTerrain(input: Omit<TerrainInput, 'projectionOnly'>, signal: AbortSignal) {
+  return dispatch<Float32Array>({ ...input, projectionOnly: true }, signal);
+}
+export function terrain(input: Omit<TerrainInput, 'projectionOnly'>, signal: AbortSignal) {
+  return dispatch<{
+    z: Float32Array;
+    ground: Float32Array;
+    before: number;
+    projection: Float32Array;
+    recovered: number;
+  }>({ ...input, projectionOnly: false }, signal);
 }
 
 function dispatch<T>(input: Input | TerrainInput, signal: AbortSignal, notify?: (p: Progress) => void) {

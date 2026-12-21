@@ -1,10 +1,10 @@
 import { hash } from './photos';
-import { terrain } from './dense';
+import { projectTerrain, terrain } from './dense';
 import { readParts, writePart, type Key } from './recovery';
 import type { Model } from './browser';
 import type { Photo } from './photos';
 import type { Result, Run } from './results';
-import { cameraFor, scaledGrid, elevations, original, orthoBudget, readTiff, type Quality } from './quality';
+import { cameraFor, scaledGrid, elevations, original, orthoBudget, type Quality } from './quality';
 import type { Progress } from './desktop';
 import { bandCache } from './atlas';
 import { deformation } from './precision';
@@ -81,6 +81,7 @@ export async function surface(
     if (
       previous &&
       prior?.grid &&
+      (ground || prior.recoveredMeasurements != null) &&
       prior.dsmRange &&
       prior.dtmRange &&
       priorQuality.dense === quality.dense &&
@@ -100,19 +101,30 @@ export async function surface(
       report.coverage = prior.coverage;
       report.coverageBefore = (prior as typeof report).coverageBefore;
       report.demResumed = true;
-      // Only our in-session or checkpointed float GeoTIFF (tiled, or one strip before SPEC 116) reaches this path.
-      z = (await readTiff(files.get('dsm.tif')!)).z;
-      if (z.length !== dem.width * dem.height) throw Error('Lưới DEM lưu không đầy đủ.');
+      report.recoveredMeasurements = prior.recoveredMeasurements;
+      // Cached exported heights never participate in the projection, even after a restart.
+      z = !ortho
+        ? heights
+        : ground
+          ? elevations(heights, base, quality.dem).slice()
+          : await projectTerrain({ elevations: heights, base, factor: quality.dem }, signal);
     } else {
       notify({ label: 'Tạo DEM từ điểm dày', percent: 85 });
       // Legacy checkpoints already include the filtered surface and ground.
-      const terrainData: { z: Float32Array; ground: Float32Array; before?: number } = ground
+      const terrainData: {
+        z: Float32Array;
+        ground: Float32Array;
+        before?: number;
+        projection?: Float32Array;
+        recovered?: number;
+      } = ground
         ? { z: elevations(heights, base, quality.dem), ground: elevations(ground, base, quality.dem) }
         : await terrain({ elevations: heights, base, factor: quality.dem }, signal);
-      z = terrainData.z;
+      z = terrainData.projection ?? terrainData.z.slice();
+      report.recoveredMeasurements = terrainData.recovered;
       // SPEC 116 FR-1166: colour ramp, PNG and GeoTIFF in a worker.
       for (const [name, values] of [
-        ['dsm', z],
+        ['dsm', terrainData.z],
         ['dtm', terrainData.ground],
       ] as const) {
         const layer = await call<Layer>(
@@ -150,6 +162,16 @@ export async function surface(
     report.config.nativeGsd = native;
     lap('dem');
     if (!ortho) return;
+    if (z.length !== dem.width * dem.height) throw Error('Lưới chiếu không đầy đủ.');
+    let low = Infinity,
+      high = -Infinity;
+    for (const value of z)
+      if (value !== -9999) {
+        low = Math.min(low, value);
+        high = Math.max(high, value);
+      }
+    if (!Number.isFinite(low + high)) throw Error('Không có cao độ để chiếu ảnh.');
+    const projectionRange = [low, high];
     // Keep an Ortho-only margin after recalibration moves the sparse percentiles.
     // Work in whole DEM cells so the original samples keep their world coordinates.
     let support: number[][] | undefined;
@@ -216,7 +238,7 @@ export async function surface(
           [cx, cy, cz] = v.center;
         const xs: number[] = [],
           ys: number[] = [];
-        for (const height of report.dsmRange!)
+        for (const height of projectionRange)
           for (const x of [-cam.cx, cam.width - cam.cx])
             for (const y of [-cam.cy, cam.height - cam.cy]) {
               const dx = r[0] * x + r[3] * y + r[6] * cam.focal,
@@ -254,7 +276,7 @@ export async function surface(
           [x0, x1, y0, y1] = boxes[order];
         const us: number[] = [],
           vs: number[] = [];
-        for (const height of report.dsmRange!)
+        for (const height of projectionRange)
           for (const col of [x0, x1])
             for (const row of [Math.max(y0, r0), Math.min(y1, r1)]) {
               const dx = left + col * gsd - cx,

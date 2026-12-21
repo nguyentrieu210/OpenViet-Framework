@@ -1,4 +1,4 @@
-import { spanGaps, laneLimit } from './blocks';
+import { recoverMeasured, spanGaps, laneLimit } from './blocks';
 import { elevations, fillHoles, scaledGrid } from './quality';
 import { hash } from './photos';
 import { Voxels, sub, dot } from './stereo';
@@ -46,7 +46,7 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
 
 // Fill isolated holes only: the median, then holes within 8 cells of a value (SPEC 116 FR-1168).
 // A morphological opening estimates the visible ground envelope. Never turn a large unobserved region into terrain.
-function filter(z: Float32Array, w: number, h: number, gsd: number) {
+function projectionGrid(z: Float32Array, w: number, h: number, gsd: number) {
   const smooth = new Float32Array(z.length).fill(missing);
   const values: number[] = [];
   for (let y = 1; y < h - 1; y++)
@@ -60,13 +60,19 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
         smooth[i] = values[values.length >> 1];
       }
     }
-  z.set(smooth);
+  z = smooth;
   let before = 0;
   for (const v of z) if (v !== missing) before++;
   fillHoles(z, w, h);
   if (gsd < 0.25) spanGaps(z, w, h, gsd);
+  return { projection: z, before };
+}
+
+function exportedSurface(raw: Float32Array, projection: Float32Array, w: number, h: number, gsd: number) {
+  const z = new Float32Array(raw.length);
+  const recovered = recoverMeasured(raw, projection, z, w, h, gsd);
   const ground = z.slice(),
-    tmp = new Float32Array(z.length);
+    tmp = raw; // private worker copy, no longer needed after recovery
   function pass(src: Float32Array, dst: Float32Array, step: number, stride: number, extent: number, low: boolean) {
     for (let i = 0; i < src.length; i++) {
       let v = src[i];
@@ -91,7 +97,7 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
     }
   }
   for (let i = 0; i < z.length; i++) if (z[i] !== missing) ground[i] = Math.min(ground[i], z[i]);
-  return { ground, before };
+  return { ground, recovered, z };
 }
 
 type Lane = { points: Float64Array; colors: Uint8Array; engines: string[] };
@@ -303,10 +309,18 @@ self.onmessage = async (e: MessageEvent<Input | TerrainInput>) => {
     if ('elevations' in e.data) {
       const { elevations: src, base, factor } = e.data;
       const grid = scaledGrid(base, factor);
-      const z = elevations(src, base, factor);
-      const { ground, before } = filter(z, grid.width, grid.height, grid.gsd);
+      const raw = elevations(src, base, factor);
+      const { projection, before } = projectionGrid(raw, grid.width, grid.height, grid.gsd);
+      if (e.data.projectionOnly) {
+        self.postMessage({ result: projection }, { transfer: [projection.buffer] });
+        return;
+      }
+      const { ground, z, recovered } = exportedSurface(raw, projection, grid.width, grid.height, grid.gsd);
       if (!z.some((v) => v !== missing)) throw Error('Điểm dày chưa tạo được vùng phủ liên tục.');
-      self.postMessage({ result: { z, ground, before } }, { transfer: [z.buffer, ground.buffer] });
+      self.postMessage(
+        { result: { z, ground, before, projection, recovered } },
+        { transfer: [z.buffer, ground.buffer, projection.buffer] },
+      );
       return;
     }
     const result = await build(e.data);

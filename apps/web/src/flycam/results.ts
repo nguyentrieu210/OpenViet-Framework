@@ -31,6 +31,7 @@ export type Result = {
   faces?: number;
   coverage?: number;
   observed?: number;
+  recoveredMeasurements?: number;
   extraPairs?: number;
   resumed?: boolean;
   config: {

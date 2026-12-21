@@ -375,6 +375,8 @@ export async function checkResume(origin, root, src, reference) {
     const aligned = (r) => JSON.stringify([r.registered, r.total, r.ties, r.cameras, r.fit]);
     assert.equal(aligned(got), aligned(reference));
     assert.ok(got.demResumed);
+    assert.ok(Number.isSafeInteger(got.recoveredMeasurements));
+    assert.equal(got.recoveredMeasurements,reference.recoveredMeasurements);
     // SPEC 118 FR-1181: report.json names the ortho.tif rebuilt here, the one checked above.
     assert.ok(
       got.files['ortho.tif'] === reference.files['ortho.tif'] && got.warnings.some((w) => w.startsWith('ortho.tif được dựng lại')),
