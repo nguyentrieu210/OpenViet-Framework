@@ -1,3 +1,4 @@
+import {pilotCache} from './reuse.mjs'
 import {autoSurvey} from './auto.mjs'
 import {surveyPlan} from './survey.mjs'
 import {exifPoseFromMetadata} from './src/core/io/exifPose.js'
@@ -129,8 +130,8 @@ async function products(recon,images,epsg,signal,ram,storage,token,notify){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.flycamRevision=208
-window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+window.flycamRevision=209
+window.runFlight=async ({files,shared,survey={},names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   if(storage)globalThis.flyStageRoot=storage.root
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
@@ -177,6 +178,7 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
     limit,
     wrap:(name,compute)=>async (source,options,callbacks)=>{
       const i=detection.index.get(name)
+      if(shared && i!=null && !detection.errors.has(name))return shared.features(name,compute,v=>structuredClone(v))(source,options,callbacks)
       if(!checkpoint || i==null || detection.errors.has(name)) return compute(source,options,callbacks)
       const signature=JSON.stringify(options)
       const saved=await checkpoint(i,signature)
@@ -264,7 +266,7 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
         signal.throwIfAborted()
         await images.addImages(structuredClone(files.slice(i,i+8)))
         const count=images.images.length
-        notify({label:'WebSfM 208 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+        notify({label:'WebSfM 209 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
         const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
         if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
       }
@@ -302,9 +304,11 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
     if(survey.auto){
       decision=last?.id===id && last.resources[0]?.decision || storage?.pilot
       if(!decision){
+        shared=pilotCache(files.map(f=>f.name),ram,checkpoint,signal)
         decision=await autoSurvey(images.images,files,
-        {ram,threads,gpu:!!backend?.gpu&&readPool().adapter==='available',limit,epsg,signal},notify)
+        {shared,ram,threads,gpu:!!backend?.gpu&&readPool().adapter==='available',limit,epsg,signal},notify)
         signal.throwIfAborted()
+        shared.start('main',[])
         decision.photoScale=ram>=4?1:2
         await storage?.savePilot?.(decision)
       }
@@ -315,6 +319,7 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
       globalThis.flyPhotoScale=decision.photoScale
     }
     if(survey.auto||survey.pilot)Object.assign(plan.sparse,{baIterations:60,refineIntrinsics:'auto',rollingShutter:'on'})
+    globalThis.flyPair=shared ? (...args)=>shared.wrap(...args,v=>structuredClone(v)) : undefined
     timer=setInterval(sample,400)
     let sparse
     const pipeline=[['detect',6,'Tìm điểm'],['match',22,'Ghép điểm'],['sparse',40,'Bình sai'],['depth',70,'Tính độ sâu'],['dense',80,'Hợp nhất điểm'],['dem',85,'Dựng DSM'],['ortho',86,'Ghép Ortho'],['mesh',94,'Dựng lưới 3D']]
@@ -374,7 +379,15 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
       const quality=step==='sparse'?{gps,centreResidualProjectUnits:diagnostics.centreResidual}:
         step==='match'?{lightGlueCalls:diagnostics.lightGlueCalls,lightGlueBackend:diagnostics.backend}:{}
       resources.push({step,inputs,...(step==='detect'&&decision?{decision}:{}),...quality,units:current.units,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
-      if(step==='match') usedGpu=submits>0
+      if(step==='match'){
+        usedGpu=submits>0
+        if(shared && !survey.pilot){
+          resources.at(-1).pilotReuse=structuredClone(shared.stats)
+          const hits=shared.stats.phases.main||{}
+          notify({label:'Dùng lại mẫu · '+(hits.featureHits||0)+' ảnh · '+((hits.pairHits||0)+(hits.aiHits||0))+' cặp',percent:39})
+          shared.clear()
+        }
+      }
       current=null
       if(step==='detect' && reused)notify({label:'Đã dùng lại điểm của '+reused+'/'+files.length+' ảnh',percent:21})
       if(storage){
@@ -396,6 +409,7 @@ window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,
   }finally{
     clearInterval(timer)
     unsubscribe()
+    delete globalThis.flyPair
     delete globalThis.flyDetect
     for(const url of urls) URL.revokeObjectURL(url)
     signal.removeEventListener('abort',stop)

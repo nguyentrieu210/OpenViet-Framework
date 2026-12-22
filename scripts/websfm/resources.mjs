@@ -84,6 +84,10 @@ export function resourcePlugin() {
         // The host verified and re-linked the originals before opening the checkpoint.
         edit('await opfs.loadImageBlob(projectId, record.uuid, dirs)',
           'globalThis.flyDetect?.originals?.get(record.name) ?? await opfs.loadImageBlob(projectId, record.uuid, dirs)')
+      } else if (id.endsWith('/stores/matching/pairMatch.js')) {
+        for(const [call,kind,binding] of [['bruteForce','pair','res'],['bruteForce','gate','gate'],['matchLightGlue','ai','res'],['verifyPointPairs','verify','verified']]){
+          edit('const '+binding+' = await '+call+'(', 'const '+binding+' = await (globalThis.flyPair?.("'+kind+'",srcA,srcB,'+call+',gpuRun) ?? '+call+')(')
+        }
       } else if (id.endsWith('/stores/matching/matchAll.js')) {
         edit('const tRun = performance.now()', 'resume ??= globalThis.flyDetect?.journals?.match; const tRun = performance.now()')
         edit('const finished = [...kept]', 'const finished = [...kept]; if (kept.size) globalThis.flyDetect?.units?.(kept.size,pairs.length,true)')

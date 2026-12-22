@@ -1,0 +1,9 @@
+Verification: node --test scripts/websfm/detection.test.mjs scripts/websfm/survey.test.mjs scripts/websfm/auto.test.mjs scripts/websfm/reuse.test.mjs
+
+## Phạm vi và nguyên tắc
+FLY-208 đã lưu lựa chọn thuật toán. FLY-209 chia sẻ các kết quả trước bình sai giữa các iframe trong cùng lần chạy. Tên ảnh là số thứ tự duy nhất do bộ điều hợp tạo. Mốc tìm điểm bền vững vẫn dùng SHA ảnh gốc và cấu hình. Ảnh có mask, thao tác thử lại hoặc khác độ phân giải không dùng chung kết quả. Thử ở giới hạn ảnh của dự án thay vì giới hạn 1280 px. Điều này có thể làm lượt thử đầu tiên trên ảnh lớn tốn thời gian hơn.
+Cặp ảnh phải cùng chiều, phương pháp, cấu hình và dữ liệu đầu vào. Kiểm tra dấu vân tay SHA-256 của bộ mô tả, tọa độ khi dùng AI và mảng điểm để kiểm tra hình học. Đối tượng gõ kiểu được sao chép vào đúng iframe để tránh buffer bị tách khi worker nhận dữ liệu. Hạn mức ước tính 16 MiB mỗi GiB ngân sách, tối đa 128 MiB. Khi không lưu được thì tính trực tiếp. Phần cặp mẫu ở RAM giải phóng sau ghép, sau tải lại sử dụng mốc công đoạn, nhật ký cặp và điểm đã lưu. Nếu dừng trước khi ghi nhật ký cặp, một số cặp mẫu có thể phải tính lại. Các bước liên quan toàn bộ camera vẫn chạy trên dự án đích.
+## Đo
+Chạy cùng e2e/flycam.websfm.mjs với LINE=1 CHECK_AUTO=1 COUNT_DETECT=1 trên build 208 và thêm CHECK_REUSE=1 trên 209. Đếm lệnh detect từ mọi iframe và đối chiếu mã kiểm tra PNG. Cùng 8 ảnh 800×600 giả lập, máy i7-14700T, trình duyệt Chromium CPU. Không suy rộng thời gian ra bộ 165 ảnh hoặc WebGPU.
+
+Đo tuần tự một lượt mỗi bản. 208 → 209 có 20 → 8 lệnh tìm điểm, đánh giá 8,259 → 7,188 s, tổng thời gian xử lý 29,44 → 28,85 s. Riêng bước ghép chính 0,647 → 1,434 s dù dùng lại 15 cặp và 15 kết quả xác minh, vì vậy chưa kết luận ghép nhanh hơn. Mỗi bản có 2.180 điểm, 8 camera, PNG 1014×721 trùng từng byte, mã SHA-256 b3646ff9f17c96b236d5697bcc7a9ae6767f2fb5d75c47d0e0e23423dbb59d86.

@@ -127,8 +127,7 @@ if (process.env.STAGE_TEST) await page.addInitScript(() => {
     },
   });
 });
-if (process.env.RESUME_TEST) await page.addInitScript(() => {
-  if(window!==top && parent!==top)return;
+if (process.env.RESUME_TEST || process.env.CHECK_REUSE || process.env.COUNT_DETECT) await page.addInitScript(() => {
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(message, ...args) {
     if (message?.op === 'detect') sessionStorage.detects = String(Number(sessionStorage.detects || 0) + 1);
@@ -238,7 +237,7 @@ console.log('Framework shell loaded');
   }else{
   await snap('run');
   await expect(panel).toBeVisible();await panel.getByText('Thu gọn').click();await panel.getByText('Mở rộng').click();await expect(panel.getByRole('progressbar')).toBeVisible();console.log('PASS progress, minimize, restore');
-  await panel.getByText('Chi tiết tài nguyên').click();
+  await panel.getByText('Chi tiết tài nguyên').click({timeout:60000});
   await expect(panel.locator('.fly-meter')).toContainText('Worker có việc');
   await expect(panel.locator('.fly-meter')).toContainText('WASM');
   if (process.env.RESUME_TEST) {
@@ -282,6 +281,20 @@ console.log('Framework shell loaded');
   await btn("↓ report.json").click();
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
   console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
+  if(process.env.COUNT_DETECT || process.env.CHECK_REUSE){
+    const calls=await page.evaluate(()=>Number(sessionStorage.detects||0))
+    console.log('DETECT_CALLS',calls)
+    if(process.env.CHECK_REUSE){
+      const {base,rows,main}=report.resources[1].pilotReuse.phases
+      assert.equal(calls,8)
+      assert.equal(base.computed,6)
+      assert.equal(rows.featureHits,6)
+      assert.equal(main.featureHits,6)
+      assert.equal(main.computed,2)
+      assert.equal(main.pairHits,15)
+      assert.equal(main.verifyHits,15)
+    }
+  }
   if(process.env.CHECK_AUTO){
     const d=report.resources[0].decision;
     assert.ok(d.trials.length>=2 && d.trials.every(t=>t.registered>=3));
