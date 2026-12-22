@@ -6,6 +6,7 @@ import { linked, recall, remember, type Found } from './handles';
 
 export type Profile = {
   websfm?: boolean;
+  survey?: { rows?: boolean; strict?: boolean; ai?: 'off'|'sift'|'disk'|'aliked'; cm?: number; seam?: 'graphcut'|'nadir'; balance?: boolean };
   quality?: Quality;
   selfCalibrate?: boolean;
   lens?: { k1: number; k2: number; p1: number; p2: number; skew: number };
@@ -167,6 +168,11 @@ export async function openProject(
     (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
     (p.profile.after !== undefined && !['align', 'auto'].includes(p.profile.after)) ||
     (p.profile.websfm !== undefined && typeof p.profile.websfm !== 'boolean') ||
+    (p.profile.survey !== undefined && (!p.profile.survey || typeof p.profile.survey!=='object' ||
+      !['off','sift','disk','aliked'].includes(p.profile.survey.ai ?? 'off') ||
+      !['graphcut','nadir'].includes(p.profile.survey.seam ?? 'graphcut') ||
+      !Number.isFinite(p.profile.survey.cm ?? 0) ||
+      ['rows','strict','balance'].some(k=>p.profile.survey[k]!==undefined && typeof p.profile.survey[k]!=='boolean'))) ||
     !Array.isArray(p.profile.outputs) ||
     !validReference(p.ref) ||
     !Array.isArray(p.marks)

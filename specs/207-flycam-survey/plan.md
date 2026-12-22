@@ -1,0 +1,13 @@
+Verification: node --test scripts/websfm/detection.test.mjs scripts/websfm/survey.test.mjs
+
+## Đối chiếu bản gốc
+[WebSfM 1.1.1](https://github.com/fdahle/websfm/tree/eaa6790b11825b3acd42c0f2a3e701af6da30b33) dùng MIT. Mô hình ALIKED theo BSD-3-Clause, DISK và LightGlue theo Apache-2.0. Giữ thông báo trong THIRD_PARTY_NOTICES.txt. Bản 204 gọi run_* với đầu vào rỗng, đã có hiệu chuẩn tự động, giảm trọng số float/single, hiệu chỉnh màn trập và ghép Graph Cut đa băng. Chưa đóng gói trọng số hoặc bộ chạy ONNX tĩnh và chưa đưa các lựa chọn này vào cấu hình.
+Bản 207 giữ ghép thường mặc định. Chế độ hàng cây kiểm tra chéo MAGSAC++, bỏ lọc sơ bộ, xét toàn bộ cặp ở nhóm nhỏ hoặc 20 lân cận khi trên 20 ảnh có GPS, tối đa 60 vòng BA với ngưỡng 3 px. Việc kiểm tra RTK đọc cờ DJI 50 và độ lệch chuẩn ba trục. Sai số tâm máy sau nghiệm ràng buộc trong báo cáo dùng đơn vị hệ tọa độ dự án. Không dùng để chứng nhận sai số điểm mặt đất. Camera không mang cờ DJI vẫn có thể dùng độ chính xác EXIF trong chế độ thường.
+Chế độ Ortho áp dụng cho chạy tự động toàn quy trình WebSfM trên ảnh GPS. Nhánh sản phẩm chỉnh tay và GCP của OpenViet dùng quy trình riêng. Không đóng gói các trọng số yêu cầu người dùng tự cấp như SuperPoint hay bộ mô tả FlexGlue. Các công cụ độc lập như phân đoạn, chỉnh GCP trực quan, xử lý phim, công cụ biên tập lưới và ảnh đa phổ của ứng dụng gốc chưa được tích hợp trong đợt này.
+
+## Ca kiểm tra
+Chạy e2e/flycam.websfm.mjs trên bundle sản xuất. LINE=1 vẽ đường thẳng 14 m lên mặt phẳng đã biết trước khi chiếu. Đo độ lệch tâm các lát cắt màu xanh so với đường khớp, chỉ tính vùng quan sát được. Thử riêng ROWS=1, FIXED=1 (DJI XMP giả lập), AI=sift/disk/aliked, GSD theo cm và UNIT_TEST=1. Tách thời gian AI chạy đồng thời khỏi phép đo tuần tự. Bộ 8 ảnh 800×600 không đại diện cho vườn 165 ảnh. Cần so trên cùng GSD, cùng vị trí hàng cây và mốc độc lập trước khi đổi mặc định.
+
+## Đo trước phát hành trên i7-14700T, Chromium không GPU
+Cùng 8 ảnh giả lập, chạy tuần tự với LINE=1. Mặc định 19,03 s, 2.180 điểm chung, lệch RMS 0,319 px trên 84 lát. Hàng cây 19,41 s, 2.160 điểm, 0,370 px trên 85 lát. Hàng cây với FIXED giả lập 20,80 s, 2.161 điểm, 0,419 px trên 86 lát. GSD tự động khoảng 10,7 cm/px. Chưa thấy cải thiện độ thẳng. Thử thêm GSD 5,5 cm cho 991×703, 0,861 px trên 163 lát. Không đo độ chính xác RTK thực địa bằng dữ liệu giả lập.
+AI trên dữ liệu mẫu không vẽ đường, ba lượt đồng thời có ghi nhật ký chi tiết, 8/8 camera từng lượt. LightGlue trên SIFT 1.510 điểm, ALIKED 1.498, DISK 1.442. Không xếp hạng tốc độ bằng các lượt chạy đồng thời. Bài dừng và mở lại tám lần với ROWS=1 hoàn thành. Chưa thử thiết bị WebGPU vật lý, bộ ảnh gốc 165, nhánh trên 20 ảnh ngoài kiểm thử cấu hình hoặc đối chứng Agisoft.

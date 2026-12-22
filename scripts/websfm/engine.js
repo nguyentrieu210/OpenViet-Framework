@@ -1,3 +1,7 @@
+import {surveyPlan} from './survey.mjs'
+import {exifPoseFromMetadata} from './src/core/io/exifPose.js'
+import {useModelsStore} from './src/stores/useModelsStore.js'
+import {watch} from 'vue'
 import {retryDetection,detectionError} from './detection.mjs'
 import { readPool, depthBackend, releaseIdleWorkers } from './src/workers/computeClient.js'
 // Adapter to Felix Dahle's WebSfM 1.1.1 (MIT). Runs in a fresh same-origin frame per job.
@@ -124,14 +128,14 @@ async function products(recon,images,epsg,signal,ram,storage,token,notify){
   })
   return {files,report:{cameras,points:sample,grid:grid(d),orthoGrid:grid(o),dense:c.count,faces:mesh?.count,dsmRange:[d.zMin,d.zMax],coverage:d.count/(d.width*d.height),observed:d.count}}
 }
-window.flycamRevision=204
-window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
+window.flycamRevision=207
+window.runFlight=async ({files,survey={},names=[],checkpoint,storage,limit,epsg,ram,threads=0,gpu,signal,notify,full=false,stage=()=>{}})=>{
   if(storage)globalThis.flyStageRoot=storage.root
   setActivePinia(createPinia())
   const projects=useProjectsStore(), images=useImagesStore()
   const sensors=useSensorsStore(), matches=useMatchesStore()
   const recon=useReconstructionStore()
-  usePosesStore()
+  const poses=usePosesStore()
   useGcpsStore()
   const host=usePipelineHost()
   bindConsole({env:host.consoleEnv})
@@ -139,7 +143,19 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
   const settings=useComputeSettings()
   const {onLog,takePending}=useLog()
   let usedGpu=false
-  const unsubscribe=onLog(()=>{takePending()})
+  // Only persist numeric diagnostics, never user filenames or the raw engine log.
+  const diagnostics={lightGlueCalls:0}
+  const unsubscribe=onLog(()=>{
+    for(const {message} of takePending()){
+      const ai=/LightGlue: .* kpts → .* on (webgpu|wasm)/i.exec(message)
+      if(ai){
+        diagnostics.lightGlueCalls++
+        diagnostics.backend=ai[1]
+      }
+      const ba=/Camera-prior bundle adjustment centre residual → ([0-9.]+)/.exec(message)
+      if(ba && Number.isFinite(Number(ba[1])))diagnostics.centreResidual=Number(ba[1])
+    }
+  })
   const stop=()=>host.pipeline.cancelRun()
   signal.addEventListener('abort',stop)
   let id, timer, current
@@ -247,7 +263,7 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
         signal.throwIfAborted()
         await images.addImages(structuredClone(files.slice(i,i+8)))
         const count=images.images.length
-        notify({label:'WebSfM 204 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
+        notify({label:'WebSfM 207 · Đọc ảnh '+count+'/'+files.length,percent:2+Math.floor(3*count/files.length)})
         const missing=images.images.slice(i).find(im=>!im.loading && !im.meta)
         if(missing)throw Error('Không đọc được thông tin '+detection.name(detection.index.get(missing.name)))
       }
@@ -260,6 +276,22 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
     }
     const invalid=files.findIndex((f,i)=>images.images[i]?.name!==f.name || images.images[i]?.previewFailed)
     if(invalid>=0)throw Error('Không đọc được ảnh '+detection.name(invalid))
+    await poses.syncExifPoses()
+    const plan=surveyPlan(survey,images.images.map(({meta})=>{
+      const fix=exifPoseFromMetadata(meta)
+      return fix && {...fix,precise:[meta.gpsAccuracyX,meta.gpsAccuracyY,meta.gpsAccuracyZ].every(n=>Number.isFinite(n)&&n>0)}
+    }))
+    const {gps}=plan
+    notify({label:'RTK Fixed '+gps.fixed+' · Float '+gps.float+' · Single '+gps.single+' · GPS '+gps.ordinary+' · thiếu '+gps.missing,percent:5})
+    const models=useModelsStore()
+    // The explicit LightGlue selection replaces the upstream interactive download dialog.
+    watch(()=>models.request,request=>{
+      if(!request)return
+      if(!plan.match.matcher||signal.aborted||request.items.some(m=>m.userSupplied||
+        !['disk','aliked','lightglue_disk','lightglue_sift','lightglue_aliked'].includes(m.id)))return models.decline()
+      notify({label:'Đang tải mô hình '+request.items.map(m=>m.label).join(', '),percent:current?.percent||5})
+      models.approve()
+    })
     const backend=await ready
     // Software WebGPU competes with Rayon for the same CPU. Avoid running
     // matching and PatchMatch through a CPU rasterizer in automatic mode.
@@ -306,11 +338,13 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
       if(step==='sparse') releaseIdleWorkers({keep:settings.useGpu.value ? [0] : []})
       const before=readPool(true).submits
       detection.scope=storage && ['sparse','dense','dem','ortho','mesh'].includes(step) ?
-        {job:storage.job,revision:storage.revision,step,token:[204,token,threads,ram,gpu,limit].join('-')} : undefined
+        {job:storage.job,revision:storage.revision,step,token:[207,token,threads,ram,gpu,limit].join('-')} : undefined
       current={step,units:{},label:'WebSfM · '+label,percent,before,workers:0,rayon:0,wasm:0,submits:0}
       sample()
       const began=performance.now()
-      const r=await api.run('run_'+step,{})
+      const inputs=plan[step]||{}
+      const r=await api.run('run_'+step,inputs)
+      if(!r.ok && models.errorMsg)throw Error('Tải mô hình AI thất bại. Chọn SIFT hoặc kiểm tra kết nối. '+models.errorMsg)
       signal.throwIfAborted()
       if(!r.ok && step==='detect' && /Feature detection failed/.test(r.reason||'')){
         throw Error(detectionError(images.images,detection)||r.reason)
@@ -318,7 +352,9 @@ window.runFlight=async ({files,names=[],checkpoint,storage,limit,epsg,ram,thread
       if(!r.ok)throw Error(step+' · '+(r.reason||'không tạo được kết quả'))
       sample()
       const {workers,rayon,wasm,submits,adapter}=current
-      resources.push({step,units:current.units,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
+      const quality=step==='sparse'?{gps,centreResidualProjectUnits:diagnostics.centreResidual}:
+        step==='match'?{lightGlueCalls:diagnostics.lightGlueCalls,lightGlueBackend:diagnostics.backend}:{}
+      resources.push({step,inputs,...quality,units:current.units,seconds:(performance.now()-began)/1000,workers,rayon,wasm,submits,adapter,isolated:globalThis.crossOriginIsolated===true})
       if(step==='match') usedGpu=submits>0
       current=null
       if(step==='detect' && reused)notify({label:'Đã dùng lại điểm của '+reused+'/'+files.length+' ảnh',percent:21})
