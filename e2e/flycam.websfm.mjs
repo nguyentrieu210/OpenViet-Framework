@@ -24,7 +24,7 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Cross-Origin-Embedder-Policy','credentialless');
   }
   const local=false;
-  const file=local?resolve(spatial,path.slice(9)):resolve(dist,/^\/assets\/(?:websfm-192\/(?:assets\/)?)?[\w-]+\.[\w.-]+$/.test(path)?path.slice(1):'index.html');
+  const file=local?resolve(spatial,path.slice(9)):resolve(dist,/^\/assets\/(?:websfm-192\/(?:assets\/|models\/|ort\/[\d.]+\/)?)?[\w-]+\.[\w.-]+$/.test(path)?path.slice(1):'index.html');
   if(local){
     const src=origin+'/spatial/';
     res.setHeader('Access-Control-Allow-Origin','*');
@@ -34,7 +34,7 @@ const server=createServer(async(req,res)=>{
   try{
     let body=await readFile(file);
 if(file.endsWith('index.html')&&!body.includes('openviet-login'))body=body.toString().replace('<head>','<head><meta name="openviet-login" content="inline"><meta name="openviet-erp" content="hosted"><meta name="openviet-spatial" content="local">');
-    const mime={'.webp':'image/webp','.js':'text/javascript','.wasm':'application/wasm','.html':'text/html; charset=utf-8','.css':'text/css','.svg':'image/svg+xml','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf'};
+    const mime={'.mjs':'text/javascript','.webp':'image/webp','.js':'text/javascript','.wasm':'application/wasm','.html':'text/html; charset=utf-8','.css':'text/css','.svg':'image/svg+xml','.json':'application/json','.woff2':'font/woff2','.ttf':'font/ttf'};
     res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream'}).end(body);
   }catch{res.writeHead(404).end();}
 });
@@ -149,9 +149,22 @@ console.log('Framework shell loaded');
         'r=TiffImagePlugin.IFDRational',
         'for i,(x,y) in enumerate([(-8,-5),(0,-5),(8,-5),(8,4),(0,4),(-8,4),(-5,0),(5,0)]):',
         ' im=Image.open("images/%d.jpg"%i)',
+        ...(process.env.LINE ? [
+          ' from PIL import ImageDraw',
+          ' f=720/(40+1.3*(i%3))',
+          ' ImageDraw.Draw(im).line([(400-x*f,300+(y-v)*f) for v in (-4,10)],fill=(0,255,0),width=7)',
+        ] : []),
         ' exif=Image.Exif()',
         ' exif[0x8825]={1:"N",2:(r(10),r(30),r(1000+y*3,100)),3:"E",4:(r(105),r(0),r(1000+x*3,100)),5:0,6:r(900+13*(i%3),10)}',
+        ...(process.env.FIXED ? [
+          ` xmp=b"http://ns.adobe.com/xap/1.0/"+bytes([0])+b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/" drone-dji:RtkFlag="50" drone-dji:RtkStdLon="0.02" drone-dji:RtkStdLat="0.02" drone-dji:RtkStdHgt="0.04"/></rdf:RDF></x:xmpmeta>'`,
+        ] : []),
         ' im.save("gps%d.jpg"%i,exif=exif,quality=98)',
+        ...(process.env.FIXED ? [
+          ' path=Path("gps%d.jpg"%i)',
+          ' jpeg=path.read_bytes()',
+          ' path.write_bytes(jpeg[:2]+bytes([255,225])+(len(xmp)+2).to_bytes(2,"big")+xmp+jpeg[2:])',
+        ] : []),
       ].join('\n'),
     ],
     { cwd: src },
@@ -172,6 +185,10 @@ console.log('Framework shell loaded');
     await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
     await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
     if (process.env.UNIT_TEST || process.env.RESUME_TEST || process.env.STAGE_TEST || process.env.PARTIAL_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
+    if(process.env.FIXED) await page.getByLabel(/Yêu cầu RTK/).check();
+    if(process.env.ROWS) await page.getByLabel(/Hàng cây ·/).check();
+    if(process.env.AI) await page.getByLabel('Ghép điểm WebSfM').selectOption(process.env.AI);
+    if(process.env.GSD) await page.getByLabel(/GSD Ortho/).fill(process.env.GSD);
     await snap('config');
     console.log('option',await page.getByLabel('Sản phẩm khi chạy tự động').inputValue());
     await page.getByRole('dialog').getByRole('button', { name: 'Chạy tự động', exact: true }).click();
@@ -260,6 +277,16 @@ console.log('Framework shell loaded');
   await btn("↓ report.json").click();
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
   console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
+  if(process.env.AI&&process.env.AI!=='off'){
+    assert.equal(report.resources[1].inputs.matcher,'lightglue');
+    assert.ok(report.resources[1].lightGlueCalls>0);
+  }
+  if(process.env.FIXED){
+    assert.equal(report.resources[2].gps.qualified,8);
+    assert.ok(Number.isFinite(report.resources[2].centreResidualProjectUnits));
+  }
+  if(process.env.ROWS)assert.equal(report.resources[2].inputs.baIterations,60);
+  if(process.env.GSD)assert.equal(report.resources[6].inputs.gsd,Number(process.env.GSD)/100);
   assert.deepEqual(report.resources.map(x=>x.step),steps);
   if(process.env.UNIT_TEST){
     const units=Object.assign({},...report.resources.map(r=>r.units));
@@ -289,6 +316,19 @@ console.log('Framework shell loaded');
   const pngEvent=page.waitForEvent("download");
   await btn("↓ ortho.png").click();
   const png=await (await pngEvent).path();
+  if(process.env.LINE)console.log('LINE',execFileSync('python',['-c',[
+    'import numpy as np,sys',
+    'from PIL import Image',
+    'a=np.asarray(Image.open(sys.argv[1]),dtype=float)',
+    'm=(a[:,:,1]-np.maximum(a[:,:,0],a[:,:,2])>130)&(a[:,:,3]>0)',
+    'y=np.where((m.sum(1)>=2)&(m.sum(1)<20))[0]',
+    'x=np.array([np.median(np.where(m[i])[0]) for i in y])',
+    'ok=np.abs(x-np.median(x))<12',
+    'x,y=x[ok],y[ok]',
+    'assert len(y)>40',
+    'r=x-np.polyval(np.polyfit(y,x,1),y)',
+    'print(len(y), "samples, RMS px",np.mean(r*r)**0.5,"p95 px",np.percentile(abs(r),95))',
+  ].join('\n'),png]).toString());
   console.log('ORTHO',report.files['ortho.png'],report.orthoGrid.width,report.orthoGrid.height);
   execFileSync("python",["-c","from PIL import Image;import sys;im=Image.open(sys.argv[1]);im.load();assert im.mode=='RGBA' and im.getbbox() and im.width==int(sys.argv[2])",png,String(report.orthoGrid.width)]);
 console.log('PASS WebP + Server');

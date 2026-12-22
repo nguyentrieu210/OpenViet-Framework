@@ -22,7 +22,7 @@ type Runtime = (request: {
     root: string; last?: Milestone; save: (mark: Milestone, label: string) => Promise<void> };
   limit?: number;
   checkpoint?: (index: number, signature: string, data?: unknown) => Promise<unknown>;
-  names:string[];files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
+  survey?:Params['profile']['survey'];names:string[];files:File[];epsg:number;gpu:boolean;ram:number;threads:number;signal:AbortSignal;full:boolean;
   notify:(p:Progress)=>void;stage:(step:string)=>void;
 })=>Promise<Output>;
 
@@ -43,22 +43,23 @@ export async function websfm(
 
   try{
     signal.throwIfAborted();
-    notify({label:'Đang nạp WebSfM 204',percent:2});
+    notify({label:'Đang nạp WebSfM 207',percent:2});
     await new Promise<void>((resolve,reject)=>{
       const abort=()=>reject(signal.reason);
       signal.addEventListener('abort',abort,{once:true});
       frame.onload=()=>{signal.removeEventListener('abort',abort);resolve()};
       frame.onerror=()=>{signal.removeEventListener('abort',abort);reject(Error('Không tải được WebSfM. Vui lòng kiểm tra đường truyền.'))};
-      frame.src='/assets/websfm-192/run-204.html';
+      frame.src='/assets/websfm-192/run-207.html';
       document.body.append(frame);
     });
     signal.throwIfAborted();
     const child=frame.contentWindow as Window & {runFlight?:Runtime;flycamRevision?:number};
-    if(!child.runFlight || child.flycamRevision!==204)throw Error('Chưa nạp đúng lõi WebSfM 204. Mở lại Flycam trong tab mới.');
-    notify({label:'WebSfM 204 · Đã nạp lõi',percent:2});
+    if(!child.runFlight || child.flycamRevision!==207)throw Error('Chưa nạp đúng lõi WebSfM 207. Mở lại Flycam trong tab mới.');
+    notify({label:'WebSfM 207 · Đã nạp lõi',percent:2});
     let cacheFailed = false;
     let savedCount = 0;
-    const signature = JSON.stringify([203, full, epsg, params.profile.side, photos.map(p => p.sha256)]);
+    const survey=params.profile.survey;
+    const signature = JSON.stringify([203, full, epsg, params.profile.side, photos.map(p => p.sha256), ...(survey ? [survey] : [])]);
     const last = job && photos.every(p => !!p.sha256)
       ? await readPart<{ signature: string; mark: Milestone }>(job, 'flight-stage') : undefined;
     const data=await child.runFlight({
@@ -87,7 +88,7 @@ export async function websfm(
           notify({label: 'Đã lưu bước · ' + label, percent: 0});
         },
       } : undefined,
-      limit: params.profile.side,
+      survey, limit: params.profile.side,
       checkpoint: job ? async (i, signature, data) => {
         const digest = photos[i]?.sha256;
         if (!digest || cacheFailed) return;
@@ -127,7 +128,7 @@ export async function websfm(
     signal.throwIfAborted();
     const detail=String((e as Error)?.message || e);
     if(/storage is full|quotaexceeded|disk full|no space left/i.test(detail))
-      throw Error('WebSfM 204 · Không đủ dung lượng lưu tạm trên máy. Kiểm tra dung lượng ổ đĩa và bộ nhớ trang web trước khi chạy lại.');
-    throw Error('WebSfM 204 · '+detail.slice(0,300));
+      throw Error('WebSfM 207 · Không đủ dung lượng lưu tạm trên máy. Kiểm tra dung lượng ổ đĩa và bộ nhớ trang web trước khi chạy lại.');
+    throw Error('WebSfM 207 · '+detail.slice(0,300));
   }finally{frame.remove();lease.release()}
 }
