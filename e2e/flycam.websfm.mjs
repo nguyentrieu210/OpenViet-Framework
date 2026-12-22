@@ -56,6 +56,7 @@ await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','framewo
 const steps=['detect','match','sparse','depth','dense','dem','ortho','mesh'];
 const checkpoints=['Lượt bình sai','Đối chiếu độ sâu','Lưới cao độ','Cân màu','Vùng trực ảnh','Chuẩn bị lưới','Giải bề mặt','cloud.ply'];
 if(process.env.UNIT_TEST) await page.addInitScript(names=>{
+  if(window!==top && parent!==top)return;
   if(window===top)return;
   Object.defineProperty(window,'runFlight',{configurable:true,set(run){
     Object.defineProperty(window,'runFlight',{value:async request=>{
@@ -80,6 +81,7 @@ if(process.env.UNIT_TEST) await page.addInitScript(names=>{
 },checkpoints);
 if (process.env.UNIT_TEST) page.on('console',m=>{if(m.text().startsWith('HIT'))console.log(m.text())});
 if(process.env.PARTIAL_TEST) await page.addInitScript(()=>{
+  if(window!==top && parent!==top)return;
   if(window===top)return;
   Object.defineProperty(window,'runFlight',{configurable:true,set(run){
     Object.defineProperty(window,'runFlight',{value:async request=>{
@@ -100,6 +102,7 @@ if(process.env.PARTIAL_TEST) await page.addInitScript(()=>{
   }});
 });
 if (process.env.STAGE_TEST) await page.addInitScript(() => {
+  if(window!==top && parent!==top)return;
   if (window === top) return;
   Object.defineProperty(window, 'runFlight', {
     configurable:true,
@@ -125,6 +128,7 @@ if (process.env.STAGE_TEST) await page.addInitScript(() => {
   });
 });
 if (process.env.RESUME_TEST) await page.addInitScript(() => {
+  if(window!==top && parent!==top)return;
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(message, ...args) {
     if (message?.op === 'detect') sessionStorage.detects = String(Number(sessionStorage.detects || 0) + 1);
@@ -185,6 +189,7 @@ console.log('Framework shell loaded');
     await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
     await page.getByRole('menuitem', { name: /^Căn ảnh…/ }).click();
     if (process.env.UNIT_TEST || process.env.RESUME_TEST || process.env.STAGE_TEST || process.env.PARTIAL_TEST) await page.getByLabel('Chép ảnh vào trình duyệt').check();
+    if(process.env.MANUAL || process.env.ROWS || process.env.AI)await page.getByLabel(/Tự tối ưu theo ảnh/).uncheck();
     if(process.env.FIXED) await page.getByLabel(/Yêu cầu RTK/).check();
     if(process.env.ROWS) await page.getByLabel(/Hàng cây ·/).check();
     if(process.env.AI) await page.getByLabel('Ghép điểm WebSfM').selectOption(process.env.AI);
@@ -277,6 +282,13 @@ console.log('Framework shell loaded');
   await btn("↓ report.json").click();
   const report = JSON.parse(await readFile(await (await wait).path(),"utf8"));
   console.log('STAGES',JSON.stringify(report.stages),JSON.stringify(report.resources));
+  if(process.env.CHECK_AUTO){
+    const d=report.resources[0].decision;
+    assert.ok(d.trials.length>=2 && d.trials.every(t=>t.registered>=3));
+    assert.equal(report.resources[2].inputs.baIterations,60);
+    if(!process.env.GPU)assert.equal(d.hardware,false);
+    if(!process.env.GSD)assert.ok(report.config.nativeGsd<0.07);
+  }
   if(process.env.AI&&process.env.AI!=='off'){
     assert.equal(report.resources[1].inputs.matcher,'lightglue');
     assert.ok(report.resources[1].lightGlueCalls>0);

@@ -8,7 +8,11 @@ export function resourcePlugin() {
         if (!code.includes(from)) throw Error('WebSfM source changed: ' + id + ' / ' + from)
         code = code.replaceAll(from, to)
       }
-      if (id.endsWith('/core/sfm/reconstruction.js')) {
+      if (id.endsWith('/stores/reconstruction/productRuns.js')) {
+        edit('pageBytes, photoGsd: orthoPhotoGsd(surface)', 'pageBytes, flyPhotoScale: globalThis.flyPhotoScale, photoGsd: orthoPhotoGsd(surface)')
+      } else if (id.endsWith('/core/products/rasterSize.js')) {
+        edit('orthoAutoPhotoPx * settings.photoGsd','(settings.flyPhotoScale ?? globalThis.flyPhotoScale ?? orthoAutoPhotoPx) * settings.photoGsd')
+      } else if (id.endsWith('/core/sfm/reconstruction.js')) {
         for(const [kind,call,args] of [
           ['pose','recover_pose','flatA, flatB, E, 1, 1, 0, 0'],
           ['triangulate','triangulate_dlt','flatA, flatB, PA, PB'],

@@ -1771,18 +1771,22 @@ function Workspace({ active, onCloud, onMap, onThree, owner }: Props & { owner: 
             {basic ? <BasicSettings params={pendingSettings} change={setDraft} gps={check.gps} /> : <>
             {!native && (() => {
               const s=pendingSettings.profile.survey ?? {};
+              const automatic=s.auto ?? (s.rows===undefined && s.ai===undefined);
               const update=(patch:typeof s)=>setDraft({...pendingSettings,profile:{...pendingSettings.profile,survey:{...s,...patch}}});
               return <div className="fly-form fly-storage">
                 <h3>WebSfM · Đo đạc</h3>
-                <label className="fly-check"><input type="checkbox" checked={!!s.rows} onChange={e=>update({rows:e.target.checked})}/>Hàng cây · lọc ghép sai và bình sai kỹ</label>
+                <label className="fly-check"><input type="checkbox" checked={automatic} onChange={e=>update({auto:e.target.checked})}/>Tự tối ưu theo ảnh và phần cứng</label>
+                {automatic && <small>Thử tối đa 6 ảnh. Chỉ thử LightGlue khi cần và có GPU phù hợp. GSD 0 theo độ phân giải ảnh trong giới hạn máy.</small>}
+                <label className="fly-check"><input type="checkbox" disabled={automatic} checked={!automatic && !!s.rows} onChange={e=>update({rows:e.target.checked})}/>Hàng cây · lọc ghép sai và bình sai kỹ</label>
                 <label className="fly-check"><input type="checkbox" checked={!!s.strict} onChange={e=>update({strict:e.target.checked})}/>Yêu cầu RTK Fixed và sai số XYZ trên mọi ảnh</label>
-                <label>Ghép điểm<select aria-label="Ghép điểm WebSfM" value={s.ai??'off'} onChange={e=>update({ai:e.target.value as typeof s.ai})}>
+                <label>Ghép điểm<select disabled={automatic} aria-label="Ghép điểm WebSfM" value={automatic?'auto':s.ai??'off'} onChange={e=>update({ai:e.target.value as typeof s.ai})}>
+                  {automatic && <option value="auto">Tự đánh giá</option>}
                   <option value="off">SIFT · mặc định</option>
                   <option value="sift">SIFT + LightGlue</option>
                   <option value="disk">DISK + LightGlue</option>
                   <option value="aliked">ALIKED + LightGlue</option>
                 </select></label>
-                {s.ai && s.ai!=='off' && <small>LightGlue tải khoảng 50 MB lần đầu. Có thể chậm trên CPU.</small>}
+                {!automatic && s.ai && s.ai!=='off' && <small>LightGlue tải khoảng 50 MB lần đầu. Có thể chậm trên CPU.</small>}
                 <label>Đường nối Ortho<select value={s.seam??'graphcut'} onChange={e=>update({seam:e.target.value as typeof s.seam})}>
                   <option value="graphcut">Graph Cut · theo màu và góc chụp</option><option value="nadir">Ưu tiên ảnh thẳng đứng</option>
                 </select></label>
