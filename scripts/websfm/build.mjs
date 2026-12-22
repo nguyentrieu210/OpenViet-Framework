@@ -13,7 +13,7 @@ copyFileSync('LICENSE',outDir+'/LICENSE.txt');
 const entry=result.output.find(f=>f.type==='chunk' && f.isEntry)?.fileName;
 if (!entry || !/^engine-[\w-]+\.js$/.test(entry)) throw Error('WebSfM entry missing');
 const html='<!doctype html><meta charset="utf-8"><title>WebSfM</title><script type="module" src="./'+entry+'"></script>';
-for(const name of ['run-207.html','run.html']) writeFileSync(outDir+'/'+name,html);
+for(const name of ['run-208.html','run.html']) writeFileSync(outDir+'/'+name,html);
 
 // Package only redistributable feature weights. Pin hashes to WebSfM's release manifest.
 import {mkdirSync,readFileSync,readdirSync} from 'node:fs'

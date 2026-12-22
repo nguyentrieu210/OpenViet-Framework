@@ -1,0 +1,10 @@
+Verification: node --test scripts/websfm/detection.test.mjs scripts/websfm/survey.test.mjs scripts/websfm/auto.test.mjs
+
+## Phạm vi
+Dùng bộ thao tác WebSfM 1.1.1 đã ghim trong FLY-207. Hồ sơ mới tự chọn, các lựa chọn ghép thủ công và mốc 207 tiếp tục theo cách cũ. Tự lưu trên web, cân màu, Graph Cut, Multiband, trọng số GPS/RTK là chức năng đã có. Thêm so sánh độc lập trước chạy trên toàn bộ ảnh và ghi quyết định trong resources bước detect của report.json.
+## Quy tắc và giới hạn
+Tối đa sáu tâm ảnh gần ảnh ở giữa theo GPS, hoặc theo thứ tự nếu thiếu vị trí. Thu cạnh dài xuống tối đa 1280 px, thử SIFT và MAGSAC++ với 60 vòng BA. So camera đăng ký, số điểm, ô 6×6 có quan sát, phân vị 90 sai số chiếu lại và phần dư tâm máy khi có. Chấp nhận khi tăng số camera, giảm trên 10% sai số, cải thiện ràng buộc trên 15% hoặc tăng độ phủ hơn 8 điểm phần trăm, trong các ngưỡng bảo vệ. Lượt thử LightGlue chỉ dành cho phương án còn yếu có GPU phần cứng, ngân sách từ 4 GiB và 4 luồng, bộ đệm đáp ứng yêu cầu. Không chọn khi không có bằng chứng gọi WebGPU. Không ép nắn ảnh. Một nhóm nhỏ không kiểm chứng được độ cong toàn lô. Cấu hình được lưu khi chạy tiếp. GSD tự động nhắm một pixel ảnh mỗi ô khi ngân sách từ 4 GiB, hai pixel trên máy yếu, giữ giới hạn lưới của WebSfM.
+
+## Đối chứng i7-14700T
+Dữ liệu giả lập 8 ảnh 800×600, Chromium CPU. Chạy LINE=1 CHECK_AUTO=1 mất 31,65 s gồm 8,31 s đánh giá, 2.180 điểm chung, 8 camera, GSD 0,0537233 m/px. SIFT và lọc kỹ có p90 0,1341 và 0,1318 px trên 6 ảnh, cùng 98,15% ô có điểm. Giữ SIFT. Đường chuẩn trên Ortho lệch RMS 0,897 px, giống lượt MANUAL=1 GSD=5.372332672062384 tới từng byte PNG. Lượt thủ công 26,60 s có chạy đồng thời với kiểm thử phục hồi, không dùng để suy ra tỉ lệ tăng tốc. Trước thay đổi GSD, chế độ thủ công 18,76 s ở 0,107447 m/px, RMS 0,319 px. Quy ra đơn vị mặt đất lần lượt khoảng 4,82 và 3,43 cm trên vùng lấy mẫu khác nhau. Chưa chứng minh giảm cong.
+FIXED=1 với 8 nghiệm DJI XMP giả lập mất 31,29 s, 2.181 điểm chung. Chưa có bộ 165 ảnh gốc, GPU vật lý hoặc sản phẩm Agisoft để kết luận trên vườn. Nhánh chọn AI khi GPU tốt được thử bằng số đo mô phỏng trong kiểm thử đơn vị.
