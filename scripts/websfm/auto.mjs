@@ -100,7 +100,9 @@ export async function autoSurvey(images,files,options,notify){
   }
   const decision=await choose(indices.length,hardware,async mode=>{
     notify({label:'Đánh giá '+indices.length+' ảnh · '+({base:'SIFT',rows:'Lọc hàng cây',ai:'LightGlue'})[mode],percent:5})
-    return trial(mode,subset,{...options,limit:Math.min(1280,options.limit||1280),threads:Math.min(4,threads)})
+    // One detector resolution across the pilot and the full job; do not upsample preview features.
+    options.shared.start(mode,subset)
+    return trial(mode,subset,{...options,threads:Math.min(4,threads)})
   },signal)
   return {...decision,indices,seconds:(performance.now()-start)/1000}
 }
