@@ -3,7 +3,7 @@ use super::permissions::{
     enforce_action_and_field_write_rules, enforce_record_access, hidden_fields_for_actor,
     mask_write_response,
 };
-use super::schema::apply_schema_defaults;
+use super::schema::{apply_schema_defaults, reject_unsaved_unique_defaults};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
@@ -253,6 +253,7 @@ impl DocumentService {
             )
             .await?;
         enforce_record_access(actor, &perm_rules, &record, Action::Read)?;
+        let unique_defaults = reject_unsaved_unique_defaults(&registered.metadata, &record.data);
         apply_schema_defaults(&registered.metadata, &mut record.data);
 
         let current_wf = record
@@ -301,6 +302,13 @@ impl DocumentService {
             return Err(EngineError::BadRequest(format!(
                 "comment is required for workflow action '{action}'"
             )));
+        }
+
+        // Same condition as storing the filled data below.
+        let store_data = record.status == DocumentState::Draft
+            && target_state.doc_status != DocumentState::Cancelled;
+        if store_data {
+            unique_defaults?;
         }
 
         let initial_name = wf.initial_state().map(|s| s.name.as_str()).unwrap_or("");
@@ -472,6 +480,8 @@ impl DocumentService {
                 expected_workflow_state: current_wf,
                 next_workflow_state: target_state.name.clone(),
                 next_doc_status: target_state.doc_status,
+                // Store exactly what was validated, so a later schema default cannot change it.
+                data: store_data.then_some(record.data),
                 next_required_role,
                 next_rule_version,
                 approval_chain: chain,

@@ -21,10 +21,27 @@ use crate::model::{
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+// shortcut: numbering periods follow Vietnam time (UTC+7, no DST); make it a tenant setting once an
+// organization in another time zone uses `.YYYY.` or `.MM.` series.
+fn numbering_period(now: DateTime<Utc>) -> (i32, u32) {
+    let local = now + TimeDelta::hours(7);
+    (local.year(), local.month())
+}
+
+#[cfg(test)]
+#[test]
+fn numbering_period_changes_at_midnight_in_vietnam() {
+    let at = |raw: &str| numbering_period(raw.parse().unwrap());
+    assert_eq!(at("2026-12-31T16:59:59Z"), (2026, 12));
+    assert_eq!(at("2026-12-31T17:00:00Z"), (2027, 1));
+    assert_eq!(at("2027-01-31T23:30:00Z"), (2027, 2));
+}
 
 /// Pure business rule run under the store's write lock, before audit/outbox writes.
 /// Receives the current record, target status and *other* submitted records in
@@ -281,6 +298,8 @@ pub struct TransitionDocumentParams {
     pub id: Uuid,
     pub expected_version: i64,
     pub target_state: DocumentState,
+    /// Validated data to store with a submission; `None` keeps the stored data.
+    pub data: Option<Value>,
     pub actor_id: String,
 }
 
@@ -295,6 +314,8 @@ pub struct WorkflowTransitionParams {
     pub expected_workflow_state: String,
     pub next_workflow_state: String,
     pub next_doc_status: DocumentState,
+    /// Validated draft data to store with the transition; `None` keeps the stored data.
+    pub data: Option<Value>,
     pub next_required_role: Option<String>,
     pub next_rule_version: Option<i32>,
     pub approval_chain: Option<crate::approval::ApprovalChain>,

@@ -32,7 +32,7 @@ use crate::model::{
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 use ovf_core::{render_naming_series, AppRegistry, DocType, DocumentState, CUSTOM_APP_ID};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
@@ -901,8 +901,8 @@ impl PgDocumentStore {
         tenant_id: Uuid,
         pattern: &str,
     ) -> Result<String> {
-        let now = Utc::now();
-        let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
+        let (year, month) = super::numbering_period(Utc::now());
+        let (series_key, _) = render_naming_series(pattern, year, month, 1)
             .map_err(EngineError::Internal)?;
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO ovf.naming_counter (tenant_id, series_key, current_value)
@@ -915,7 +915,7 @@ impl PgDocumentStore {
         .bind(&series_key)
         .fetch_one(&mut **tx)
         .await?;
-        let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), seq)
+        let (_, formatted) = render_naming_series(pattern, year, month, seq)
             .map_err(EngineError::Internal)?;
         Ok(formatted)
     }
@@ -1566,7 +1566,7 @@ impl DocumentStore for PgDocumentStore {
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
-        let current = Self::fetch_doc(
+        let mut current = Self::fetch_doc(
             &mut tx,
             params.tenant_id,
             &params.app,
@@ -1589,6 +1589,9 @@ impl DocumentStore for PgDocumentStore {
             )));
         }
 
+        if let Some(data) = &params.data {
+            current.data = data.clone();
+        }
         self.related_check(&mut tx, Mutation::transition(&current, params.target_state)).await?;
         self.check_submission(&mut tx, &current, params.target_state).await?;
 
@@ -1596,7 +1599,7 @@ impl DocumentStore for PgDocumentStore {
             DocumentState::Submitted => (
                 format!(
                     "UPDATE ovf.document
-                     SET status='submitted', version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
+                     SET status='submitted', data=COALESCE($6,data), version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
                      WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
                      RETURNING {DOC_COLS}"
                 ),
@@ -1606,7 +1609,7 @@ impl DocumentStore for PgDocumentStore {
             DocumentState::Cancelled => (
                 format!(
                     "UPDATE ovf.document
-                     SET status='cancelled', version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
+                     SET status='cancelled', data=COALESCE($6,data), version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
                      WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
                      RETURNING {DOC_COLS}"
                 ),
@@ -1626,6 +1629,7 @@ impl DocumentStore for PgDocumentStore {
             .bind(&params.doctype)
             .bind(params.id)
             .bind(&params.actor_id)
+            .bind(params.data.as_ref())
             .fetch_one(&mut *tx)
             .await?;
 
@@ -1653,7 +1657,7 @@ impl DocumentStore for PgDocumentStore {
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
-        let current = Self::fetch_doc(
+        let mut current = Self::fetch_doc(
             &mut tx,
             params.tenant_id,
             &params.app,
@@ -1692,6 +1696,9 @@ impl DocumentStore for PgDocumentStore {
             )));
         }
 
+        if let Some(data) = &params.data {
+            current.data = data.clone();
+        }
         self.related_check(&mut tx, Mutation::transition(&current, params.next_doc_status)).await?;
         self.check_submission(&mut tx, &current, params.next_doc_status).await?;
 
@@ -1707,6 +1714,7 @@ impl DocumentStore for PgDocumentStore {
                  required_role=$7,
                  workflow_rule_version=$8,
                  approval_chain=$12,
+                 data=COALESCE($13,data),
                  version=version+1,
                  updated_by=$9,
                  updated_at=now(),
@@ -1728,6 +1736,7 @@ impl DocumentStore for PgDocumentStore {
             .bind(set_submitted)
             .bind(set_cancelled)
             .bind(params.approval_chain.as_ref().map(sqlx::types::Json))
+            .bind(params.data.as_ref())
             .fetch_one(&mut *tx)
             .await?;
 
