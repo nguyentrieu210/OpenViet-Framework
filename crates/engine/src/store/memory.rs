@@ -24,7 +24,7 @@ use crate::model::{
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 use ovf_core::{render_naming_series, AppRegistry, DocType, DocumentState, CUSTOM_APP_ID};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,14 +526,15 @@ impl MemoryDocumentStore {
         let now = Utc::now();
         let doc_no = match &params.naming_series {
             Some(pattern) => {
-                let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
+                let (year, month) = super::numbering_period(now);
+                let (series_key, _) = render_naming_series(pattern, year, month, 1)
                     .map_err(EngineError::Internal)?;
                 let entry = guard
                     .counters
                     .entry((params.tenant_id, series_key))
                     .or_insert(0);
                 *entry += 1;
-                let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), *entry)
+                let (_, formatted) = render_naming_series(pattern, year, month, *entry)
                     .map_err(EngineError::Internal)?;
                 Some(formatted)
             }
@@ -1420,7 +1421,7 @@ impl DocumentStore for MemoryDocumentStore {
         let mut guard = self.state.write().await;
         check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
+        let Some(mut existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
         if existing.app != params.app || existing.doctype != params.doctype {
@@ -1439,6 +1440,9 @@ impl DocumentStore for MemoryDocumentStore {
             )));
         }
 
+        if let Some(data) = params.data {
+            existing.data = data;
+        }
         self.related_check(&guard, Mutation::transition(&existing, params.target_state))?;
         self.check_submission(&guard, &existing, params.target_state)?;
 
@@ -1518,7 +1522,7 @@ impl DocumentStore for MemoryDocumentStore {
         let mut guard = self.state.write().await;
         check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
+        let Some(mut existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
         if existing.app != params.app || existing.doctype != params.doctype {
@@ -1546,6 +1550,9 @@ impl DocumentStore for MemoryDocumentStore {
             )));
         }
 
+        if let Some(data) = params.data {
+            existing.data = data;
+        }
         self.related_check(&guard, Mutation::transition(&existing, params.next_doc_status))?;
         self.check_submission(&guard, &existing, params.next_doc_status)?;
 

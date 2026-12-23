@@ -4,7 +4,7 @@ use super::permissions::{
     enforce_record_access, hidden_fields_for_actor, mask_record_fields, mask_value_fields,
     mask_write_response, owner_only_for_actor,
 };
-use super::schema::apply_schema_defaults;
+use super::schema::{apply_schema_defaults, reject_unsaved_unique_defaults};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
@@ -187,6 +187,17 @@ impl DocumentService {
         Ok(cell.field_type)
     }
 
+    /// A scoped user may only reference targets inside their data scope.
+    async fn check_link_scope(&self, actor: &Principal, app: &str, doctype: &str, value: &str) -> Result<()> {
+        if actor.record_scopes().iter().any(|s| s.app == app && s.doctype == doctype) {
+            let id = self.store.unique_link_target(actor.tenant_id(), app, doctype, value)
+                .await?.ok_or(EngineError::Denied)?;
+            let linked = self.store.read(actor.tenant_id(), app, doctype, id).await?;
+            actor.check_record_scopes(app, doctype, &linked.data)?;
+        }
+        Ok(())
+    }
+
     /// P1-02: Verify that every non-empty `FieldType::Link` reference (top-level and child table
     /// rows) points to an existing, non-cancelled record inside the actor's tenant.
     pub(super) async fn verify_link_references(
@@ -229,12 +240,7 @@ impl DocumentService {
                         continue;
                     }
                     let (target_app, target_dt) = target.split_once('.').unwrap_or((app, target));
-                    if actor.record_scopes().iter().any(|s| s.app == target_app && s.doctype == target_dt) {
-                        let id = self.store.unique_link_target(tenant_id, target_app, target_dt, val)
-                            .await?.ok_or(EngineError::Denied)?;
-                        let linked = self.store.read(tenant_id, target_app, target_dt, id).await?;
-                        actor.check_record_scopes(target_app, target_dt, &linked.data)?;
-                    }
+                    self.check_link_scope(actor, target_app, target_dt, val).await?;
                     let found = if field.unique {
                         match self.store.unique_link_target(tenant_id, target_app, target_dt, val).await? {
                             Some(id) => {
@@ -289,6 +295,7 @@ impl DocumentService {
                             };
                             let (target_app, target_dt) =
                                 target.split_once('.').unwrap_or((child_app, target));
+                            self.check_link_scope(actor, target_app, target_dt, val).await?;
                             if !self
                                 .store
                                 .link_target_exists(tenant_id, target_app, target_dt, val)
@@ -1085,6 +1092,7 @@ impl DocumentService {
         if existing.status != DocumentState::Draft || existing.version != expected_version {
             return Err(EngineError::Conflict("submit requires the current draft version".into()));
         }
+        reject_unsaved_unique_defaults(&registered.metadata, &existing.data)?;
         apply_schema_defaults(&registered.metadata, &mut existing.data);
         let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &existing.data, previous: Some(&existing) };
         self.before_change(Before::Validate, &change)?;
@@ -1123,6 +1131,7 @@ impl DocumentService {
                 id,
                 expected_version,
                 target_state: DocumentState::Submitted,
+                data: Some(existing.data),
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
@@ -1203,6 +1212,7 @@ impl DocumentService {
                 id,
                 expected_version,
                 target_state: DocumentState::Cancelled,
+                data: None,
                 actor_id: actor.user_id().to_string(),
             })
             .await?;

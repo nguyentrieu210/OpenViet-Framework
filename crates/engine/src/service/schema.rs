@@ -24,6 +24,23 @@ pub(super) fn apply_schema_defaults(doc: &DocType, data: &mut Value) {
     }
 }
 
+/// Submission stores filled defaults without reserving unique values. Only a draft save can
+/// check those, so a default that takes part in a unique rule must be saved first.
+pub(super) fn reject_unsaved_unique_defaults(doc: &DocType, stored: &Value) -> Result<()> {
+    let unsaved = doc.fields.iter().find(|field| {
+        field.default.is_some()
+            && stored.get(&field.name).is_none()
+            && (field.unique || doc.unique_together.iter().flatten().any(|key| *key == field.name))
+    });
+    match unsaved {
+        Some(field) => Err(EngineError::Conflict(format!(
+            "Trường '{}' vừa có giá trị mặc định cần kiểm tra trùng. Hãy lưu lại bản nháp trước khi nộp.",
+            field.label
+        ))),
+        None => Ok(()),
+    }
+}
+
 impl DocumentService {
     pub async fn list_custom_doctypes(&self, actor: &Principal) -> Result<Vec<RegisteredDocType>> {
         self.authorizer.authorize(
